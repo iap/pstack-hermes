@@ -72,8 +72,12 @@ else
 	if [ -z "$trunk" ]; then
 		echo "warn: remote default branch unknown; merged column unavailable" >&2
 	else
-		git -C "$main_wt" fetch "$default_remote" "+refs/heads/$trunk:refs/remotes/$default_remote/$trunk" --quiet 2>/dev/null || echo "warn: could not fetch $default_remote/$trunk; merged column may be stale" >&2
-		fetched_refs="$default_remote/$trunk"
+		if git -C "$main_wt" fetch "$default_remote" "+refs/heads/$trunk:refs/remotes/$default_remote/$trunk" --quiet 2>/dev/null; then
+			fetched_refs="$default_remote/$trunk"
+		else
+			echo "warn: could not fetch $default_remote/$trunk; merged column unavailable" >&2
+			trunk=""
+		fi
 	fi
 fi
 
