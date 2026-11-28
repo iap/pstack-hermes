@@ -73,7 +73,8 @@ else
 		echo "warn: remote default branch unknown; merged column unavailable" >&2
 	else
 		if git -C "$main_wt" fetch "$default_remote" "+refs/heads/$trunk:refs/remotes/$default_remote/$trunk" --quiet 2>/dev/null; then
-			fetched_refs="$default_remote/$trunk"
+			trunk_url=$(git -C "$main_wt" remote get-url "$default_remote" 2>/dev/null || echo "$default_remote")
+			fetched_refs=$(printf '%s\t%s' "$default_remote/$trunk" "$trunk_url")
 		else
 			echo "warn: could not fetch $default_remote/$trunk; merged column unavailable" >&2
 			trunk=""
@@ -133,10 +134,12 @@ git worktree list --porcelain | awk '/^worktree /{print substr($0, 10)}' | while
 	fi
 	upstream_branch=$branch
 	if [ -n "$merge_ref" ]; then upstream_branch=${merge_ref#refs/heads/}; fi
-	if [ -n "$branch" ] && ! printf '%s\n' "$fetched_refs" | grep -qxF "$compare_ref"; then
+	push_url=$(git -C "$wt" remote get-url "$push_remote" 2>/dev/null || echo "$push_remote")
+	cache_key=$(printf '%s\t%s' "$compare_ref" "$push_url")
+	if [ -n "$branch" ] && ! printf '%s\n' "$fetched_refs" | grep -qF "$cache_key"; then
 		git -C "$wt" fetch "$push_remote" "+refs/heads/$upstream_branch:refs/remotes/$compare_ref" --quiet 2>/dev/null || echo "warn: could not fetch $compare_ref; pushed column may be stale" >&2
 		fetched_refs="$fetched_refs
-$compare_ref"
+$cache_key"
 	fi
 	if [ -z "$branch" ]; then remote=detached
 	elif git -C "$wt" show-ref --verify --quiet "refs/remotes/$compare_ref"; then
