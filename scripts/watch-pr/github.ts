@@ -787,10 +787,12 @@ export function orderStack(
   };
   visit(start);
   const component = [...down, start, ...up];
-  const componentHeadNames = new Set(component.map((pr) => pr.headRefName));
+  const componentHeads = new Set(component.flatMap((pr) =>
+    pr.headRepository === null ? [] : [branchKey(pr.headRepository, pr.headRefName)]
+  ));
   const componentBaseNames = new Set(component.map((pr) => pr.baseRefName));
   for (const pr of unusable)
-    if (componentBaseNames.has(pr.headRefName) || componentHeadNames.has(pr.baseRefName))
+    if (componentBaseNames.has(pr.headRefName) || componentHeads.has(branchKey(context, pr.baseRefName)))
       invalidStack(`PR #${pr.number} has no head repository and could affect stack topology`);
   return (
     nonEmpty(

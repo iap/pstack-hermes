@@ -276,3 +276,32 @@ describe("CodeRabbit round 1 regressions", () => {
     expect(() => orderStack(context, rows)).toThrow(WatcherQueryError);
   });
 });
+
+describe("missing-head relevance preserves repository identity", () => {
+  for (const [owner, repo] of [["contributor", "repo"], ["owner", "fork"]]) {
+    it(`does not attach a base-repository PR to ${owner}/${repo}'s branch`, () => {
+      const rows = [
+        pr(42, "feature", "main", owner, repo),
+        { number: parsePrNumber(44), headRefName: "deleted", baseRefName: "feature", headRepository: null },
+      ];
+      expect(orderStack(context, rows).map(row => Number(row.number))).toEqual([42]);
+    });
+  }
+
+  it("still rejects a possible missing ancestor of a fork PR", () => {
+    const rows = [
+      pr(42, "feature", "base", "contributor"),
+      { number: parsePrNumber(44), headRefName: "base", baseRefName: "main", headRepository: null },
+    ];
+    expect(() => orderStack(context, rows)).toThrow(WatcherQueryError);
+  });
+
+  it("still rejects a possible child of a local ancestor", () => {
+    const rows = [
+      pr(41, "base", "main"),
+      pr(42, "feature", "base", "contributor"),
+      { number: parsePrNumber(44), headRefName: "deleted", baseRefName: "base", headRepository: null },
+    ];
+    expect(() => orderStack(context, rows)).toThrow(WatcherQueryError);
+  });
+});
