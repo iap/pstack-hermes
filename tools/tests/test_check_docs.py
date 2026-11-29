@@ -749,3 +749,50 @@ def test_hardcoded_trunk_outside_backtick_substitution_fails(tmp_path):
 
 def test_repository_playbooks_are_portable():
     assert check_docs.check_portable_trunk_refs(Path(check_docs.ROOT)) == []
+
+
+def test_stage_order_claim_tracks_validate_sections(tmp_path):
+    _write(
+        tmp_path / "docs" / "agent" / "convert-adapt.md",
+        "Validate runs static → repo YAML → gold manifest → gold load.\n",
+    )
+    _write(
+        tmp_path / "tools" / "validate.py",
+        '\n'.join(
+            (
+                'print("-- [1..3] static checks")',
+                'print("-- [4] GOLD check: real hermes loader")',
+                'print("-- [5] GOLD+ full load_agent_plugin")',
+                'print("-- [6] READ-ONLY CLI attempt")',
+                'print("-- [R] Repo YAML structural check")',
+            )
+        ),
+    )
+
+    lines = check_docs.check(tmp_path)[1]
+
+    assert any("validate stage order" in line for line in lines)
+
+
+def test_pr_template_gate_claim_tracks_template_boxes(tmp_path):
+    _write(
+        tmp_path / "CONTRIBUTING.md",
+        "The [PR template](.github/PULL_REQUEST_TEMPLATE.md) requires: "
+        "validate exit 0, doctor exit 0, banned-construct scan.\n",
+    )
+    _write(
+        tmp_path / ".github" / "PULL_REQUEST_TEMPLATE.md",
+        "## Verification\n- [ ] `uv run --frozen ruff check tools`\n",
+    )
+
+    lines = check_docs.check(tmp_path)[1]
+
+    assert any("PR template gate claim" in line and "doctor" in line for line in lines)
+
+
+def test_shipped_skills_do_not_default_to_main(tmp_path):
+    _write(tmp_path / "skills" / "demo" / "SKILL.md", "Run `git diff main...HEAD`.\n")
+
+    lines = check_docs.check(tmp_path)[1]
+
+    assert any("default branch 'main'" in line for line in lines)

@@ -41,6 +41,14 @@ Attribution is standing policy in CONTRIBUTING.md - no per-PR checkbox.
       ```
       <git status --porcelain output, or "n/a - no package change">
       ```
+- [ ] `hermes plugins doctor <pkg> --ci` exit 0, if install-relevant
+      ```
+      <output, or leave unchecked when nothing install-relevant changed>
+      ```
+- [ ] banned-construct scan clean (`tools/scanner_gate.py`)
+      ```
+      <output, or CI build link>
+      ```
 - [ ] poteto-mode scripts green, if touched (`bun run test` + `bun run typecheck`)
       ```
       <output, or "n/a">

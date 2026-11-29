@@ -20,6 +20,11 @@ broke:
    `master` subdirectory install route.
 6. Shipped playbooks resolve the trunk at runtime instead of hardcoding
    `origin/master` or `origin/main`.
+7. The stage order claimed in `docs/agent/convert-adapt.md` matches the
+   section order emitted by `tools/validate.py`.
+8. Gate claims in `CONTRIBUTING.md` have matching Verification boxes in the
+   PR template.
+9. Shipped skills do not hardcode a trunk branch such as `main`.
 
 Exit codes: 0 clean; 1 drift found; 2 unreadable input.
 """
@@ -88,6 +93,26 @@ BARE_PACKAGE_RE = re.compile(r"(?<![\w./-])pstack/(?=\s|$|`)")
 CONTRACT_DOCS = frozenset({"AGENTS.md", "CONTRIBUTING.md"})
 LAYOUT_GENERATED_EXEMPT = frozenset({"plugin.yaml"})
 ZIP_SOURCE_RE = re.compile(r'zip -r pstack-"\$\{TAG_NAME\}"\.zip (?P<paths>[^;]+)')
+STAGE_DOC = "docs/agent/convert-adapt.md"
+PR_TEMPLATE = ".github/PULL_REQUEST_TEMPLATE.md"
+STAGE_MARKERS = (
+    ("static", "-- [1..3] static checks"),
+    ("gold manifest", "-- [4] GOLD check: real hermes loader"),
+    ("gold load", "-- [5] GOLD+ full load_agent_plugin"),
+    ("doctor", "-- [6] READ-ONLY CLI attempt"),
+    ("repo YAML", "-- [R] Repo YAML structural check"),
+)
+PR_GATE_TOKENS = (
+    ("validate", ("validate exit 0", "validate exits 0")),
+    ("doctor", ("doctor",)),
+    ("banned-construct scan", ("banned-construct",)),
+    ("bun run test", ("bun run test",)),
+    ("bun run typecheck", ("bun run typecheck",)),
+)
+DEFAULT_BRANCH_RE = re.compile(
+    r"\b(?:off|diff|against|default(?:\s+branch)?)\s+`?main`?(?=\s|\.|$|,|`)",
+    re.IGNORECASE,
+)
 
 
 def _read(path: Path) -> str:
@@ -577,6 +602,75 @@ def check_vocab_map(root: Path = ROOT) -> list[str]:
     return problems
 
 
+def check_validate_stage_order(root: Path = ROOT) -> list[str]:
+    doc, source = root / STAGE_DOC, root / "tools" / "validate.py"
+    if not doc.is_file() or not source.is_file():
+        return []
+    match = re.search(r"Validate runs (.+?)\.", _read(doc), re.DOTALL)
+    if not match:
+        return [f"{STAGE_DOC}: missing 'Validate runs ...' sentence"]
+    documented = [part.strip().casefold() for part in match.group(1).split("→")]
+    code = _read(source)
+    found = sorted(
+        (code.index(marker), label)
+        for label, marker in STAGE_MARKERS
+        if marker in code
+    )
+    actual = [label.casefold() for _, label in found]
+    if documented != actual:
+        return [
+            f"validate stage order: {STAGE_DOC} says {documented!r}, "
+            f"validate.py runs {actual!r}"
+        ]
+    return []
+
+
+def check_pr_template_claims(root: Path = ROOT) -> list[str]:
+    contributing, template = root / "CONTRIBUTING.md", root / PR_TEMPLATE
+    if not contributing.is_file() or not template.is_file():
+        return []
+    claim = re.search(
+        r"The \[PR template\].*?(?=\n## |\Z)", _read(contributing), re.DOTALL
+    )
+    if not claim:
+        return []
+    verification = re.search(
+        r"^##\s+Verification\b(.*?)(?=^##\s|\Z)",
+        _read(template),
+        re.MULTILINE | re.DOTALL,
+    )
+    boxes = re.findall(
+        r"^\s*[-*]\s*\[[ xX]\]\s*(.+)$",
+        verification.group(1) if verification else "",
+        re.MULTILINE,
+    )
+    problems: list[str] = []
+    for label, aliases in PR_GATE_TOKENS:
+        if not any(alias in claim.group(0).casefold() for alias in aliases):
+            continue
+        if not any(any(alias in box.casefold() for alias in aliases) for box in boxes):
+            problems.append(
+                f"PR template gate claim: {label!r} is required in CONTRIBUTING.md "
+                f"but has no Verification box in {PR_TEMPLATE}"
+            )
+    return problems
+
+
+def check_default_branch_refs(root: Path = ROOT) -> list[str]:
+    skills = root / "skills"
+    if not skills.is_dir():
+        return []
+    problems: list[str] = []
+    for path in sorted(skills.rglob("*.md")):
+        for lineno, line in enumerate(_read(path).splitlines(), start=1):
+            if DEFAULT_BRANCH_RE.search(line):
+                problems.append(
+                    f"{path.relative_to(root).as_posix()}:{lineno}: "
+                    "default branch 'main' in shipped skill"
+                )
+    return problems
+
+
 CHECKS = (
     ("router links resolve", check_router_links),
     ("layout matches .gitattributes", check_layout_manifest),
@@ -586,6 +680,9 @@ CHECKS = (
     ("release packaging sources exist", check_release_sources),
     ("model panel matches docs/MODELS.md", check_model_map),
     ("vocabulary map matches gate lists and skill", check_vocab_map),
+    ("validate stage order matches code", check_validate_stage_order),
+    ("PR template gate claims match its boxes", check_pr_template_claims),
+    ("shipped skills name the repo trunk", check_default_branch_refs),
 )
 
 
