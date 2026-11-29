@@ -233,6 +233,26 @@ it("still reports READY when an unrelated check is skipped", async () => {
   expect(classifyPr(snapshot).kind).toBe("ready");
 });
 
+it("reports skipped review automation on a draft PR while CI is pending", async () => {
+  const snapshot = await readSnapshot({
+    reader: fakeReader({
+      facts: { isDraft: true },
+      fastPath: {
+        kind: "checks",
+        checks: [pendingCheck("ci"), skippedCheck("CodeRabbit")],
+      },
+    }),
+    context: context(15),
+    pendingHistory: "omit",
+    allowDraft: false,
+  });
+
+  expect(classifyPr(snapshot)).toMatchObject({
+    kind: "blocker",
+    blocker: { kind: "merge-gate", reason: "review-automation-skipped" },
+  });
+});
+
 it("waits on a draft while checks are pending, then reports the draft gate", async () => {
   const pending = await readSnapshot({
     reader: fakeReader({

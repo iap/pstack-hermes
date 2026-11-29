@@ -168,12 +168,11 @@ function gateReason(
 ): T.MergeGateReason | null {
   if (row.kind === "merged") return null;
   if (row.kind === "closed") return "closed-without-merge";
+  if (skippedReviewBot(row)) return "review-automation-skipped";
   if (row.facts.isDraft && !allowDraft) return "draft-pr";
   return row.facts.reviewDecision === "CHANGES_REQUESTED"
     ? "changes-requested"
-    : skippedReviewBot(row)
-      ? "review-automation-skipped"
-      : null;
+    : null;
 }
 function gateBlocker(
   row: T.PrSnapshot,

@@ -284,9 +284,10 @@ Qodo config: optional repo-level Qodo/PR-Agent config may live at `.pr_agent.tom
 > Write draft messages/content in a separate location (local file, branch, or draft PR) before publishing or pushing to the public git provider. Keep it technical, short, and essential — only on-scope context relations. Cross-check and verify the content to ensure no false positive/negative on the post messages (good or bad for public and human/bot reviewer). If posting as an open/draft PR, add a note for the reviewer so they can read it clearly.
 
 The [PR template](.github/PULL_REQUEST_TEMPLATE.md) asks for pasted output
-for the gates the change needs: validate exit 0, `hermes plugins doctor
-<pkg> --ci` exit 0 for install-relevant changes, a clean banned-construct
-scan, and the poteto-mode Bun suite (`bun run test` / `bun run typecheck`).
+for the gates the change needs: validate exit 0 with `git status` showing
+only the intended diff, `hermes plugins doctor <pkg> --ci` exit 0 for
+install-relevant changes, and a clean banned-construct scan (output or CI
+build link), plus the poteto-mode Bun suite (`bun run test` / `bun run typecheck`).
 Install-relevant changes run doctor locally from the repo root or the
 installed package (see [AGENTS.md](AGENTS.md)); no hosted runner has hermes,
 so CI runs validate, the scanner, the Bun suite, unit tests, and lint
