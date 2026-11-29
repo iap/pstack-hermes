@@ -518,12 +518,21 @@ export class GhGitHubReader implements T.GitHubReader {
       invalidStack("Open PR list reached the 300-row limit; cannot certify a complete stack. Use an explicit --queued-stack --stack-prs list.");
     return rows.map((item, index) => {
       const object = record(item, `open PRs[${index}]`);
-      const owner = string(at(object, ["headRepositoryOwner", "login"]), `open PRs[${index}].headRepositoryOwner.login`);
-      const repo = string(at(object, ["headRepository", "name"]), `open PRs[${index}].headRepository.name`);
-      if (!owner.trim() || !repo.trim()) missing(`open PRs[${index}].headRepository`, object.headRepository);
+      const ownerValue = object.headRepositoryOwner;
+      const repoValue = object.headRepository;
+      const hasOwner = ownerValue !== null && ownerValue !== undefined;
+      const hasRepo = repoValue !== null && repoValue !== undefined;
+      if (hasOwner !== hasRepo) missing(`open PRs[${index}].headRepository`, object.headRepository);
+      let headRepository: T.Repository | null = null;
+      if (hasOwner && hasRepo) {
+        const owner = string(record(ownerValue, `open PRs[${index}].headRepositoryOwner`).login, `open PRs[${index}].headRepositoryOwner.login`);
+        const repo = string(record(repoValue, `open PRs[${index}].headRepository`).name, `open PRs[${index}].headRepository.name`);
+        if (!owner.trim() || !repo.trim()) missing(`open PRs[${index}].headRepository`, object.headRepository);
+        headRepository = { owner, repo };
+      }
       return {
         number: parsePrNumber(object.number, `open PRs[${index}].number`),
-        headRepository: { owner, repo },
+        headRepository,
         headRefName: string(
           object.headRefName,
           `open PRs[${index}].headRefName`
@@ -728,11 +737,19 @@ export function orderStack(
   context: T.PrContext,
   open: readonly T.OpenPullRequest[]
 ): T.NonEmpty<T.PrContext> {
-  const byNumber = new Map(open.map((pr) => [pr.number, pr]));
-  if (byNumber.size !== open.length) invalidStack("Duplicate PR numbers in stack discovery");
+  const unusable = open.filter((pr) => pr.headRepository === null);
+  const stackRows = open.filter((pr) => pr.headRepository !== null);
+  const baseNames = new Set(open.map((pr) => pr.baseRefName));
+  const headNames = new Set(stackRows.map((pr) => pr.headRefName));
+  for (const pr of unusable)
+    if (pr.number === context.number || baseNames.has(pr.headRefName) || headNames.has(pr.baseRefName))
+      invalidStack(`PR #${pr.number} has no head repository and could affect stack topology`);
+  const byNumber = new Map(stackRows.map((pr) => [pr.number, pr]));
+  if (byNumber.size !== stackRows.length) invalidStack("Duplicate PR numbers in stack discovery");
   const byHead = new Map<string, T.OpenPullRequest[]>();
   const children = new Map<string, T.OpenPullRequest[]>();
-  for (const pr of open) {
+  for (const pr of stackRows) {
+    if (pr.headRepository === null) invalidStack(`PR #${pr.number} has no head repository`);
     const head = branchKey(pr.headRepository, pr.headRefName);
     const base = branchKey(context, pr.baseRefName);
     byHead.set(head, [...(byHead.get(head) ?? []), pr]);
@@ -757,6 +774,8 @@ export function orderStack(
   }
   const up: T.OpenPullRequest[] = [];
   const visit = (parent: T.OpenPullRequest): void => {
+    if (parent.headRepository === null)
+      invalidStack(`PR #${parent.number} has no head repository`);
     const head = branchKey(parent.headRepository, parent.headRefName);
     if ((byHead.get(head)?.length ?? 0) > 1)
       invalidStack(`Ambiguous head branch for PR #${parent.number}`);

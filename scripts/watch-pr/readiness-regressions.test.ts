@@ -208,9 +208,29 @@ describe("repository-aware stack topology", () => {
     expect(await reader.openPullRequests(context)).toEqual([pr(42, "master", "master", "contributor", "fork")]);
   });
 
-  it("rejects missing repository identity instead of guessing the base repository", async () => {
+  it("preserves missing repository identity instead of guessing the base repository", async () => {
     const reader = new GhGitHubReader(async () => [{ number: 42, headRefName: "master", baseRefName: "master", headRepository: null, headRepositoryOwner: null }]);
-    await expect(reader.openPullRequests(context)).rejects.toBeInstanceOf(WatcherQueryError);
+    const rows = await reader.openPullRequests(context);
+    expect(rows[0].headRepository).toBeNull();
+    expect(() => orderStack(context, rows)).toThrow(WatcherQueryError);
+  });
+  it("ignores an unrelated deleted fork", async () => {
+    const reader = new GhGitHubReader(async () => [
+      { number: 40, headRefName: "base", baseRefName: "master", headRepository: { name: "repo" }, headRepositoryOwner: { login: "owner" } },
+      { number: 41, headRefName: "deleted", baseRefName: "other", headRepository: null, headRepositoryOwner: null },
+      { number: 42, headRefName: "feature", baseRefName: "base", headRepository: { name: "repo" }, headRepositoryOwner: { login: "owner" } },
+    ]);
+    const rows = await reader.openPullRequests(context);
+    expect(rows.find((row) => row.number === 41)?.headRepository).toBeNull();
+    expect(orderStack(context, rows).map((row) => Number(row.number))).toEqual([40, 42]);
+  });
+  it("fails closed when a deleted fork could be a parent", async () => {
+    const reader = new GhGitHubReader(async () => [
+      { number: 41, headRefName: "base", baseRefName: "master", headRepository: null, headRepositoryOwner: null },
+      { number: 42, headRefName: "feature", baseRefName: "base", headRepository: { name: "repo" }, headRepositoryOwner: { login: "owner" } },
+    ]);
+    const rows = await reader.openPullRequests(context);
+    expect(() => orderStack(context, rows)).toThrow(WatcherQueryError);
   });
 
   it("rejects a possibly truncated PR list", async () => {
