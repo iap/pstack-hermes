@@ -241,3 +241,38 @@ describe("repository-aware stack topology", () => {
     await expect(reader.openPullRequests(context)).rejects.toBeInstanceOf(WatcherQueryError);
   });
 });
+
+describe("CodeRabbit round 1 regressions", () => {
+  it("treats a blank owner object as absent", async () => {
+    const reader = new GhGitHubReader(async () => [
+      { number: 40, headRefName: "base", baseRefName: "master", headRepository: { name: "repo" }, headRepositoryOwner: { login: "owner" } },
+      { number: 41, headRefName: "deleted", baseRefName: "other", headRepository: null, headRepositoryOwner: { login: "" } },
+      { number: 42, headRefName: "feature", baseRefName: "base", headRepository: { name: "repo" }, headRepositoryOwner: { login: "owner" } },
+    ]);
+    const rows = await reader.openPullRequests(context);
+    expect(rows.find((row) => row.number === 41)?.headRepository).toBeNull();
+    expect(orderStack(context, rows).map((row) => Number(row.number))).toEqual([40, 42]);
+  });
+
+  it("keeps a non-blank owner with no repository fail-closed", async () => {
+    const reader = new GhGitHubReader(async () => [{ number: 41, headRefName: "deleted", baseRefName: "other", headRepository: null, headRepositoryOwner: { login: "someone" } }]);
+    await expect(reader.openPullRequests(context)).rejects.toBeInstanceOf(WatcherQueryError);
+  });
+
+  it("ignores a deleted fork colliding with an unrelated head branch", () => {
+    const rows = [
+      pr(42, "feature", "main"),
+      pr(43, "topic", "other"),
+      { number: parsePrNumber(44), headRefName: "deleted", baseRefName: "topic", headRepository: null },
+    ];
+    expect(orderStack(context, rows).map((row) => Number(row.number))).toEqual([42]);
+  });
+
+  it("still fails closed when a deleted fork could attach to the component", () => {
+    const rows = [
+      pr(42, "feature", "main"),
+      { number: parsePrNumber(44), headRefName: "deleted", baseRefName: "feature", headRepository: null },
+    ];
+    expect(() => orderStack(context, rows)).toThrow(WatcherQueryError);
+  });
+});

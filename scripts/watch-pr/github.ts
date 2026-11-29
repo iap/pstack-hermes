@@ -520,14 +520,16 @@ export class GhGitHubReader implements T.GitHubReader {
       const object = record(item, `open PRs[${index}]`);
       const ownerValue = object.headRepositoryOwner;
       const repoValue = object.headRepository;
-      const hasOwner = ownerValue !== null && ownerValue !== undefined;
+      const owner = ownerValue === null || ownerValue === undefined
+        ? null
+        : string(record(ownerValue, `open PRs[${index}].headRepositoryOwner`).login, `open PRs[${index}].headRepositoryOwner.login`).trim();
+      const hasOwner = owner !== null && owner !== "";
       const hasRepo = repoValue !== null && repoValue !== undefined;
       if (hasOwner !== hasRepo) missing(`open PRs[${index}].headRepository`, object.headRepository);
       let headRepository: T.Repository | null = null;
       if (hasOwner && hasRepo) {
-        const owner = string(record(ownerValue, `open PRs[${index}].headRepositoryOwner`).login, `open PRs[${index}].headRepositoryOwner.login`);
         const repo = string(record(repoValue, `open PRs[${index}].headRepository`).name, `open PRs[${index}].headRepository.name`);
-        if (!owner.trim() || !repo.trim()) missing(`open PRs[${index}].headRepository`, object.headRepository);
+        if (!repo.trim()) missing(`open PRs[${index}].headRepository`, object.headRepository);
         headRepository = { owner, repo };
       }
       return {
@@ -739,11 +741,8 @@ export function orderStack(
 ): T.NonEmpty<T.PrContext> {
   const unusable = open.filter((pr) => pr.headRepository === null);
   const stackRows = open.filter((pr) => pr.headRepository !== null);
-  const baseNames = new Set(open.map((pr) => pr.baseRefName));
-  const headNames = new Set(stackRows.map((pr) => pr.headRefName));
-  for (const pr of unusable)
-    if (pr.number === context.number || baseNames.has(pr.headRefName) || headNames.has(pr.baseRefName))
-      invalidStack(`PR #${pr.number} has no head repository and could affect stack topology`);
+  if (unusable.some((pr) => pr.number === context.number))
+    invalidStack(`PR #${context.number} has no head repository`);
   const byNumber = new Map(stackRows.map((pr) => [pr.number, pr]));
   if (byNumber.size !== stackRows.length) invalidStack("Duplicate PR numbers in stack discovery");
   const byHead = new Map<string, T.OpenPullRequest[]>();
@@ -787,6 +786,12 @@ export function orderStack(
     }
   };
   visit(start);
+  const component = [...down, start, ...up];
+  const componentHeadNames = new Set(component.map((pr) => pr.headRefName));
+  const componentBaseNames = new Set(component.map((pr) => pr.baseRefName));
+  for (const pr of unusable)
+    if (componentBaseNames.has(pr.headRefName) || componentHeadNames.has(pr.baseRefName))
+      invalidStack(`PR #${pr.number} has no head repository and could affect stack topology`);
   return (
     nonEmpty(
       [...down.reverse(), start, ...up].map((pr) => ({
