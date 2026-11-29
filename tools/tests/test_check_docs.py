@@ -771,7 +771,7 @@ def test_stage_order_claim_tracks_validate_sections(tmp_path):
 
     lines = check_docs.check(tmp_path)[1]
 
-    assert any("validate stage order" in line for line in lines)
+    assert any("validate stage order:" in line for line in lines)
 
 
 def test_pr_template_gate_claim_tracks_template_boxes(tmp_path):

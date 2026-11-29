@@ -56,11 +56,26 @@ const AUTOMATION_TOKENS = [
 ] as const;
 const isReviewBotCheck = (check: T.Check): boolean =>
   AUTOMATION_TOKENS.some((token) => check.name.toLowerCase().includes(token));
-const skippedReviewBot = (row: T.PrSnapshot): boolean =>
-  row.kind === "open" &&
-  row.ci.all.some(
-    (check) => check.kind === "skipped" && isReviewBotCheck(check)
-  );
+const skippedReviewBot = (row: T.PrSnapshot): boolean => {
+  if (row.kind !== "open") return false;
+  const byName = new Map<string, T.Check[]>();
+  for (const check of row.ci.all) {
+    byName.set(check.name, [...(byName.get(check.name) ?? []), check]);
+  }
+  return [...byName.values()].some((group) => {
+    const bot = group.find(isReviewBotCheck);
+    return (
+      bot !== undefined &&
+      group.some((check) => check.kind === "skipped") &&
+      !group.some(
+        (check) =>
+          check.kind === "passed" ||
+          check.kind === "pending" ||
+          check.reportedState === "SUCCESS"
+      )
+    );
+  });
+};
 export async function readSnapshot(args: {
   readonly reader: T.GitHubReader;
   readonly context: T.PrContext;

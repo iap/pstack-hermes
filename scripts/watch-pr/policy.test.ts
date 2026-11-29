@@ -233,6 +233,26 @@ it("still reports READY when an unrelated check is skipped", async () => {
   expect(classifyPr(snapshot).kind).toBe("ready");
 });
 
+it("ignores a superseded skipped review-bot run when another run passed", async () => {
+  const snapshot = await readSnapshot({
+    reader: fakeReader({
+      fastPath: {
+        kind: "checks",
+        checks: [
+          skippedCheck("CodeRabbit"),
+          passingCheck("CodeRabbit"),
+          passingCheck("ci"),
+        ],
+      },
+    }),
+    context: context(16),
+    pendingHistory: "include",
+    allowDraft: false,
+  });
+
+  expect(classifyPr(snapshot).kind).toBe("ready");
+});
+
 it("reports skipped review automation on a draft PR while CI is pending", async () => {
   const snapshot = await readSnapshot({
     reader: fakeReader({
