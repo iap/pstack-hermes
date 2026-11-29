@@ -819,3 +819,57 @@ def test_shipped_skills_allow_generic_main_phrases(tmp_path):
     lines = check_docs.check(tmp_path)[1]
 
     assert not any("hardcoded trunk branch in shipped skill" in line for line in lines)
+def test_pr_template_claim_missing_block_fails(tmp_path):
+    _write(tmp_path / "CONTRIBUTING.md", "Our [PR template] requires doctor exit 0.\n")
+    _write(tmp_path / ".github" / "PULL_REQUEST_TEMPLATE.md", "## Verification\n")
+
+    lines = check_docs.check(tmp_path)[1]
+
+    assert any("PR template gate claim" in line and "claim block" in line for line in lines)
+
+
+def test_shipped_skills_flag_wrapped_trunk_instruction(tmp_path):
+    _write(
+        tmp_path / "skills" / "demo" / "SKILL.md",
+        "Create a branch off\n`main`.\n",
+    )
+
+    lines = check_docs.check(tmp_path)[1]
+
+    assert any("hardcoded trunk branch in shipped skill" in line for line in lines)
+
+
+def test_shipped_skills_allow_non_branch_main_prose(tmp_path):
+    _write(
+        tmp_path / "skills" / "demo" / "SKILL.md",
+        "Work on main functionality.\n",
+    )
+
+    lines = check_docs.check(tmp_path)[1]
+
+    assert not any("hardcoded trunk branch in shipped skill" in line for line in lines)
+
+
+def test_shipped_skills_flag_git_switch_and_rebase(tmp_path):
+    _write(
+        tmp_path / "skills" / "demo" / "SKILL.md",
+        "git switch main.\ngit rebase master.\n",
+    )
+
+    lines = check_docs.check(tmp_path)[1]
+
+    flagged = [line for line in lines if "hardcoded trunk branch in shipped skill" in line]
+    assert len(flagged) == 2
+
+
+def test_shipped_skills_flag_origin_range_but_not_suffixed_branch(tmp_path):
+    _write(
+        tmp_path / "skills" / "demo" / "SKILL.md",
+        "git diff origin/main...HEAD.\ngit diff origin/master-feature...HEAD.\n",
+    )
+
+    lines = check_docs.check(tmp_path)[1]
+
+    flagged = [line for line in lines if "hardcoded trunk branch in shipped skill" in line]
+    assert len(flagged) == 1
+    assert "2:" not in flagged[0]

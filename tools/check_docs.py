@@ -117,7 +117,7 @@ HARDCODED_TRUNK_RE = re.compile(
     r"\s+`?(?:main|master)`?(?=\s|`|[.,;:!?)\]]|$)"
     r"|(?<![\w./-])(?:origin/|refs/heads/|refs/remotes/origin/)(?:main|master)\b"
     r"|(?<![\w./-])`?(?:main|master)`?\s+(?:stays|is)\b)"
-    r"(?!\s+(?:thread|point|character|context|drive|focus)\b)",
+    r"(?!\s+(?:thread|point|character|context|drive|focus|functionality)\b)",
     re.IGNORECASE,
 )
 
@@ -640,7 +640,10 @@ def check_pr_template_claims(root: Path = ROOT) -> list[str]:
         r"The \[PR template\].*?(?=\n## |\Z)", _read(contributing), re.DOTALL
     )
     if not claim:
-        return []
+        return [
+            "PR template gate claim: claim block missing in CONTRIBUTING.md "
+            "(expected 'The [PR template]' paragraph)"
+        ]
     verification = re.search(
         r"^##\s+Verification\b(.*?)(?=^##\s|\Z)",
         _read(template),
@@ -669,12 +672,16 @@ def check_default_branch_refs(root: Path = ROOT) -> list[str]:
         return []
     problems: list[str] = []
     for path in sorted(skills.rglob("*.md")):
-        for lineno, line in enumerate(_read(path).splitlines(), start=1):
-            if HARDCODED_TRUNK_RE.search(line):
-                problems.append(
-                    f"{path.relative_to(root).as_posix()}:{lineno}: "
-                    "hardcoded trunk branch in shipped skill"
-                )
+        text = _read(path)
+        lines = {
+            text.count("\n", 0, match.start()) + 1
+            for match in HARDCODED_TRUNK_RE.finditer(text)
+        }
+        for lineno in sorted(lines):
+            problems.append(
+                f"{path.relative_to(root).as_posix()}:{lineno}: "
+                "hardcoded trunk branch in shipped skill"
+            )
     return problems
 
 
