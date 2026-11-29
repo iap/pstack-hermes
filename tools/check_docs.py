@@ -109,8 +109,15 @@ PR_GATE_TOKENS = (
     ("bun run test", ("bun run test",)),
     ("bun run typecheck", ("bun run typecheck",)),
 )
-DEFAULT_BRANCH_RE = re.compile(
-    r"\b(?:off|diff|against|default(?:\s+branch)?)\s+`?main`?(?=\s|\.|$|,|`)",
+# Hardcoded trunk names in shipped skills leak this repo's branch into consumer
+# repos. Detect trunk guidance ("off main", "origin/master", "main stays") while
+# leaving generic prose ("main thread", "main point") alone.
+HARDCODED_TRUNK_RE = re.compile(
+    r"(?:\b(?:off|diff|against|default(?:\s+branch)?|on|to|into|from|based\s+on)"
+    r"\s+`?(?:main|master)`?(?=\s|`|[.,;:!?)\]]|$)"
+    r"|(?<![\w./-])(?:origin/|refs/heads/|refs/remotes/origin/)(?:main|master)\b"
+    r"|(?<![\w./-])`?(?:main|master)`?\s+(?:stays|is)\b)"
+    r"(?!\s+(?:thread|point|character|context|drive|focus)\b)",
     re.IGNORECASE,
 )
 
@@ -663,10 +670,10 @@ def check_default_branch_refs(root: Path = ROOT) -> list[str]:
     problems: list[str] = []
     for path in sorted(skills.rglob("*.md")):
         for lineno, line in enumerate(_read(path).splitlines(), start=1):
-            if DEFAULT_BRANCH_RE.search(line):
+            if HARDCODED_TRUNK_RE.search(line):
                 problems.append(
                     f"{path.relative_to(root).as_posix()}:{lineno}: "
-                    "default branch 'main' in shipped skill"
+                    "hardcoded trunk branch in shipped skill"
                 )
     return problems
 
@@ -682,7 +689,7 @@ CHECKS = (
     ("vocabulary map matches gate lists and skill", check_vocab_map),
     ("validate stage order matches code", check_validate_stage_order),
     ("PR template gate claims match its boxes", check_pr_template_claims),
-    ("shipped skills name the repo trunk", check_default_branch_refs),
+    ("shipped skills avoid hardcoded trunk branches", check_default_branch_refs),
 )
 
 

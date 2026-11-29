@@ -12,7 +12,7 @@ Defer to Comment Sicko's fresh perspective.
 
 ## Scope
 
-Use the caller's files or diff. Otherwise use the current diff against the base branch, default `master`, including the working tree.
+Use the caller's files or diff. Otherwise use the current diff against the target repository's base branch, including the working tree.
 
 ## Steps
 

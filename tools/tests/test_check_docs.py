@@ -795,4 +795,27 @@ def test_shipped_skills_do_not_default_to_main(tmp_path):
 
     lines = check_docs.check(tmp_path)[1]
 
-    assert any("default branch 'main'" in line for line in lines)
+    assert any("hardcoded trunk branch in shipped skill" in line for line in lines)
+
+
+def test_shipped_skills_flag_more_hardcoded_trunk_phrasings(tmp_path):
+    _write(
+        tmp_path / "skills" / "demo" / "SKILL.md",
+        "Merge into main.\nAbsorb values that landed on master.\n",
+    )
+
+    lines = check_docs.check(tmp_path)[1]
+
+    flagged = [line for line in lines if "hardcoded trunk branch in shipped skill" in line]
+    assert len(flagged) == 2
+
+
+def test_shipped_skills_allow_generic_main_phrases(tmp_path):
+    _write(
+        tmp_path / "skills" / "demo" / "SKILL.md",
+        "Keep the main thread focused. The main point is clear.\n",
+    )
+
+    lines = check_docs.check(tmp_path)[1]
+
+    assert not any("hardcoded trunk branch in shipped skill" in line for line in lines)
