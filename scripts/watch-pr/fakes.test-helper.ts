@@ -45,6 +45,17 @@ export function pendingCheck(name = "ci"): Check {
   };
 }
 
+export function skippedCheck(name = "review-bot"): Check {
+  return {
+    kind: "skipped",
+    name,
+    reportedState: "SKIPPED",
+    description: "",
+    link: "",
+    workflow: "",
+  };
+}
+
 export function failedCheck(name = "ci"): Check {
   return {
     kind: "failed",

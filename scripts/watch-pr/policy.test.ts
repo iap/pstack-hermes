@@ -17,6 +17,7 @@ import {
   failedCheck,
   passingCheck,
   pendingCheck,
+  skippedCheck,
 } from "./fakes.test-helper.ts";
 import type {
   GitHubReader,
@@ -195,6 +196,41 @@ it("attributes a stack wait to the PR whose checks are pending, not the bottom",
     frontier: { number: 21 },
     pending: [{ name: "upstack-build" }],
   });
+});
+
+it("blocks READY when a review-bot check is skipped", async () => {
+  const snapshot = await readSnapshot({
+    reader: fakeReader({
+      fastPath: {
+        kind: "checks",
+        checks: [passingCheck("ci"), skippedCheck("CodeRabbit")],
+      },
+    }),
+    context: context(13),
+    pendingHistory: "include",
+    allowDraft: false,
+  });
+
+  expect(classifyPr(snapshot)).toMatchObject({
+    kind: "blocker",
+    blocker: { kind: "merge-gate", reason: "review-automation-skipped" },
+  });
+});
+
+it("still reports READY when an unrelated check is skipped", async () => {
+  const snapshot = await readSnapshot({
+    reader: fakeReader({
+      fastPath: {
+        kind: "checks",
+        checks: [passingCheck("ci"), skippedCheck("optional-deploy")],
+      },
+    }),
+    context: context(14),
+    pendingHistory: "include",
+    allowDraft: false,
+  });
+
+  expect(classifyPr(snapshot).kind).toBe("ready");
 });
 
 it("waits on a draft while checks are pending, then reports the draft gate", async () => {

@@ -51,7 +51,16 @@ const AUTOMATION_TOKENS = [
   "security review",
   "pr review automation",
   "review automation",
+  "coderabbit",
+  "qodo",
 ] as const;
+const isReviewBotCheck = (check: T.Check): boolean =>
+  AUTOMATION_TOKENS.some((token) => check.name.toLowerCase().includes(token));
+const skippedReviewBot = (row: T.PrSnapshot): boolean =>
+  row.kind === "open" &&
+  row.ci.all.some(
+    (check) => check.kind === "skipped" && isReviewBotCheck(check)
+  );
 export async function readSnapshot(args: {
   readonly reader: T.GitHubReader;
   readonly context: T.PrContext;
@@ -162,7 +171,9 @@ function gateReason(
   if (row.facts.isDraft && !allowDraft) return "draft-pr";
   return row.facts.reviewDecision === "CHANGES_REQUESTED"
     ? "changes-requested"
-    : null;
+    : skippedReviewBot(row)
+      ? "review-automation-skipped"
+      : null;
 }
 function gateBlocker(
   row: T.PrSnapshot,
