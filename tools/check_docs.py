@@ -676,6 +676,27 @@ def check_pr_template_claims(root: Path = ROOT) -> list[str]:
     return problems
 
 
+def _mask_path_operands(line: str) -> str:
+    """Blank `-- <path>` operands for path-taking git subcommands, per command.
+
+    Shell separators (`;`, `&&`, `||`) end a command, so masking stops at the
+    separator and later commands on the same line are still scanned. Offsets are
+    preserved so line numbers stay correct.
+    """
+    parts = re.split(r"(;|&&|\|\|)", line)
+    out = []
+    for part in parts:
+        if part in (";", "&&", "||"):
+            out.append(part)
+            continue
+        if re.search(r"\bgit\s+(?:diff|checkout|reset|log)\b", part):
+            head = re.split(r"\s--(?:\s|$)", part)[0]
+            out.append(head + " " * (len(part) - len(head)))
+        else:
+            out.append(part)
+    return "".join(out)
+
+
 def check_default_branch_refs(root: Path = ROOT) -> list[str]:
     skills = root / "skills"
     if not skills.is_dir():
@@ -683,13 +704,7 @@ def check_default_branch_refs(root: Path = ROOT) -> list[str]:
     problems: list[str] = []
     for path in sorted(skills.rglob("*.md")):
         text = _read(path)
-        # Blank out `-- <path>` operands for path-taking subcommands so a path
-        # like `main.py` is not read as a branch; keep offsets for line numbers.
-        masked = "\n".join(
-            re.split(r"\s--(?:\s|$)", line)[0] + " " * (len(line) - len(re.split(r"\s--(?:\s|$)", line)[0]))
-            if re.search(r"\bgit\s+(?:diff|checkout|reset|log)\b", line) else line
-            for line in text.split("\n")
-        )
+        masked = "\n".join(_mask_path_operands(line) for line in text.split("\n"))
         lines = {
             masked.count("\n", 0, match.start()) + 1
             for match in DEFAULT_BRANCH_RE.finditer(masked)

@@ -828,6 +828,17 @@ def test_shipped_skills_ignore_path_operand_after_dashdash(tmp_path):
     assert "2:" in flagged[0]
 
 
+def test_shipped_skills_resume_after_shell_separator(tmp_path):
+    _write(
+        tmp_path / "skills" / "demo" / "SKILL.md",
+        "git diff -- README.md && git switch main\ngit diff -- other.py\n",
+    )
+    lines = check_docs.check(tmp_path)[1]
+    flagged = [line for line in lines if "hardcoded trunk branch in shipped skill" in line]
+    assert len(flagged) == 1
+    assert "1:" in flagged[0]
+
+
 def test_shipped_skills_allow_generic_main_phrases(tmp_path):
     _write(
         tmp_path / "skills" / "demo" / "SKILL.md",
