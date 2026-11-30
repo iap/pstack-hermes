@@ -839,6 +839,12 @@ def test_shipped_skills_resume_after_shell_separator(tmp_path):
     assert "1:" in flagged[0]
 
 
+def test_shipped_skills_ignore_quoted_separator_in_path(tmp_path):
+    _write(tmp_path / "skills" / "demo" / "SKILL.md", "git diff -- 'archive;origin/main'\n")
+    lines = check_docs.check(tmp_path)[1]
+    assert not any("hardcoded trunk branch in shipped skill" in line for line in lines)
+
+
 def test_shipped_skills_allow_generic_main_phrases(tmp_path):
     _write(
         tmp_path / "skills" / "demo" / "SKILL.md",

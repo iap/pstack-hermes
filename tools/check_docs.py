@@ -676,16 +676,51 @@ def check_pr_template_claims(root: Path = ROOT) -> list[str]:
     return problems
 
 
+def _split_unquoted(line: str) -> list[str]:
+    """Split a shell line on `;`, `&&`, `||` outside of quotes.
+
+    Separators inside single or double quotes belong to an argument (for
+    example a path named `archive;origin/main`) and must not end the command.
+    """
+    parts: list[str] = []
+    buf: list[str] = []
+    quote = ""
+    i = 0
+    while i < len(line):
+        ch = line[i]
+        if quote:
+            buf.append(ch)
+            if ch == quote:
+                quote = ""
+            i += 1
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            buf.append(ch)
+            i += 1
+            continue
+        sep = ch if ch == ";" else (line[i : i + 2] if line[i : i + 2] in ("&&", "||") else "")
+        if sep:
+            parts.append("".join(buf))
+            buf = []
+            parts.append(sep)
+            i += len(sep)
+            continue
+        buf.append(ch)
+        i += 1
+    parts.append("".join(buf))
+    return parts
+
+
 def _mask_path_operands(line: str) -> str:
     """Blank `-- <path>` operands for path-taking git subcommands, per command.
 
-    Shell separators (`;`, `&&`, `||`) end a command, so masking stops at the
-    separator and later commands on the same line are still scanned. Offsets are
-    preserved so line numbers stay correct.
+    Shell separators (`;`, `&&`, `||`) end a command only outside quotes, so
+    masking stops at the separator and later commands on the same line are still
+    scanned. Offsets are preserved so line numbers stay correct.
     """
-    parts = re.split(r"(;|&&|\|\|)", line)
     out = []
-    for part in parts:
+    for part in _split_unquoted(line):
         if part in (";", "&&", "||"):
             out.append(part)
             continue
