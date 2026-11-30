@@ -112,11 +112,15 @@ PR_GATE_TOKENS = (
 # Hardcoded trunk names in shipped skills leak this repo's branch into consumer
 # repos. Detect trunk guidance ("off main", "origin/master", "main stays") while
 # leaving generic prose ("main thread", "main point") alone.
-HARDCODED_TRUNK_RE = re.compile(
-    r"(?:\b(?:off|diff|against|default(?:\s+branch)?|on|to|into|from|based\s+on)"
-    r"\s+`?(?:main|master)`?(?=\s|`|[.,;:!?)\]]|$)"
-    r"|(?<![\w./-])(?:origin/|refs/heads/|refs/remotes/origin/)(?:main|master)\b"
-    r"|(?<![\w./-])`?(?:main|master)`?\s+(?:stays|is)\b)"
+# Detect trunk guidance ("off main", "origin/master", "main stays", `git switch main`)
+# while leaving generic prose ("main thread", "main functionality") alone.
+DEFAULT_BRANCH_RE = re.compile(
+    r"(?:(?:\b(?:off|diff|against|default(?:\s+branch)?|on|to|into|from|based\s+on)\s+)"
+    r"`?(?:main|master)`?(?=\s|`|[.,;:!?)\]]|$)"
+    r"|(?<![\w./-])(?:origin/|refs/heads/|refs/remotes/[\w./-]+/)(?:main|master)(?![\w-])"
+    r"|(?<![\w./-])`?(?:main|master)`?\s+(?:stays|is)\b"
+    r"|\bgit\s+(?:switch|checkout|rebase|merge|diff|log|pull|fetch)\b[^.\n]*?"
+    r"(?<![\w/$.`-])(?:main|master)(?![\w-]))"
     r"(?!\s+(?:thread|point|character|context|drive|focus|functionality)\b)",
     re.IGNORECASE,
 )
@@ -675,7 +679,7 @@ def check_default_branch_refs(root: Path = ROOT) -> list[str]:
         text = _read(path)
         lines = {
             text.count("\n", 0, match.start()) + 1
-            for match in HARDCODED_TRUNK_RE.finditer(text)
+            for match in DEFAULT_BRANCH_RE.finditer(text)
         }
         for lineno in sorted(lines):
             problems.append(
