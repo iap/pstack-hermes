@@ -845,6 +845,20 @@ def test_shipped_skills_ignore_quoted_separator_in_path(tmp_path):
     assert not any("hardcoded trunk branch in shipped skill" in line for line in lines)
 
 
+def test_shipped_skills_handle_escaped_quote_in_path(tmp_path):
+    path = tmp_path / "skills" / "demo" / "SKILL.md"
+    path.parent.mkdir(parents=True)
+    # A quoted path naming origin/main is not a branch reference.
+    path.write_text('git diff -- "archive\\"origin/main"\n', encoding="utf-8")
+    lines = check_docs.check(tmp_path)[1]
+    assert not any("hardcoded trunk branch in shipped skill" in line for line in lines)
+    # A later command after an escaped-quote path is still scanned.
+    path.write_text('git diff -- "archive\\"name" && git switch main\n', encoding="utf-8")
+    lines = check_docs.check(tmp_path)[1]
+    flagged = [line for line in lines if "hardcoded trunk branch in shipped skill" in line]
+    assert len(flagged) == 1
+
+
 def test_shipped_skills_allow_generic_main_phrases(tmp_path):
     _write(
         tmp_path / "skills" / "demo" / "SKILL.md",

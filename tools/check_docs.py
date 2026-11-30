@@ -35,6 +35,7 @@ import argparse
 import ast
 import json
 import re
+import shlex
 import sys
 from pathlib import Path
 from urllib.parse import urlparse
@@ -676,60 +677,41 @@ def check_pr_template_claims(root: Path = ROOT) -> list[str]:
     return problems
 
 
-def _split_unquoted(line: str) -> list[str]:
-    """Split a shell line on `;`, `&&`, `||` outside of quotes.
-
-    Separators inside single or double quotes belong to an argument (for
-    example a path named `archive;origin/main`) and must not end the command.
-    """
-    parts: list[str] = []
-    buf: list[str] = []
-    quote = ""
-    i = 0
-    while i < len(line):
-        ch = line[i]
-        if quote:
-            buf.append(ch)
-            if ch == quote:
-                quote = ""
-            i += 1
-            continue
-        if ch in ("'", '"'):
-            quote = ch
-            buf.append(ch)
-            i += 1
-            continue
-        sep = ch if ch == ";" else (line[i : i + 2] if line[i : i + 2] in ("&&", "||") else "")
-        if sep:
-            parts.append("".join(buf))
-            buf = []
-            parts.append(sep)
-            i += len(sep)
-            continue
-        buf.append(ch)
-        i += 1
-    parts.append("".join(buf))
-    return parts
-
-
 def _mask_path_operands(line: str) -> str:
-    """Blank `-- <path>` operands for path-taking git subcommands, per command.
+    """Mask `-- <path>` operands, tokenizing the line the way a shell does.
 
-    Shell separators (`;`, `&&`, `||`) end a command only outside quotes, so
-    masking stops at the separator and later commands on the same line are still
-    scanned. Offsets are preserved so line numbers stay correct.
+    `shlex` handles single/double quotes, escaped quotes, and separators, so a
+    quoted path named `archive;origin/main` is one token and does not split into
+    a second command. Only path-taking subcommands (`diff`, `checkout`, `reset`,
+    `log`) drop tokens after `--`; a following `&& git switch main` is kept and
+    still scanned. Unparseable input is returned unchanged (fail closed, so it is
+    still scanned).
     """
-    out = []
-    for part in _split_unquoted(line):
-        if part in (";", "&&", "||"):
-            out.append(part)
+    try:
+        lex = shlex.shlex(line, posix=True, punctuation_chars=";&|")
+        lex.whitespace_split = True
+        lex.commenters = ""
+        tokens = list(lex)
+    except ValueError:
+        return line
+    out: list[str] = []
+    drop_paths = False
+    for token in tokens:
+        if token in (";", "&&", "||"):
+            drop_paths = False
+            out.append(token)
             continue
-        if re.search(r"\bgit\s+(?:diff|checkout|reset|log)\b", part):
-            head = re.split(r"\s--(?:\s|$)", part)[0]
-            out.append(head + " " * (len(part) - len(head)))
-        else:
-            out.append(part)
-    return "".join(out)
+        if drop_paths:
+            continue
+        if token == "--":
+            drop_paths = True
+            out.append(token)
+            continue
+        out.append(token)
+    # Only mask when the line actually holds a path-taking git subcommand.
+    if not re.search(r"\bgit\s+(?:diff|checkout|reset|log)\b", " ".join(out)):
+        return line
+    return " ".join(out)
 
 
 def check_default_branch_refs(root: Path = ROOT) -> list[str]:
