@@ -74,7 +74,12 @@ else
 	else
 		if git -C "$main_wt" fetch "$default_remote" "+refs/heads/$trunk:refs/remotes/$default_remote/$trunk" --quiet 2>/dev/null; then
 			trunk_url=$(git -C "$main_wt" remote get-url "$default_remote" 2>/dev/null || echo "$default_remote")
-			fetched_refs=$(printf '%s\t%s' "$default_remote/$trunk" "$trunk_url")
+			fetched_refs=$(printf '%s	%s	%s' "$default_remote/$trunk" "$trunk_url" "$trunk")
+			# Capture the trunk commit once. A linked worktree's publication fetch
+			# can overwrite the shared remote-tracking ref (worktreeConfig URL), so
+			# later rows must compare against this pinned commit, not the shared ref.
+			trunk_commit=$(git -C "$main_wt" rev-parse "refs/remotes/$default_remote/$trunk" 2>/dev/null || true)
+			[ -z "$trunk_commit" ] && { echo "warn: could not resolve trunk commit; merged column unavailable" >&2; trunk=""; }
 		else
 			echo "warn: could not fetch $default_remote/$trunk; merged column unavailable" >&2
 			trunk=""
@@ -105,7 +110,7 @@ git worktree list --porcelain | awk '/^worktree /{print substr($0, 10)}' | while
 	# Squash-merged branches are not ancestors of the trunk, so PR state is the
 	# real signal; merge-base only catches fast-forward/rebase merges.
 	if [ -z "$trunk" ]; then merged=unknown
-	elif git merge-base --is-ancestor "$head" "refs/remotes/$default_remote/$trunk" 2>/dev/null; then merged=YES
+	elif [ -n "$trunk_commit" ] && git merge-base --is-ancestor "$head" "$trunk_commit" 2>/dev/null; then merged=YES
 	else merged=no; fi
 
 	# Distinguish real WIP (tracked edits) from disposable untracked scratch.
@@ -135,8 +140,8 @@ git worktree list --porcelain | awk '/^worktree /{print substr($0, 10)}' | while
 	upstream_branch=$branch
 	if [ -n "$merge_ref" ]; then upstream_branch=${merge_ref#refs/heads/}; fi
 	push_url=$(git -C "$wt" remote get-url "$push_remote" 2>/dev/null || echo "$push_remote")
-	cache_key=$(printf '%s\t%s' "$compare_ref" "$push_url")
-	if [ -n "$branch" ] && ! printf '%s\n' "$fetched_refs" | grep -qF "$cache_key"; then
+	cache_key=$(printf '%s	%s	%s' "$compare_ref" "$push_url" "$upstream_branch")
+	if [ -n "$branch" ] && ! printf '%s\n' "$fetched_refs" | grep -qxF "$cache_key"; then
 		git -C "$wt" fetch "$push_remote" "+refs/heads/$upstream_branch:refs/remotes/$compare_ref" --quiet 2>/dev/null || echo "warn: could not fetch $compare_ref; pushed column may be stale" >&2
 		fetched_refs="$fetched_refs
 $cache_key"

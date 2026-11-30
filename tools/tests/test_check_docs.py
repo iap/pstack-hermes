@@ -723,5 +723,29 @@ def test_hardcoded_trunk_ref_in_fenced_command_fails(tmp_path):
     assert any("hardcoded trunk ref" in p and "git switch main" in p for p in problems)
 
 
+def test_hardcoded_trunk_operand_in_fetch_fails(tmp_path):
+    _write(
+        tmp_path / "skills" / "poteto-mode" / "playbooks" / "multi-phase-plan.md",
+        "- [ ] `git fetch upstream main` for a fork.\n",
+    )
+
+    problems = check_docs.check_portable_trunk_refs(tmp_path)
+
+    # The repository operand is stripped before matching; the remaining branch
+    # operand is reported as `git fetch main`.
+    assert any("hardcoded trunk ref" in p and "git fetch main" in p for p in problems)
+
+
+def test_hardcoded_trunk_outside_backtick_substitution_fails(tmp_path):
+    _write(
+        tmp_path / "skills" / "poteto-mode" / "playbooks" / "autopilot-full.md",
+        "```sh\ngit show main:skills/swarm/SKILL.md > `mktemp`\n```\n",
+    )
+
+    problems = check_docs.check_portable_trunk_refs(tmp_path)
+
+    assert any("hardcoded trunk ref" in p and "git show main" in p for p in problems)
+
+
 def test_repository_playbooks_are_portable():
     assert check_docs.check_portable_trunk_refs(Path(check_docs.ROOT)) == []

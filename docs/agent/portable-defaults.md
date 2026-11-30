@@ -18,19 +18,21 @@ The release ZIP ships `skills/`, `scripts/`, `config/`, `assets/`, `README.md`,
 `LICENSE`, `plugin.json` and lockfiles. A branch, path, tool or model those files
 assume belongs to the user's environment, not to this repository.
 
-- Default branch: resolve the trunk remote first, then use `refs/remotes/<trunk-remote>/HEAD`
-  (`git symbolic-ref refs/remotes/<trunk-remote>/HEAD`). When that ref is
-  absent, derive `<repository>` from `git remote get-url <trunk-remote>` and query
-  the forge default with `gh repo view <repository> --json defaultBranchRef`;
-  report discovery as incomplete when that repository cannot be queried. Fetch
-  the discovered branch into its named remote-tracking ref with
+- Default branch: resolve the trunk remote first, then derive
+  `<repository>` from `git remote get-url <trunk-remote>` and query the forge
+  default with `git ls-remote --symref <trunk-remote> HEAD` (or
+  `gh repo view <repository> --json defaultBranchRef` when GitHub access is
+  available). Report discovery as incomplete when neither source answers. Never
+  trust a cached `refs/remotes/<trunk-remote>/HEAD` alias: after a remote default
+  rename it resolves and fetches the wrong branch, so discovery must never
+  count a resolving alias as success. Fetch the discovered branch into its named
+  remote-tracking ref with
   `git fetch <trunk-remote> +refs/heads/<branch>:refs/remotes/<trunk-remote>/<branch>`,
   and use
-  `refs/remotes/<trunk-remote>/<branch>` for every read. If `git remote set-head --auto`
-  fails, resolve the current default from `git ls-remote --symref`; do not trust
-  a cached `origin/HEAD`. Re-resolve and fetch at every audit tick so reads use
-  the current default. Never assume a branch or remote name,
-  and never use bare `HEAD`, `refs/heads/...` or the current checkout as trunk.
+  `refs/remotes/<trunk-remote>/<branch>` for every read. Re-resolve and fetch at
+  every audit tick so reads use the current default. Never assume a branch or
+  remote name, and never use bare `HEAD`, `refs/heads/...` or the current
+  checkout as trunk.
 - Remote: the trunk remote must hold the trunk, not merely be the upstream of
   whichever branch the main worktree has checked out. Use the main worktree's
   upstream only when that branch is its remote's default; otherwise take the
@@ -53,7 +55,8 @@ assume belongs to the user's environment, not to this repository.
 
 ## Fail closed
 
-If discovery fails, report an unknown or incomplete result. Never substitute the
+If discovery or the required fetch fails, report an unknown or incomplete result,
+even when a cached ref resolves. Do not read or reset to stale refs. Never substitute the
 current checkout branch for the trunk: that can compare a branch with itself and
 call it merged. `scripts/worktree-audit.sh` is the reference pattern (`merged=unknown`
 plus a stderr warning).

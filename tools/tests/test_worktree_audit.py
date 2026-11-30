@@ -315,3 +315,48 @@ def test_audit_keeps_publication_fallback_when_trunk_discovery_fails(tmp_path):
     rows = [line for line in result.stdout.splitlines() if "pub-fallback-wt" in line]
     assert rows and "\tpushed\t" in rows[0]
     assert "unknown" in rows[0]
+
+
+def test_audit_reports_unmerged_descendant(tmp_path):
+    """A feature commit ahead of trunk must not be reported as merged."""
+    upstream = tmp_path / "pin-upstream.git"
+    repo = tmp_path / "pin-repo"
+    subprocess.run(["git", "init", "-q", "--bare", str(upstream)], check=True)
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    subprocess.run(["git", "-C", str(repo), "config", "user.email", "test@example.com"], check=True)
+    subprocess.run(["git", "-C", str(repo), "config", "user.name", "Test"], check=True)
+    subprocess.run(["git", "-C", str(repo), "symbolic-ref", "HEAD", "refs/heads/trunk"], check=True)
+    (repo / "file.txt").write_text("base", encoding="utf-8")
+    subprocess.run(["git", "-C", str(repo), "add", "file.txt"], check=True)
+    subprocess.run(["git", "-C", str(repo), "commit", "-qm", "base"], check=True)
+    subprocess.run(["git", "-C", str(repo), "remote", "add", "origin", str(upstream)], check=True)
+    subprocess.run(["git", "-C", str(repo), "push", "-q", "origin", "trunk"], check=True)
+    subprocess.run(
+        ["git", "--git-dir=" + str(upstream), "symbolic-ref", "HEAD", "refs/heads/trunk"],
+        check=True,
+    )
+    subprocess.run(["git", "-C", str(repo), "config", "branch.trunk.remote", "origin"], check=True)
+
+    # A linked worktree with one commit beyond the trunk.
+    wt = tmp_path / "pin-wt"
+    subprocess.run(
+        ["git", "-C", str(repo), "worktree", "add", "-q", "-b", "feature", str(wt), "trunk"],
+        check=True,
+    )
+    (wt / "other.txt").write_text("unrelated", encoding="utf-8")
+    subprocess.run(["git", "-C", str(wt), "add", "other.txt"], check=True)
+    subprocess.run(
+        ["git", "-C", str(wt), "-c", "user.email=t@e", "-c", "user.name=T", "commit", "-qm", "unrelated"],
+        check=True,
+    )
+    # This simple ancestry control does not exercise a tracking-ref overwrite.
+    unrelated = subprocess.check_output(["git", "-C", str(wt), "rev-parse", "HEAD"], text=True).strip()
+    pinned = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "refs/remotes/origin/trunk"], text=True).strip()
+
+    result = subprocess.run(["bash", str(AUDIT), str(repo)], capture_output=True, text=True, check=False)
+
+    rows = [line for line in result.stdout.splitlines() if "pin-wt" in line]
+    assert unrelated != pinned
+    assert rows, result.stdout
+    # The feature commit is not an ancestor of the pinned trunk commit.
+    assert "\tno\t" in rows[0], rows[0]
