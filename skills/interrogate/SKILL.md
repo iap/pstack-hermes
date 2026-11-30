@@ -15,7 +15,7 @@ The deliverable is a synthesized verdict. Do NOT auto-apply changes.
 Identify what to review from context:
 
 - If the user points at specific files or a diff, use that
-- If on a feature branch, run `git diff <base>...HEAD`, where `<base>` is the target repository's default branch (`git symbolic-ref --short refs/remotes/origin/HEAD`), for the full changeset
+- If on a feature branch, run `git diff <base>...HEAD`, where `<base>` is the target repository's default branch (resolve the trunk remote, then `git symbolic-ref --short refs/remotes/<trunk-remote>/HEAD`; do not assume `origin`), for the full changeset
 - If the user's message references recent work, gather the relevant files
 
 Package the diff (or file contents) plus any surrounding context files the reviewers need to understand the code.

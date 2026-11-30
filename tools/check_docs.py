@@ -658,11 +658,17 @@ def check_pr_template_claims(root: Path = ROOT) -> list[str]:
         verification.group(1) if verification else "",
         re.MULTILINE,
     )
+    # Strip inline Markdown so a backticked `validate` matches the "validate" alias.
+    def _plain(text: str) -> str:
+        return re.sub(r"[`*_]", "", text).casefold()
+
+    claim_text = _plain(claim.group(0))
+    box_texts = [_plain(box) for box in boxes]
     problems: list[str] = []
     for label, aliases in PR_GATE_TOKENS:
-        if not any(alias in claim.group(0).casefold() for alias in aliases):
+        if not any(alias in claim_text for alias in aliases):
             continue
-        if not any(any(alias in box.casefold() for alias in aliases) for box in boxes):
+        if not any(any(alias in box for alias in aliases) for box in box_texts):
             problems.append(
                 f"PR template gate claim: {label!r} is required in CONTRIBUTING.md "
                 f"but has no Verification box in {PR_TEMPLATE}"
@@ -677,9 +683,16 @@ def check_default_branch_refs(root: Path = ROOT) -> list[str]:
     problems: list[str] = []
     for path in sorted(skills.rglob("*.md")):
         text = _read(path)
+        # Blank out `-- <path>` operands for path-taking subcommands so a path
+        # like `main.py` is not read as a branch; keep offsets for line numbers.
+        masked = "\n".join(
+            re.split(r"\s--(?:\s|$)", line)[0] + " " * (len(line) - len(re.split(r"\s--(?:\s|$)", line)[0]))
+            if re.search(r"\bgit\s+(?:diff|checkout|reset|log)\b", line) else line
+            for line in text.split("\n")
+        )
         lines = {
-            text.count("\n", 0, match.start()) + 1
-            for match in DEFAULT_BRANCH_RE.finditer(text)
+            masked.count("\n", 0, match.start()) + 1
+            for match in DEFAULT_BRANCH_RE.finditer(masked)
         }
         for lineno in sorted(lines):
             problems.append(

@@ -810,6 +810,24 @@ def test_shipped_skills_flag_more_hardcoded_trunk_phrasings(tmp_path):
     assert len(flagged) == 2
 
 
+def test_pr_template_claim_backticked_alias_matches(tmp_path):
+    _write(
+        tmp_path / "CONTRIBUTING.md",
+        "The [PR template](.github/PULL_REQUEST_TEMPLATE.md) requires `validate` exit 0.\n",
+    )
+    _write(tmp_path / ".github" / "PULL_REQUEST_TEMPLATE.md", "## Verification\n")
+    lines = check_docs.check(tmp_path)[1]
+    assert any("PR template gate claim" in line and "validate" in line for line in lines)
+
+
+def test_shipped_skills_ignore_path_operand_after_dashdash(tmp_path):
+    _write(tmp_path / "skills" / "demo" / "SKILL.md", "git diff -- main.py\ngit diff main...HEAD\n")
+    lines = check_docs.check(tmp_path)[1]
+    flagged = [line for line in lines if "hardcoded trunk branch in shipped skill" in line]
+    assert len(flagged) == 1
+    assert "2:" in flagged[0]
+
+
 def test_shipped_skills_allow_generic_main_phrases(tmp_path):
     _write(
         tmp_path / "skills" / "demo" / "SKILL.md",
