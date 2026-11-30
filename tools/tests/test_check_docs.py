@@ -870,6 +870,17 @@ def test_shipped_skills_mask_paths_per_command(tmp_path):
     assert "2:" in flagged[0]
 
 
+def test_shipped_skills_handle_inline_code_commands(tmp_path):
+    _write(
+        tmp_path / "skills" / "demo" / "SKILL.md",
+        "`git diff -- main.py`\n`git diff main...HEAD`\n",
+    )
+    lines = check_docs.check(tmp_path)[1]
+    flagged = [line for line in lines if "hardcoded trunk branch in shipped skill" in line]
+    assert len(flagged) == 1
+    assert "2:" in flagged[0]
+
+
 def test_shipped_skills_allow_generic_main_phrases(tmp_path):
     _write(
         tmp_path / "skills" / "demo" / "SKILL.md",

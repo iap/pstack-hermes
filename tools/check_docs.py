@@ -689,8 +689,11 @@ def _mask_path_operands(line: str) -> str:
     `git diff|checkout|reset|log`. A later `git merge -- origin/main` keeps its
     operand, and unparseable input is returned unchanged (fail closed).
     """
+    # Markdown inline-code backticks are not shell syntax and would otherwise
+    # stay attached to the command token (`git).
+    stripped = line.replace("`", "")
     try:
-        lex = shlex.shlex(line, posix=True, punctuation_chars=";&|")
+        lex = shlex.shlex(stripped, posix=True, punctuation_chars=";&|")
         lex.whitespace_split = True
         lex.commenters = ""
         tokens = list(lex)
