@@ -33,12 +33,14 @@ Tests alone are not sufficient verification. A PR is verified only when its unit
 
 - [ ] State the protocol and this plan to the operator, then stop. Start execution only on the operator's explicit go.
 - [ ] On the operator's go, write this exact text to `goal.md` next to the plan file in the agent store as the armed goal. "<The plan path, the PR ids in order, the verification rule, who merges, and the done condition.>"
-- [ ] Read these from trunk at program start. Re-read them at every tick.
-  - [ ] `git show origin/master:skills/poteto-mode/playbooks/<execution playbook>.md`
-  - [ ] `git show origin/master:skills/swarm/SKILL.md`
+- [ ] Resolve the trunk remote from the main worktree's configured upstream only when its configured merge ref is that remote's default; treat `.` as local and otherwise fall back to the first configured remote. Discover the current default from that remote, not a cached HEAD alias: derive `<repository>` from `git remote get-url <trunk-remote>` and query `gh repo view <repository> --json defaultBranchRef`, or use `git ls-remote --symref <trunk-remote> HEAD`. Fetch it with `git fetch <trunk-remote> +refs/heads/<branch>:refs/remotes/<trunk-remote>/<branch>` and use the fetched `refs/remotes/<trunk-remote>/<branch>` for every read below. Re-resolve and fetch at program start and every tick. Stop with an incomplete verdict if discovery or fetch fails, even when a cached ref resolves; do not run the trunk reads. Never assume a branch or remote name, and never use bare `HEAD`, `refs/heads/...` or the current checkout as trunk.
+- [ ] Read these from trunk at program start. Re-read them at every tick after re-resolving and fetching the default.
+  - [ ] Pin the trunk commit once per tick with `git rev-parse --verify refs/remotes/<trunk-remote>/<branch>^{commit}` and record that SHA in the tick's decision trail. Read every trunk file below from that SHA with `git show <trunk-sha>:<path>` so one tick cannot mix versions if another worktree updates the shared ref mid-read.
+  - [ ] `git show <trunk-sha>:skills/poteto-mode/playbooks/<execution playbook>.md`
+  - [ ] `git show <trunk-sha>:skills/swarm/SKILL.md`
   - [ ] Read the installed control skill at `<control skill path>`. When it is unavailable, mark the live verdict incomplete.
-  - [ ] `git show origin/master:skills/poteto-mode/playbooks/opening-a-pr.md`
-  - [ ] `git show origin/master:skills/<each other leaf skill the program uses>`
+  - [ ] `git show <trunk-sha>:skills/poteto-mode/playbooks/opening-a-pr.md`
+  - [ ] `git show <trunk-sha>:skills/<each other leaf skill the program uses>`
 - [ ] Arm the 30-minute audit tick. In a local session, a recurring hermes cron job that delivers the tick prompt. In a local root, a wake chain arms each tick as a recurring hermes cron job whose delivery re-wakes this session. Never leave the cadence to memory.
 - [ ] Use this tick prompt, verbatim. "Re-read the execution playbook from trunk and the armed `goal.md` from the store. Audit the operation against both and fix drift in this tick. Probe every active lane and judge progress by side effects only. Stand down a stuck lane and dispatch its replacement now. Then post a short status message to the operator in chat only when the audit found a tracked change that no earlier status message reported, such as a PR opened, a code-ready head, a round launched or closed, a verdict, a merge, a stuck agent and the action taken, a blocker added or cleared, or a decision only the operator can make. Name every such change and nothing else. Do not repeat a table, the merged list, or an unchanged blocker. If the audit found none, end the turn with no reply text. Either way, log this tick's row in your decision trail. The row names the items reported, or none."
 - [ ] On the operator's hold or stand-down, send every owner a zero-writes order at once.
@@ -47,7 +49,7 @@ Tests alone are not sufficient verification. A PR is verified only when its unit
 
 - [ ] Spawn one owner per PR with the full lifecycle the execution playbook names.
 - [ ] Follow this dependency graph. Start dependent work only after its parent merges, or base it on the parent branch when the execution playbook stacks.
-  - [ ] <PR id> and <PR id> are independent and first. Both branch from `origin/master`.
+  - [ ] <PR id> and <PR id> are independent and first. Both branch from the freshly fetched `refs/remotes/<trunk-remote>/<branch>` ref discovered above.
   - [ ] <PR id> after <PR id>.
 - [ ] Hold the file boundaries. <PR id or class> touches only `<glob>`.
 - [ ] Hold the review gate. <PR ids> change an interaction. They wait for the operator's review in chat with screenshots and a video before merge.
@@ -71,7 +73,20 @@ Tests alone are not sufficient verification. A PR is verified only when its unit
 
 Each live lane runs on its own lane VM at the PR head. Drive through `control-ui` or `control-cli`.
 
-- [ ] `git fetch origin <head-branch> && git checkout <head SHA>`.
+- [ ] Resolve the lane head's own upstream remote and ref from
+  `branch.<head-branch>.remote` and `branch.<head-branch>.merge` (never assume
+  `origin`). Stop with an incomplete verdict when remote is missing or local
+  (`.`) or when `branch.<head-branch>.merge` is not a `refs/heads/` source. Fetch
+  the configured source ref with
+  `git fetch <upstream-remote> +<upstream-source>:refs/remotes/<upstream-remote>/<upstream-source>`.
+  Stop with an incomplete verdict on fetch failure before checking ancestry; a
+  cached destination ref can still contain the reported SHA. Use the configured
+  source branch in the destination so a differently named
+  local branch cannot overwrite another branch's tracking ref. Verify the
+  reported head SHA is contained in that same fetched ref
+  (`git merge-base --is-ancestor <reported-sha> refs/remotes/<upstream-remote>/<upstream-source>`);
+  stop with an incomplete verdict when it is not. Check out the reported SHA,
+  not a branch tip that may have moved.
 - [ ] <Start the backend and the surface. Wait for ready.>
 - [ ] <Deliver input only through the control skill's commands. Name the read-only diagnostics.>
 - [ ] Save every screenshot to a scratch directory under the system temp (`swarm-<pr-id>/worker-<n>/<slug>.png`) and return the paths with the report.

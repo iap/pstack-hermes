@@ -18,6 +18,8 @@ broke:
    `after-install.md` would have failed every release).
 5. Install docs (`README.md`, `docs/USING.md`) do not resurrect the dead
    `master` subdirectory install route.
+6. Shipped playbooks resolve the trunk at runtime instead of hardcoding
+   `origin/master` or `origin/main`.
 
 Exit codes: 0 clean; 1 drift found; 2 unreadable input.
 """
@@ -65,6 +67,16 @@ STALE_INSTALL_RE = re.compile(
     r"|subdirectory\s+installs?\s+are\s+re-cloned"
     r"|Subdirectory\s+updates\s+replace\s+shipped\s+skills",
     re.IGNORECASE,
+)
+HARDCODED_TRUNK_RE = re.compile(
+    r"\b[A-Za-z0-9][A-Za-z0-9_.-]*/(?:master|main)\b"
+    r"|\b(?:branch|branches|worktree|reset)\b[^.\n]{0,40}`(?:[A-Za-z0-9][A-Za-z0-9_.-]*/)?(?:master|main)`"
+)
+GIT_COMMAND_TRUNK_RE = re.compile(
+    r"\bgit[ \t]+(?:-C[ \t]+[^\s`]+[ \t]+)?(?:reset[ \t]+--hard|worktree[ \t]+add|checkout|switch|branch|rebase|merge|diff|log|fetch)"
+    r"[^`\n;&|]*(?<![\w/$/-])(?:master|main)\b"
+    r"|\bgit[ \t]+pull[ \t]+(?:[^\s`]+[ \t]+)?(?<![\w/$/-])(?:master|main)\b"
+    r"|\bgit[ \t]+show[ \t]+[^`\n;&|:]*(?<![\w/$/-])(?:master|main)(?::|\b)"
 )
 LEGACY_REPO = "iap/pstack-hermes"
 LEGACY_PREFIX_TERMINATORS = " \t\r\n/`'\"(=:"
@@ -263,6 +275,70 @@ def check_stale_install_route(root: Path = ROOT) -> list[str]:
                     f"{rel}:{lineno}: stale subdirectory-install route: {snippet}"
                 )
             start = pos + len(LEGACY_REPO)
+    return problems
+
+
+def _continued_lines(text: str):
+    """Join shell backslash-newlines, retaining the first physical line number."""
+    pending = ""
+    start = 1
+    for lineno, line in enumerate(text.splitlines(keepends=True), 1):
+        if not pending:
+            start = lineno
+        if line.endswith("\\\n"):
+            pending += line[:-2]
+            continue
+        yield start, pending + line.rstrip("\r\n")
+        pending = ""
+    if pending:
+        yield start, pending
+
+
+def check_portable_trunk_refs(root: Path = ROOT) -> list[str]:
+    problems: list[str] = []
+    for playbook in sorted((root / "skills").glob("*/playbooks/*.md")):
+        text = _read(playbook)
+        for lineno, line in _continued_lines(text):
+            for match in HARDCODED_TRUNK_RE.finditer(line):
+                snippet = " ".join(match.group(0).split())
+                problems.append(
+                    f"{playbook.relative_to(root)}:{lineno}: hardcoded trunk ref: {snippet}; "
+                    "discover the current default, fetch it, and use its qualified remote-tracking ref"
+                )
+            spans = re.findall(r"`([^`]*)`", line)
+            segments = spans or [line]
+            if spans:
+                # A line can mix a literal git command with a backtick substitution
+                # (e.g. `git show main:... > \`mktemp\``). The per-span pass above only
+                # sees `mktemp`; scan the text outside spans as well so the literal
+                # command is not accepted just because a substitution is present.
+                segments.append(re.sub(r"`[^`]*`", " ", line))
+            for segment in segments:
+                for command in re.split(r"(?:;|&&|\|\|)", segment):
+                    is_fetch = bool(re.search(r"\bgit[ \t]+(?:fetch|pull)\b", command))
+                    # Most commands use `--` to introduce path operands, so
+                    # text after it is not a branch. `switch` alone uses it as
+                    # an option terminator, so its branch operand follows it.
+                    path_split = not bool(re.search(r"\bgit[ \t]+switch\b", command))
+                    command_part = re.split(r"\s--(?:\s|$)", command)[0] if path_split else command
+                    command_part = re.sub(r"--(?!onto\b)[A-Za-z][\w-]*=[^\s]+", "", command_part)
+                    if is_fetch:
+                        # `git fetch|pull <repo> <ref>` has two operands; only
+                        # the second is a branch. Identify and remove the
+                        # repository operand BEFORE expanding variables, or
+                        # `git fetch $remote main --prune` loses the repo name
+                        # first and then reads `main` as the repo.
+                        command_part = re.sub(
+                            r"\bgit[ \t]+(fetch|pull)[ \t]+\S+(?=[ \t]+|$)",
+                            r"git \1 ", command_part, count=1,
+                        )
+                    command_part = re.sub(r"\$\{[^}]*\}|\$[A-Za-z_][A-Za-z0-9_]*", "", command_part)
+                    for match in GIT_COMMAND_TRUNK_RE.finditer(command_part):
+                        snippet = " ".join(match.group(0).split())
+                        problems.append(
+                            f"{playbook.relative_to(root)}:{lineno}: hardcoded trunk ref: {snippet}; "
+                            "discover the current default, fetch it, and use its qualified remote-tracking ref"
+                        )
     return problems
 
 
@@ -506,6 +582,7 @@ CHECKS = (
     ("layout matches .gitattributes", check_layout_manifest),
     ("no stale package subdirectory paths", check_stale_paths),
     ("no stale subdirectory-install route", check_stale_install_route),
+    ("shipped playbooks avoid hardcoded trunk refs", check_portable_trunk_refs),
     ("release packaging sources exist", check_release_sources),
     ("model panel matches docs/MODELS.md", check_model_map),
     ("vocabulary map matches gate lists and skill", check_vocab_map),
