@@ -677,15 +677,17 @@ def check_pr_template_claims(root: Path = ROOT) -> list[str]:
     return problems
 
 
-def _mask_path_operands(line: str) -> str:
-    """Mask `-- <path>` operands, tokenizing the line the way a shell does.
+_PATH_SUBCOMMANDS = frozenset({"diff", "checkout", "reset", "log"})
 
-    `shlex` handles single/double quotes, escaped quotes, and separators, so a
-    quoted path named `archive;origin/main` is one token and does not split into
-    a second command. Only path-taking subcommands (`diff`, `checkout`, `reset`,
-    `log`) drop tokens after `--`; a following `&& git switch main` is kept and
-    still scanned. Unparseable input is returned unchanged (fail closed, so it is
-    still scanned).
+
+def _mask_path_operands(line: str) -> str:
+    """Mask `-- <path>` operands only inside path-taking git commands.
+
+    The line is tokenized with `shlex`, so quoted paths and separators behave as
+    a shell sees them. Tokens are grouped into command segments at `;`, `&&`,
+    `||`; `--` drops the rest of *that* segment only when the segment runs
+    `git diff|checkout|reset|log`. A later `git merge -- origin/main` keeps its
+    operand, and unparseable input is returned unchanged (fail closed).
     """
     try:
         lex = shlex.shlex(line, posix=True, punctuation_chars=";&|")
@@ -694,24 +696,31 @@ def _mask_path_operands(line: str) -> str:
         tokens = list(lex)
     except ValueError:
         return line
-    out: list[str] = []
-    drop_paths = False
+    segments: list[list[str]] = [[]]
     for token in tokens:
         if token in (";", "&&", "||"):
-            drop_paths = False
-            out.append(token)
+            segments.append([token])
+            segments.append([])
+        else:
+            segments[-1].append(token)
+    masked: list[str] = []
+    for seg in segments:
+        if len(seg) == 1 and seg[0] in (";", "&&", "||"):
+            masked.extend(seg)
             continue
-        if drop_paths:
-            continue
-        if token == "--":
-            drop_paths = True
-            out.append(token)
-            continue
-        out.append(token)
-    # Only mask when the line actually holds a path-taking git subcommand.
-    if not re.search(r"\bgit\s+(?:diff|checkout|reset|log)\b", " ".join(out)):
+        if (
+            len(seg) >= 2
+            and seg[0] == "git"
+            and seg[1] in _PATH_SUBCOMMANDS
+            and "--" in seg
+        ):
+            seg = seg[: seg.index("--") + 1]
+        masked.extend(seg)
+    out = " ".join(masked)
+    # No path command on the line: keep the original text and its backticks.
+    if not re.search(r"\bgit\s+(?:diff|checkout|reset|log)\b", out):
         return line
-    return " ".join(out)
+    return out
 
 
 def check_default_branch_refs(root: Path = ROOT) -> list[str]:
