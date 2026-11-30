@@ -4,6 +4,7 @@ import {
   WatcherQueryError,
   mapRollupNode,
   orderStack,
+  paginateReviewThreads,
   parsePullRequest,
   parseReviewThreads,
   resolveChecks,
@@ -289,18 +290,66 @@ describe("context and stack discovery", () => {
         number: parsePrNumber(41),
         headRefName: "base-feature",
         baseRefName: "main",
+        headRepository: context,
       },
       {
         number: context.number,
         headRefName: "feature",
         baseRefName: "base-feature",
+        headRepository: context,
       },
       {
         number: parsePrNumber(43),
         headRefName: "upstack",
         baseRefName: "feature",
+        headRepository: context,
       },
     ]);
     expect(ordered.map((item) => Number(item.number))).toEqual([41, 42, 43]);
+  });
+});
+
+describe("stack ordering is cycle-safe", () => {
+  it("does not loop when fork and base branches have the same name", () => {
+    const ordered = orderStack(context, [
+      { number: context.number, headRefName: "master", baseRefName: "master",
+        headRepository: { owner: "contributor", repo: "repo" } },
+    ]);
+    expect(ordered.map((item) => Number(item.number))).toEqual([42]);
+  });
+
+  it("rejects a two-PR head/base cycle", () => {
+    expect(() => orderStack(context, [
+      { number: parsePrNumber(41), headRefName: "a", baseRefName: "b", headRepository: context },
+      { number: context.number, headRefName: "b", baseRefName: "a", headRepository: context },
+    ])).toThrow(WatcherQueryError);
+  });
+});
+
+describe("review thread pagination", () => {
+  it("fetches pages to exhaustion and merges nodes", async () => {
+    const resolved = { id: "r", isResolved: true, comments: { nodes: [] } };
+    const unresolved = { id: "u", isResolved: false, comments: { nodes: [] } };
+    const page1 = {
+      nodes: Array.from({ length: 100 }, () => resolved),
+      endCursor: "cursor1",
+    };
+    const page2 = { nodes: [unresolved], endCursor: null };
+    let calls = 0;
+    const nodes = await paginateReviewThreads(async (after) => {
+      calls += 1;
+      expect(after).toEqual(calls === 1 ? null : "cursor1");
+      return calls === 1 ? page1 : page2;
+    });
+    expect(calls).toBe(2);
+    expect(nodes).toHaveLength(101);
+  });
+
+  it("stops after a single page when there is no next cursor", async () => {
+    const nodes = await paginateReviewThreads(async () => ({
+      nodes: [{ id: "one", isResolved: true, comments: { nodes: [] } }],
+      endCursor: null,
+    }));
+    expect(nodes).toHaveLength(1);
   });
 });

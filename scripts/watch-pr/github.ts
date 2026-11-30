@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import type * as T from "./types.ts";
 import { nonEmpty, parsePrNumber } from "./types.ts";
 export const REVIEW_THREADS_QUERY =
-  "\nquery ReviewThreads($owner: String!, $repo: String!, $pr: Int!) {\n  repository(owner: $owner, name: $repo) {\n    pullRequest(number: $pr) {\n      reviewThreads(first: 100) {\n        nodes {\n          id\n          isResolved\n          comments(first: 10) {\n            nodes {\n              body\n              createdAt\n              path\n              line\n              author { login }\n            }\n          }\n        }\n      }\n    }\n  }\n}\n";
+  "\nquery ReviewThreads($owner: String!, $repo: String!, $pr: Int!, $after: String) {\n  repository(owner: $owner, name: $repo) {\n    pullRequest(number: $pr) {\n      reviewThreads(first: 100, after: $after) {\n        nodes {\n          id\n          isResolved\n          comments(first: 10) {\n            nodes {\n              body\n              createdAt\n              path\n              line\n              author { login }\n            }\n          }\n        }\n        pageInfo {\n          hasNextPage\n          endCursor\n        }\n      }\n    }\n  }\n}\n";
 export const PR_COMMIT_STATUS_QUERY =
   "\nquery PrCommitStatuses($owner: String!, $repo: String!, $pr: Int!) {\n  repository(owner: $owner, name: $repo) {\n    pullRequest(number: $pr) {\n      commits(last: 50) {\n        nodes {\n          commit {\n            oid\n            statusCheckRollup {\n              state\n            }\n          }\n        }\n      }\n    }\n  }\n}\n";
 export const PR_CHECK_ROLLUP_QUERY =
@@ -115,6 +115,20 @@ function string(value: unknown, path: string): string {
 }
 const optionalString = (value: unknown, path: string): string | null =>
   value === null ? null : string(value, path);
+function pageCursor(value: unknown, path: string): string | null {
+  const page = record(value, path);
+  if (typeof page.hasNextPage !== "boolean")
+    missing(`${path}.hasNextPage`, page.hasNextPage);
+  const cursor = optionalString(page.endCursor, `${path}.endCursor`);
+  if (page.hasNextPage && (cursor === null || cursor.trim() === ""))
+    missing(`${path}.endCursor`, page.endCursor);
+  return page.hasNextPage ? cursor : null;
+}
+function trackCursor(cursor: string | null, seen: Set<string>, path: string): void {
+  if (cursor === null) return;
+  if (cursor.trim() === "" || seen.has(cursor)) missing(path, cursor);
+  seen.add(cursor);
+}
 function enumValue<const V extends readonly string[]>(
   value: unknown,
   values: V,
@@ -451,6 +465,8 @@ function graphqlArgs(
 }
 
 export class GhGitHubReader implements T.GitHubReader {
+  constructor(private readonly query: typeof runJson = runJson) {}
+
   async originRepo(): Promise<T.Repository | null> {
     const result = await run(["git", "remote", "get-url", "origin"]);
     return result.code === 0 ? parseRemote(result.stdout) : null;
@@ -459,7 +475,7 @@ export class GhGitHubReader implements T.GitHubReader {
     const argv: [string, ...string[]] = ["gh", "pr", "view"];
     if (pr !== null) argv.push(String(pr));
     argv.push("--json", "number,url");
-    const object = record(await runJson(argv), "current PR");
+    const object = record(await this.query(argv), "current PR");
     const parsed = parsePrUrl(string(object.url, "current PR.url"));
     return {
       ...parsed,
@@ -468,7 +484,7 @@ export class GhGitHubReader implements T.GitHubReader {
   }
   async pullRequest(context: T.PrContext): Promise<T.PullRequestFacts> {
     return parsePullRequest(
-      await runJson([
+      await this.query([
         "gh",
         "pr",
         "view",
@@ -484,7 +500,7 @@ export class GhGitHubReader implements T.GitHubReader {
   async openPullRequests(
     repository: T.Repository
   ): Promise<readonly T.OpenPullRequest[]> {
-    const value = await runJson([
+    const value = await this.query([
       "gh",
       "pr",
       "list",
@@ -495,12 +511,30 @@ export class GhGitHubReader implements T.GitHubReader {
       "--limit",
       "300",
       "--json",
-      "number,headRefName,baseRefName",
+      "number,headRefName,baseRefName,headRepository,headRepositoryOwner",
     ]);
-    return list(value, "open PRs").map((item, index) => {
+    const rows = list(value, "open PRs");
+    if (rows.length >= 300)
+      invalidStack("Open PR list reached the 300-row limit; cannot certify a complete stack. Use an explicit --queued-stack --stack-prs list.");
+    return rows.map((item, index) => {
       const object = record(item, `open PRs[${index}]`);
+      const ownerValue = object.headRepositoryOwner;
+      const repoValue = object.headRepository;
+      const owner = ownerValue === null || ownerValue === undefined
+        ? null
+        : string(record(ownerValue, `open PRs[${index}].headRepositoryOwner`).login, `open PRs[${index}].headRepositoryOwner.login`).trim();
+      const hasOwner = owner !== null && owner !== "";
+      const hasRepo = repoValue !== null && repoValue !== undefined;
+      if (hasOwner !== hasRepo) missing(`open PRs[${index}].headRepository`, object.headRepository);
+      let headRepository: T.Repository | null = null;
+      if (hasOwner && hasRepo) {
+        const repo = string(record(repoValue, `open PRs[${index}].headRepository`).name, `open PRs[${index}].headRepository.name`);
+        if (!repo.trim()) missing(`open PRs[${index}].headRepository`, object.headRepository);
+        headRepository = { owner, repo };
+      }
       return {
         number: parsePrNumber(object.number, `open PRs[${index}].number`),
+        headRepository,
         headRefName: string(
           object.headRefName,
           `open PRs[${index}].headRefName`
@@ -540,7 +574,7 @@ export class GhGitHubReader implements T.GitHubReader {
   ): Promise<T.RollupPage> {
     const argv = graphqlArgs(PR_CHECK_ROLLUP_QUERY, context);
     if (after !== null) argv.push("-f", `after=${after}`);
-    const value = await runJson(argv);
+    const value = await this.query(argv);
     const commits = list(
       at(value, ["data", "repository", "pullRequest", "commits", "nodes"]),
       "commits.nodes"
@@ -559,26 +593,54 @@ export class GhGitHubReader implements T.GitHubReader {
     const checks = list(contexts.nodes, "contexts.nodes")
       .map(mapRollupNode)
       .filter((check): check is T.Check => check !== null);
-    const page = record(contexts.pageInfo, "contexts.pageInfo");
-    if (typeof page.hasNextPage !== "boolean")
-      missing("contexts.pageInfo.hasNextPage", page.hasNextPage);
-    const cursor = optionalString(
-      page.endCursor,
-      "contexts.pageInfo.endCursor"
-    );
-    return { checks, endCursor: page.hasNextPage && cursor ? cursor : null };
+    return { checks, endCursor: pageCursor(contexts.pageInfo, "contexts.pageInfo") };
   }
   async reviewThreads(
     context: T.PrContext
   ): Promise<readonly T.ReviewThread[]> {
-    return parseReviewThreads(
-      await runJson(graphqlArgs(REVIEW_THREADS_QUERY, context))
-    );
+    const nodes = await paginateReviewThreads(async (after) => {
+      const argv = graphqlArgs(REVIEW_THREADS_QUERY, context);
+      if (after !== null) argv.push("-f", `after=${after}`);
+      const value = await this.query(argv);
+      const pageNodes = list(
+        at(value, [
+          "data",
+          "repository",
+          "pullRequest",
+          "reviewThreads",
+          "nodes",
+        ]),
+        "reviewThreads.nodes"
+      );
+      const cursor = pageCursor(
+        at(value, [
+          "data",
+          "repository",
+          "pullRequest",
+          "reviewThreads",
+          "pageInfo",
+        ]),
+        "reviewThreads.pageInfo"
+      );
+      return {
+        nodes: pageNodes,
+        endCursor: cursor,
+      };
+    });
+    return parseReviewThreads({
+      data: {
+        repository: {
+          pullRequest: {
+            reviewThreads: { nodes },
+          },
+        },
+      },
+    });
   }
   async commitRollups(
     context: T.PrContext
   ): Promise<readonly T.CommitRollup[]> {
-    const value = await runJson(graphqlArgs(PR_COMMIT_STATUS_QUERY, context));
+    const value = await this.query(graphqlArgs(PR_COMMIT_STATUS_QUERY, context));
     const commits = list(
       at(value, ["data", "repository", "pullRequest", "commits", "nodes"]),
       "commits.nodes"
@@ -601,6 +663,24 @@ export class GhGitHubReader implements T.GitHubReader {
   }
 }
 
+export async function paginateReviewThreads(
+  fetchPage: (after: string | null) => Promise<{
+    nodes: readonly unknown[];
+    endCursor: string | null;
+  }>
+): Promise<unknown[]> {
+  const nodes: unknown[] = [];
+  const seen = new Set<string>();
+  let after: string | null = null;
+  do {
+    const page = await fetchPage(after);
+    nodes.push(...page.nodes);
+    after = page.endCursor;
+    trackCursor(after, seen, "reviewThreads.pageInfo.endCursor");
+  } while (after !== null);
+  return nodes;
+}
+
 export async function resolveChecks(
   reader: T.GitHubReader,
   context: T.PrContext
@@ -609,11 +689,13 @@ export async function resolveChecks(
   const direct = fast.kind === "checks" ? nonEmpty(fast.checks) : null;
   if (direct !== null) return { source: "gh-pr-checks", checks: direct };
   const checks: T.Check[] = [];
+  const seen = new Set<string>();
   let after: string | null = null;
   do {
     const page = await reader.checkRollupPage(context, after);
     checks.push(...page.checks);
     after = page.endCursor;
+    trackCursor(after, seen, "contexts.pageInfo.endCursor");
   } while (after !== null);
   const fallback = nonEmpty(checks);
   if (fallback !== null) return { source: "graphql-rollup", checks: fallback };
@@ -647,41 +729,71 @@ export async function resolveContext(args: {
     number: args.pr ?? inferred.number,
   };
 }
+function invalidStack(detail: string): never {
+  throw new WatcherQueryError({ kind: "invalid-stack", retryable: false, detail });
+}
+function branchKey(repository: T.Repository, branch: string): string {
+  return JSON.stringify([repository.owner.toLowerCase(), repository.repo.toLowerCase(), branch]);
+}
 export function orderStack(
   context: T.PrContext,
   open: readonly T.OpenPullRequest[]
 ): T.NonEmpty<T.PrContext> {
-  const byNumber = new Map(open.map((pr) => [pr.number, pr]));
-  const byHead = new Map(open.map((pr) => [pr.headRefName, pr]));
+  const unusable = open.filter((pr) => pr.headRepository === null);
+  const stackRows = open.filter((pr) => pr.headRepository !== null);
+  if (unusable.some((pr) => pr.number === context.number))
+    invalidStack(`PR #${context.number} has no head repository`);
+  const byNumber = new Map(stackRows.map((pr) => [pr.number, pr]));
+  if (byNumber.size !== stackRows.length) invalidStack("Duplicate PR numbers in stack discovery");
+  const byHead = new Map<string, T.OpenPullRequest[]>();
   const children = new Map<string, T.OpenPullRequest[]>();
-  for (const pr of open)
-    children.set(pr.baseRefName, [...(children.get(pr.baseRefName) ?? []), pr]);
+  for (const pr of stackRows) {
+    if (pr.headRepository === null) invalidStack(`PR #${pr.number} has no head repository`);
+    const head = branchKey(pr.headRepository, pr.headRefName);
+    const base = branchKey(context, pr.baseRefName);
+    byHead.set(head, [...(byHead.get(head) ?? []), pr]);
+    children.set(base, [...(children.get(base) ?? []), pr]);
+  }
   for (const values of children.values())
     values.sort((a, b) => a.number - b.number);
   const start = byNumber.get(context.number);
   if (start === undefined) return [context];
   const down: T.OpenPullRequest[] = [];
+  const seen = new Set<T.PrNumber>([start.number]);
   let current = start;
-  while (byHead.has(current.baseRefName)) {
-    const parent = byHead.get(current.baseRefName);
+  while (true) {
+    const parents = byHead.get(branchKey(context, current.baseRefName)) ?? [];
+    if (parents.length > 1) invalidStack(`Ambiguous parents for PR #${current.number}`);
+    const parent = parents[0];
     if (parent === undefined) break;
+    if (seen.has(parent.number)) invalidStack(`Cycle in stack at PR #${parent.number}`);
+    seen.add(parent.number);
     down.push(parent);
     current = parent;
   }
-  const seen = new Set<T.PrNumber>([
-    ...down.map((pr) => pr.number),
-    start.number,
-  ]);
   const up: T.OpenPullRequest[] = [];
   const visit = (parent: T.OpenPullRequest): void => {
-    for (const child of children.get(parent.headRefName) ?? []) {
-      if (seen.has(child.number)) continue;
+    if (parent.headRepository === null)
+      invalidStack(`PR #${parent.number} has no head repository`);
+    const head = branchKey(parent.headRepository, parent.headRefName);
+    if ((byHead.get(head)?.length ?? 0) > 1)
+      invalidStack(`Ambiguous head branch for PR #${parent.number}`);
+    for (const child of children.get(head) ?? []) {
+      if (seen.has(child.number)) invalidStack(`Cycle in stack at PR #${child.number}`);
       seen.add(child.number);
       up.push(child);
       visit(child);
     }
   };
   visit(start);
+  const component = [...down, start, ...up];
+  const componentHeads = new Set(component.flatMap((pr) =>
+    pr.headRepository === null ? [] : [branchKey(pr.headRepository, pr.headRefName)]
+  ));
+  const componentBaseNames = new Set(component.map((pr) => pr.baseRefName));
+  for (const pr of unusable)
+    if (componentBaseNames.has(pr.headRefName) || componentHeads.has(branchKey(context, pr.baseRefName)))
+      invalidStack(`PR #${pr.number} has no head repository and could affect stack topology`);
   return (
     nonEmpty(
       [...down.reverse(), start, ...up].map((pr) => ({

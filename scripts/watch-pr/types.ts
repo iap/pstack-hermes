@@ -54,6 +54,7 @@ export interface OpenPullRequest {
   readonly number: PrNumber;
   readonly headRefName: string;
   readonly baseRefName: string;
+  readonly headRepository: Repository | null;
 }
 export interface ReviewComment {
   readonly authorLogin: string | null;
@@ -201,6 +202,11 @@ export type MergeBlocker =
       readonly reason: MergeGateReason;
     };
 export type QueryFailure =
+  | {
+      readonly kind: "invalid-stack";
+      readonly retryable: false;
+      readonly detail: string;
+    }
   | {
       readonly kind: "json-parse";
       readonly retryable: true;
