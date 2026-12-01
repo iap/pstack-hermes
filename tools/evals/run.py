@@ -564,6 +564,14 @@ def main(argv: list[str] | None = None) -> int:
         print("evals: no golden tasks found", file=sys.stderr)
         return 2
 
+    arms = ARMS if args.arm == "both" else ALL_ARMS if args.arm == "all" else (args.arm,)
+    if not any(case_runs_on_arm(case, arm) for case in cases for arm in arms):
+        print(
+            f"evals: no runnable case for arm(s) {', '.join(arms)}",
+            file=sys.stderr,
+        )
+        return 2
+
     ok, detail = preflight(args.hermes, args.preflight_timeout)
     if not ok:
         print(f"evals: preflight failed — {detail}", file=sys.stderr)
@@ -578,7 +586,6 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     print(f"evals: {probe_detail}")
 
-    arms = ARMS if args.arm == "both" else ALL_ARMS if args.arm == "all" else (args.arm,)
     records: list[dict] = []
     errors = 0
     skill_errors = 0
