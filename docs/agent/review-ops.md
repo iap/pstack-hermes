@@ -77,12 +77,17 @@ the cooldown expiry and trigger exactly once after it expires; a second
 rate-limit on the same head SHA escalates to the maintainer. At most one
 `full review` plus one `review` retry per head SHA.
 
-For CodeRabbit, one request per head SHA. Do not re-send its review command
-because a verdict is slow - that is noise, not pressure: a paused review does
-not resume because it was asked twice, and a running one gains nothing from a
-duplicate comment. Diagnose the state first (skipping / paused / running), clear
-it if paused, then wait. Repeating the command also buries the evidence the next
-reader needs under duplicate ask-and-ack comments.
+Per-head request budget: at most one `full review` plus one `review` retry per
+head SHA (the `review` retry covers a small fix push, a paused-check recovery
+pair, or a single rate-limit cooldown retry). The pause recovery pair
+(`@coderabbitai resume` + `@coderabbitai review`) and the rate-limit retry each
+count against this budget. A second pause or a second rate-limit on the same
+head SHA escalates to the maintainer instead of another trigger. Do not re-send
+the review command because a verdict is slow - that is noise, not pressure: a
+paused review does not resume because it was asked twice, and a running one
+gains nothing from a duplicate comment. Diagnose the state first (skipping /
+paused / running), clear it if paused, then wait. Repeating the command also
+buries the evidence the next reader needs under duplicate ask-and-ack comments.
 
 Round loop:
 1. Open the PR and wait for Qodo's initial automatic review. Bounded only: poll
