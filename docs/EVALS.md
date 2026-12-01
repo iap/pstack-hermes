@@ -99,6 +99,7 @@ difference real.
 | `session probe failed — no readable user and assistant turn` | `hermes -z` runs but the isolated home's gateway never persists a usable turn | use a host where a one-shot turn records messages; the sweep is refused before any case |
 | `Gateway draining: update_paused` | a live gateway holds the update fence | stop the gateway, finish the update |
 | `requires available credits` | paid model on an unfunded account | pass a `:free` model or add credits |
+| provider 429 / timeout | runner `error`, never a rubric `pass` or `fail` | back off and re-run manually; no automatic retry |
 | many `error` rows, no rubric output | harness/environment, not the method | fix the runner before drawing conclusions |
 
 ## Trust boundary for external content
