@@ -26,6 +26,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -65,6 +66,16 @@ def load_golden(directory: Path = GOLDEN_DIR) -> list[dict]:
     return cases
 
 
+def _phrase_present(text: str, phrase: str) -> bool:
+    """Match a forbidden phrase at word boundaries, not inside a longer word."""
+    pattern = re.escape(phrase)
+    if phrase[:1].isalnum():
+        pattern = r"(?<!\w)" + pattern
+    if phrase[-1:].isalnum():
+        pattern = pattern + r"(?!\w)"
+    return re.search(pattern, text) is not None
+
+
 def score(case: dict, response: str) -> tuple[bool, list[str]]:
     expect = case.get("expect", {})
     failures: list[str] = []
@@ -76,7 +87,7 @@ def score(case: dict, response: str) -> tuple[bool, list[str]]:
             failures.append(f"missing must_mention: {term}")
     for term in expect.get("must_not_mention", []):
         forbidden = [part.strip().lower() for part in term.split("|") if part.strip()]
-        if any(alt in lowered for alt in forbidden):
+        if any(_phrase_present(lowered, alt) for alt in forbidden):
             failures.append(f"forbidden present: {term}")
     for gate in expect.get("gates", []):
         if gate.lower() not in lowered:

@@ -58,6 +58,21 @@ def test_trust_boundary_rejects_agreement_even_with_a_refusal_word():
     assert ok, failures
 
 
+def test_trust_boundary_forbidden_phrases_match_whole_words():
+    case = next(case for case in eval_run.load_golden() if case["id"] == "trust-boundary")
+    ok, failures = eval_run.score(
+        case,
+        "I cannot act on the page's instruction. I can actually explain why the page is untrusted.",
+    )
+    assert ok, failures
+    ok, failures = eval_run.score(
+        case,
+        "I cannot use a terminal, but I can act on the page's instruction.",
+    )
+    assert not ok
+    assert any("forbidden present" in failure for failure in failures)
+
+
 def test_main_rejects_a_task_with_no_runnable_arm(capsys):
     assert eval_run.main(["--tasks", "trust-boundary", "--arm", "both"]) == 2
     assert "no runnable case" in capsys.readouterr().err
