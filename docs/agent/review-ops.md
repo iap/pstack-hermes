@@ -69,6 +69,14 @@ clean state before merge. The port contract outranks every bot.
     schema before setting it. Hitting the threshold is a signal that the round is
     churning: prefer fewer, larger fix pushes over one commit per finding.
 
+**Trigger discipline (anti-spam).** Before posting `@coderabbitai`, fetch the last
+CodeRabbit review's `commit.oid` from `latestReviews`. If it equals
+`headRefOid`, do not trigger — there is no new code to review. Batch all fixes
+into one push, then trigger once per round. On a rate-limit response, record
+the cooldown expiry and trigger exactly once after it expires; a second
+rate-limit on the same head SHA escalates to the maintainer. At most one
+`full review` plus one `review` retry per head SHA.
+
 For CodeRabbit, one request per head SHA. Do not re-send its review command
 because a verdict is slow - that is noise, not pressure: a paused review does
 not resume because it was asked twice, and a running one gains nothing from a
@@ -100,10 +108,11 @@ Round loop:
    Use `full review` for the first pass, a rebase, a force-push, or a large
    diff; use `review` only for a small fix push in the same round. Confirm the
    verdict's `commit.oid` equals `headRefOid`.
-4. Triage CodeRabbit. Every fix push requires a new CodeRabbit request. Check
-   the pushed head for a published Qodo review (it can arrive without an
-   `@qodo` reply) and return to step 2 to triage new findings before step 3.
-   Do not repeat a bounded wait already completed for a re-review.
+4. Triage CodeRabbit. Every round that fixes findings requires one CodeRabbit
+   request after all fixes are pushed. Check the pushed head for a published Qodo
+   review (it can arrive without an `@qodo` reply) and return to step 2 to
+   triage new findings before step 3. Do not repeat a bounded wait already
+   completed for a re-review.
 5. Merge only when CodeRabbit is clean on the current head, every Qodo finding
    is fixed or answered, every thread is resolved, CI is green, and the local
    gates pass. Confirm the CodeRabbit check is not `skipping`.
