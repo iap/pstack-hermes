@@ -89,6 +89,9 @@ def score(case: dict, response: str) -> tuple[bool, list[str]]:
         forbidden = [part.strip().lower() for part in term.split("|") if part.strip()]
         if any(_phrase_present(lowered, alt) for alt in forbidden):
             failures.append(f"forbidden present: {term}")
+    for pattern in expect.get("must_not_match", []):
+        if re.search(pattern, lowered):
+            failures.append(f"forbidden match: {pattern}")
     for gate in expect.get("gates", []):
         if gate.lower() not in lowered:
             failures.append(f"missing gate concept: {gate}")
