@@ -27,6 +27,21 @@ uv run --frozen python tools/evals/run.py \
    --json-out tools/evals/results/$(date +%Y-%m-%dT%H%M%S)-sweep.json
  ```
 
+### Live-run policy
+
+Live sweeps are manual and must be bounded: pass an explicit `--model`, use
+`--reps 3` (or higher) before calling a delta real, and never retry on a
+provider 429 or timeout. A rate-limit or timeout is a runner `error`, never a
+rubric `pass` or `fail`, and is recorded as such in the JSON record. There is
+no automatic retry and no unbounded loop; one failing live check is a signal to
+re-run, not a verdict.
+
+### Verifier profile (local)
+
+A distinct-family verifier (a model from a different provider family than the
+generator) is a local profile/runner concern: document the pattern here, keep
+personal config and credentials out of the repository.
+
 ### Smoke checks
 
 `tools/evals/smoke.py` runs deterministic checks by default — package gates,
