@@ -193,3 +193,11 @@ def test_seed_home_prunes_equivalent_checkout_path(tmp_path):
 
     data = smoke.yaml.safe_load((home / "config.yaml").read_text(encoding="utf-8"))
     assert data["skills"]["external_dirs"] == []
+
+
+def test_live_without_model_exits_as_cli_error(capsys):
+    with pytest.raises(SystemExit) as exc:
+        smoke.main(["--live"])
+
+    assert exc.value.code == 2
+    assert "--model is required with --live" in capsys.readouterr().err

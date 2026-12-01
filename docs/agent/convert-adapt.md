@@ -57,5 +57,6 @@ Prove the **built package** on hermes — not Cursor IDE dual-load.
 4. Publish (CI): a signed `v*` tag plus the dispatched `release` workflow is
    the only publishing path; nothing is published from a branch.
 
-Validate runs static → repo YAML → gold manifest → gold load, including
-the hermes adaptation contract and model-panel consistency.
+Validate runs static → gold manifest → gold load → doctor → repo YAML.
+The doctor stage is a read-only capture, not a package failure; the sequence
+also covers the hermes adaptation contract and model-panel consistency.

@@ -17,6 +17,7 @@ import {
   failedCheck,
   passingCheck,
   pendingCheck,
+  skippedCheck,
 } from "./fakes.test-helper.ts";
 import type {
   GitHubReader,
@@ -194,6 +195,81 @@ it("attributes a stack wait to the PR whose checks are pending, not the bottom",
     kind: "waiting",
     frontier: { number: 21 },
     pending: [{ name: "upstack-build" }],
+  });
+});
+
+it("blocks READY when a review-bot check is skipped", async () => {
+  const snapshot = await readSnapshot({
+    reader: fakeReader({
+      fastPath: {
+        kind: "checks",
+        checks: [passingCheck("ci"), skippedCheck("CodeRabbit")],
+      },
+    }),
+    context: context(13),
+    pendingHistory: "include",
+    allowDraft: false,
+  });
+
+  expect(classifyPr(snapshot)).toMatchObject({
+    kind: "blocker",
+    blocker: { kind: "merge-gate", reason: "review-automation-skipped" },
+  });
+});
+
+it("still reports READY when an unrelated check is skipped", async () => {
+  const snapshot = await readSnapshot({
+    reader: fakeReader({
+      fastPath: {
+        kind: "checks",
+        checks: [passingCheck("ci"), skippedCheck("optional-deploy")],
+      },
+    }),
+    context: context(14),
+    pendingHistory: "include",
+    allowDraft: false,
+  });
+
+  expect(classifyPr(snapshot).kind).toBe("ready");
+});
+
+it("ignores a superseded skipped review-bot run when another run passed", async () => {
+  const snapshot = await readSnapshot({
+    reader: fakeReader({
+      fastPath: {
+        kind: "checks",
+        checks: [
+          skippedCheck("CodeRabbit"),
+          passingCheck("CodeRabbit"),
+          passingCheck("ci"),
+        ],
+      },
+    }),
+    context: context(16),
+    pendingHistory: "include",
+    allowDraft: false,
+  });
+
+  expect(classifyPr(snapshot).kind).toBe("ready");
+});
+
+it("reports skipped review automation on a draft PR while CI is pending", async () => {
+  const snapshot = await readSnapshot({
+    reader: fakeReader({
+      facts: { isDraft: true },
+      fastPath: {
+        kind: "checks",
+        checks: [pendingCheck("ci"), skippedCheck("CodeRabbit")],
+      },
+    }),
+    context: context(15),
+    pendingHistory: "omit",
+    allowDraft: false,
+  });
+
+  expect(classifyPr(snapshot)).toMatchObject({
+    kind: "blocker",
+    blocker: { kind: "merge-gate", reason: "review-automation-skipped" },
   });
 });
 

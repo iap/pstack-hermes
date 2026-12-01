@@ -80,7 +80,7 @@ Show the draft to the user and take feedback. Expect multiple iterations. Cut ru
 
 ### 6. Land it
 
-Work in a worktree off main. Commit and open a PR. Don't push to main directly.
+Work in a worktree off `<base>`, the target repository's default branch (resolve the trunk remote first, then `git symbolic-ref --short refs/remotes/<trunk-remote>/HEAD`; do not assume `origin`). Commit and open a PR. Don't push to `<base>` directly.
 
 ## Guardrails
 

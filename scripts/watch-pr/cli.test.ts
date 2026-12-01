@@ -151,6 +151,27 @@ describe("rendering", () => {
       "| [#1](https://github.com/owner/repo/pull/1) | \u2014 | \u2014 | ✅ merged |"
     );
   });
+
+  it("names the skipped review-bot gate in the blocker action", () => {
+    const verdict = {
+      schemaVersion: 1,
+      sequence: 2,
+      observedAt: "2026-07-26T00:00:00.000Z",
+      mode: "single",
+      kind: "BLOCKER",
+      terminal: true,
+      exitCode: 6,
+      blocker: {
+        kind: "merge-gate",
+        pr: context,
+        reason: "review-automation-skipped",
+      },
+    } satisfies WatcherVerdict;
+
+    const rendered = renderPretty(verdict);
+    expect(rendered).toContain("BLOCKER: review-automation-skipped");
+    expect(rendered).toContain("skipping is not clean");
+  });
 });
 
 describe("main", () => {

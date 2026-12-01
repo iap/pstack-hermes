@@ -255,7 +255,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--active-home", type=Path, default=None)
     ap.add_argument("--json-out", type=Path, default=None)
     args = ap.parse_args(argv)
-
+    if args.live and not args.model:
+        ap.error("--model is required with --live")
     checks = select_checks(args.live, args.model)
     root = resolve_root(args.root)
     active = (args.active_home or Path(os.environ.get("HERMES_HOME", Path.home() / ".hermes"))).resolve()

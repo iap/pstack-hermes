@@ -20,6 +20,11 @@ broke:
    `master` subdirectory install route.
 6. Shipped playbooks resolve the trunk at runtime instead of hardcoding
    `origin/master` or `origin/main`.
+7. The stage order claimed in `docs/agent/convert-adapt.md` matches the
+   section order emitted by `tools/validate.py`.
+8. Gate claims in `CONTRIBUTING.md` have matching Verification boxes in the
+   PR template.
+9. Shipped skills do not hardcode a trunk branch such as `main`.
 
 Exit codes: 0 clean; 1 drift found; 2 unreadable input.
 """
@@ -30,6 +35,7 @@ import argparse
 import ast
 import json
 import re
+import shlex
 import sys
 from pathlib import Path
 from urllib.parse import urlparse
@@ -88,6 +94,37 @@ BARE_PACKAGE_RE = re.compile(r"(?<![\w./-])pstack/(?=\s|$|`)")
 CONTRACT_DOCS = frozenset({"AGENTS.md", "CONTRIBUTING.md"})
 LAYOUT_GENERATED_EXEMPT = frozenset({"plugin.yaml"})
 ZIP_SOURCE_RE = re.compile(r'zip -r pstack-"\$\{TAG_NAME\}"\.zip (?P<paths>[^;]+)')
+STAGE_DOC = "docs/agent/convert-adapt.md"
+PR_TEMPLATE = ".github/PULL_REQUEST_TEMPLATE.md"
+STAGE_MARKERS = (
+    ("static", "-- [1..3] static checks"),
+    ("gold manifest", "-- [4] GOLD check: real hermes loader"),
+    ("gold load", "-- [5] GOLD+ full load_agent_plugin"),
+    ("doctor", "-- [6] READ-ONLY CLI attempt"),
+    ("repo YAML", "-- [R] Repo YAML structural check"),
+)
+PR_GATE_TOKENS = (
+    ("validate", ("validate exit 0", "validate exits 0")),
+    ("doctor", ("doctor",)),
+    ("banned-construct scan", ("banned-construct",)),
+    ("bun run test", ("bun run test",)),
+    ("bun run typecheck", ("bun run typecheck",)),
+)
+# Hardcoded trunk names in shipped skills leak this repo's branch into consumer
+# repos. Detect trunk guidance ("off main", "origin/master", "main stays") while
+# leaving generic prose ("main thread", "main point") alone.
+# Detect trunk guidance ("off main", "origin/master", "main stays", `git switch main`)
+# while leaving generic prose ("main thread", "main functionality") alone.
+DEFAULT_BRANCH_RE = re.compile(
+    r"(?:(?:\b(?:off|diff|against|default(?:\s+branch)?|on|to|into|from|based\s+on)\s+)"
+    r"`?(?:main|master)`?(?=\s|`|[.,;:!?)\]]|$)"
+    r"|(?<![\w./-])(?:origin/|refs/heads/|refs/remotes/[\w./-]+/)(?:main|master)(?![\w-])"
+    r"|(?<![\w./-])`?(?:main|master)`?\s+(?:stays|is)\b"
+    r"|\bgit\s+(?:switch|checkout|rebase|merge|diff|log|pull|fetch)\b[^.\n]*?"
+    r"(?<![\w/$.`-])(?:main|master)(?![\w-]))"
+    r"(?!\s+(?:thread|point|character|context|drive|focus|functionality)\b)",
+    re.IGNORECASE,
+)
 
 
 def _read(path: Path) -> str:
@@ -577,6 +614,139 @@ def check_vocab_map(root: Path = ROOT) -> list[str]:
     return problems
 
 
+def check_validate_stage_order(root: Path = ROOT) -> list[str]:
+    doc, source = root / STAGE_DOC, root / "tools" / "validate.py"
+    if not doc.is_file() or not source.is_file():
+        return []
+    match = re.search(r"Validate runs (.+?)\.", _read(doc), re.DOTALL)
+    if not match:
+        return [f"{STAGE_DOC}: missing 'Validate runs ...' sentence"]
+    documented = [part.strip().casefold() for part in match.group(1).split("→")]
+    code = _read(source)
+    found = sorted(
+        (code.index(marker), label)
+        for label, marker in STAGE_MARKERS
+        if marker in code
+    )
+    actual = [label.casefold() for _, label in found]
+    if documented != actual:
+        return [
+            f"validate stage order: {STAGE_DOC} says {documented!r}, "
+            f"validate.py runs {actual!r}"
+        ]
+    return []
+
+
+def check_pr_template_claims(root: Path = ROOT) -> list[str]:
+    contributing, template = root / "CONTRIBUTING.md", root / PR_TEMPLATE
+    if not contributing.is_file() or not template.is_file():
+        return []
+    claim = re.search(
+        r"The \[PR template\].*?(?=\n## |\Z)", _read(contributing), re.DOTALL
+    )
+    if not claim:
+        return [
+            "PR template gate claim: claim block missing in CONTRIBUTING.md "
+            "(expected 'The [PR template]' paragraph)"
+        ]
+    verification = re.search(
+        r"^##\s+Verification\b(.*?)(?=^##\s|\Z)",
+        _read(template),
+        re.MULTILINE | re.DOTALL,
+    )
+    boxes = re.findall(
+        r"^\s*[-*]\s*\[[ xX]\]\s*(.+)$",
+        verification.group(1) if verification else "",
+        re.MULTILINE,
+    )
+    # Strip inline Markdown so a backticked `validate` matches the "validate" alias.
+    def _plain(text: str) -> str:
+        return re.sub(r"[`*_]", "", text).casefold()
+
+    claim_text = _plain(claim.group(0))
+    box_texts = [_plain(box) for box in boxes]
+    problems: list[str] = []
+    for label, aliases in PR_GATE_TOKENS:
+        if not any(alias in claim_text for alias in aliases):
+            continue
+        if not any(any(alias in box for alias in aliases) for box in box_texts):
+            problems.append(
+                f"PR template gate claim: {label!r} is required in CONTRIBUTING.md "
+                f"but has no Verification box in {PR_TEMPLATE}"
+            )
+    return problems
+
+
+_PATH_SUBCOMMANDS = frozenset({"diff", "checkout", "reset", "log"})
+
+
+def _mask_path_operands(line: str) -> str:
+    """Mask `-- <path>` operands only inside path-taking git commands.
+
+    The line is tokenized with `shlex`, so quoted paths and separators behave as
+    a shell sees them. Tokens are grouped into command segments at `;`, `&&`,
+    `||`; `--` drops the rest of *that* segment only when the segment runs
+    `git diff|checkout|reset|log`. A later `git merge -- origin/main` keeps its
+    operand, and unparseable input is returned unchanged (fail closed).
+    """
+    # Each Markdown inline-code span is its own command; give it a segment
+    # boundary so `` `git diff -- a` then `git switch main` `` stays two commands
+    # instead of merging into one masked command.
+    stripped = re.sub(r"`([^`]*)`", r" \1 ; ", line)
+    try:
+        lex = shlex.shlex(stripped, posix=True, punctuation_chars=";&|")
+        lex.whitespace_split = True
+        lex.commenters = ""
+        tokens = list(lex)
+    except ValueError:
+        return line
+    segments: list[list[str]] = [[]]
+    for token in tokens:
+        if token in (";", "&&", "||"):
+            segments.append([token])
+            segments.append([])
+        else:
+            segments[-1].append(token)
+    masked: list[str] = []
+    for seg in segments:
+        if len(seg) == 1 and seg[0] in (";", "&&", "||"):
+            masked.extend(seg)
+            continue
+        if (
+            len(seg) >= 2
+            and seg[0] == "git"
+            and seg[1] in _PATH_SUBCOMMANDS
+            and "--" in seg
+        ):
+            seg = seg[: seg.index("--") + 1]
+        masked.extend(seg)
+    out = " ".join(masked)
+    # No path command on the line: keep the original text and its backticks.
+    if not re.search(r"\bgit\s+(?:diff|checkout|reset|log)\b", out):
+        return line
+    return out
+
+
+def check_default_branch_refs(root: Path = ROOT) -> list[str]:
+    skills = root / "skills"
+    if not skills.is_dir():
+        return []
+    problems: list[str] = []
+    for path in sorted(skills.rglob("*.md")):
+        text = _read(path)
+        masked = "\n".join(_mask_path_operands(line) for line in text.split("\n"))
+        lines = {
+            masked.count("\n", 0, match.start()) + 1
+            for match in DEFAULT_BRANCH_RE.finditer(masked)
+        }
+        for lineno in sorted(lines):
+            problems.append(
+                f"{path.relative_to(root).as_posix()}:{lineno}: "
+                "hardcoded trunk branch in shipped skill"
+            )
+    return problems
+
+
 CHECKS = (
     ("router links resolve", check_router_links),
     ("layout matches .gitattributes", check_layout_manifest),
@@ -586,6 +756,9 @@ CHECKS = (
     ("release packaging sources exist", check_release_sources),
     ("model panel matches docs/MODELS.md", check_model_map),
     ("vocabulary map matches gate lists and skill", check_vocab_map),
+    ("validate stage order matches code", check_validate_stage_order),
+    ("PR template gate claims match its boxes", check_pr_template_claims),
+    ("shipped skills avoid hardcoded trunk branches", check_default_branch_refs),
 )
 
 
