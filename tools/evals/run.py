@@ -167,19 +167,26 @@ def child_model_evidence(home: Path) -> dict[str, str]:
                 "SELECT id FROM sessions WHERE source='oneshot' ORDER BY started_at DESC LIMIT 1"
             ).fetchone()
             children = conn.execute(
-                "SELECT model, model_config FROM sessions WHERE source='subagent' ORDER BY started_at DESC"
+                "SELECT model, model_config, billing_provider, billing_base_url FROM sessions WHERE source='subagent' ORDER BY started_at DESC"
             ).fetchall()
         if parent:
-            for model_name, config in children:
+            for model_name, config, billing_provider, billing_base_url in children:
                 try:
                     meta = json.loads(config or "{}")
                 except (TypeError, ValueError):
+                    meta = {}
+                if not isinstance(meta, dict):
+                    meta = {}
+                if not model_name:
                     continue
-                if meta.get("_delegate_from") == parent[0] and model_name:
-                    evidence["child_model"] = str(model_name)
-                    evidence["child_provider"] = str(meta.get("provider") or meta.get("model_provider") or "")
-                    evidence["child_route"] = str(meta.get("route") or meta.get("_delegate_route") or "")
-                    break
+                # Require the delegate link when metadata is present; accept any
+                # child when metadata is absent/empty (no _delegate_from key).
+                if meta and meta.get("_delegate_from") not in (None, parent[0]):
+                    continue
+                evidence["child_model"] = str(model_name)
+                evidence["child_provider"] = str(billing_provider or meta.get("provider") or meta.get("model_provider") or "")
+                evidence["child_route"] = str(billing_base_url or meta.get("route") or meta.get("_delegate_route") or "")
+                break
     except sqlite3.Error:
         pass
     return evidence
@@ -469,8 +476,8 @@ def run_case(
                 case["process"], calls, proc.stdout, project, all_calls,
                 delegation_available=arm != OFFLINE_ARM,
             )
-            if evidence is not None:
-                evidence.update(child_model_evidence(home))
+        if evidence is not None:
+            evidence.update(child_model_evidence(home))
         try:
             outcome_failures = check_outcomes(case, project)
             outcome_failures += run_protected_tests(case, project, td / "protected")
