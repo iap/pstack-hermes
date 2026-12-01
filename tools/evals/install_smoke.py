@@ -164,7 +164,7 @@ def assert_tree(installed: Path, expected_skills: int | None) -> dict[str, str]:
                 "skills/poteto-mode/scripts/bun.lock"):
         if not (installed / rel).is_file():
             raise StepFailed(f"installed tree is missing {rel} (regression class #169)")
-    facts["lockfiles"] = "skills/poteto-mode/scripts/package.json + scripts/bun.lock"
+    facts["lockfiles"] = "skills/poteto-mode/scripts/package.json + skills/poteto-mode/scripts/bun.lock"
 
     if not (installed / "config" / "models.json").is_file():
         raise StepFailed("installed tree is missing config/models.json")
