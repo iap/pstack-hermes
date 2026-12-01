@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-CHECK_PLAN = ROOT / "scripts" / "check-plan.mjs"
+CHECK_PLAN = ROOT / "skills" / "poteto-mode" / "scripts" / "check-plan.mjs"
 
 RULE = (
     "Tests alone are not sufficient verification. A PR is verified only when its "

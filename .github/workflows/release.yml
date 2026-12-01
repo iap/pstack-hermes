@@ -138,7 +138,7 @@ jobs:
         run: |
           set -euo pipefail
           git show origin/master:tools/check_dual_lock.py > "$RUNNER_TEMP/check_dual_lock.py"
-          python3 "$RUNNER_TEMP/check_dual_lock.py" --root .
+          python3 "$RUNNER_TEMP/check_dual_lock.py" --root skills/poteto-mode
 
       # Shared build prologue: every caller validates the same checked-out
       # tree, so a release cannot be cut from a divergent copy of the steps.
@@ -155,17 +155,17 @@ jobs:
           # The tagged commit IS the package: the repository root ships, and
           # there is no second publishing branch to compare against. A missing
           # path aborts here, before anything is packaged.
-          for rel in plugin.json README.md LICENSE package.json bun.lock package-lock.json; do
+          for rel in plugin.json README.md LICENSE skills/poteto-mode/scripts/package.json skills/poteto-mode/scripts/bun.lock; do
             [ -f "$rel" ] || { echo "::error::release source is missing $rel"; exit 1; }
           done
-          for rel in skills config scripts; do
+          for rel in skills config; do
             [ -d "$rel" ] || { echo "::error::release source is missing $rel/"; exit 1; }
           done
           echo "SOURCE_SHA=$source_sha" >> "$GITHUB_ENV"
 
       - name: Package plugin
         run: |
-          if [ -d assets ]; then zip -r pstack-"${TAG_NAME}".zip plugin.json skills/ config/ assets/ README.md LICENSE package.json bun.lock package-lock.json scripts/; else zip -r pstack-"${TAG_NAME}".zip plugin.json skills/ config/ README.md LICENSE package.json bun.lock package-lock.json scripts/; fi
+          if [ -d assets ]; then zip -r pstack-"${TAG_NAME}".zip plugin.json skills/ config/ assets/ README.md LICENSE; else zip -r pstack-"${TAG_NAME}".zip plugin.json skills/ config/ README.md LICENSE; fi
           sha256sum pstack-"${TAG_NAME}".zip > SHA256SUMS
         env:
           TAG_NAME: ${{ inputs.tag }}

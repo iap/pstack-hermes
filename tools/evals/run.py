@@ -288,7 +288,7 @@ def seed_home(
         if scripts_dst.exists():
             shutil.rmtree(scripts_dst)
         shutil.copytree(
-            (skills_root or ROOT) / "scripts",
+            (skills_root or ROOT) / "skills" / "poteto-mode" / "scripts",
             scripts_dst,
             ignore=shutil.ignore_patterns("node_modules", "__pycache__", ".pytest_cache", ".DS_Store"),
         )

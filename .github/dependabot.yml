@@ -84,9 +84,10 @@ updates:
         patterns: ["*"]
         update-types: ["minor", "patch"]
 
-  # package.json + bun.lock (the poteto runtime tooling at the root).
+  # package.json + bun.lock (the poteto-mode-tools runtime tooling, with
+  # package.json inside skills/poteto-mode/scripts/).
   - package-ecosystem: "bun"
-    directory: "/"
+    directory: "/skills/poteto-mode/scripts"
     target-branch: "master"
     schedule:
       interval: "weekly"

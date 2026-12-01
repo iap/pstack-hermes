@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Dual-lock consistency gate (#169).
+"""Bun-lock consistency gate.
 
-hermes installs Node deps via `npm ci`, so the shipped package-lock.json
-must carry the same resolved versions as bun.lock. This check fails when
-a direct dependency's version differs between the two locks, so a
-bun-only bump cannot desync the npm side silently.
+hermes now uses bun exclusively (the npm package-lock.json was removed).
+This check verifies that the direct dependency versions declared in
+package.json match the versions recorded in bun.lock, so a bun bump cannot
+desync the lockfile.
 
 Usage: check_dual_lock.py [--root DIR]
 Exit: 0 dual locks agree; 1 mismatch; 2 unreadable input.
@@ -18,53 +18,47 @@ import re
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[1] / "skills" / "poteto-mode"
 BUN_ENTRY_RE = re.compile(r'"([^"]+)":\s*\[\s*"[^"]+@([^",]+)"')
 
 
 def direct_deps(root: Path) -> dict[str, str]:
-    manifest = json.loads((root / "package.json").read_text(encoding="utf-8"))
+    manifest = json.loads((root / "scripts/package.json").read_text(encoding="utf-8"))
     deps = dict(manifest.get("dependencies", {}))
     deps.update(manifest.get("devDependencies", {}))
     return deps
 
 
 def bun_versions(root: Path) -> dict[str, str]:
-    text = (root / "bun.lock").read_text(encoding="utf-8")
+    text = (root / "scripts/bun.lock").read_text(encoding="utf-8")
     return dict(BUN_ENTRY_RE.findall(text))
 
 
 def npm_versions(root: Path) -> dict[str, str]:
-    lock = json.loads((root / "package-lock.json").read_text(encoding="utf-8"))
-    out: dict[str, str] = {}
-    for key, entry in lock.get("packages", {}).items():
-        if not key.startswith("node_modules/"):
-            continue
-        name = key[len("node_modules/"):]
-        # Root entries are either "pkg" or "@scope/pkg" (one slash for a
-        # scoped name); nested node_modules entries carry more segments.
-        if name.count("/") <= (1 if name.startswith("@") else 0):
-            out[name] = entry.get("version", "")
-    return out
+    # package-lock.json was removed; the npm side no longer exists.
+    return {}
+
+
+def _is_exact_version(value: str) -> bool:
+    # Only enforce version equality for pinned (exact) declarations. Ranges
+    # and "latest" resolve to a concrete version in bun.lock, so equality
+    # against the declared string is meaningless for them; presence suffices.
+    return bool(re.fullmatch(r"\d+\.\d+\.\d+(?:[-+].*)?", value.strip()))
 
 
 def check(root: Path) -> tuple[int, list[str]]:
     try:
         deps = direct_deps(root)
         bun = bun_versions(root)
-        npm = npm_versions(root)
     except (OSError, ValueError) as exc:
         return 2, [f"dual-lock: unreadable input: {exc}"]
     problems = []
     for name in sorted(deps):
         if name not in bun:
             problems.append(f"dual-lock: {name} missing from bun.lock")
-        if name not in npm:
-            problems.append(f"dual-lock: {name} missing from package-lock.json")
-        if name in bun and name in npm and bun[name] != npm[name]:
+        elif _is_exact_version(deps[name]) and bun[name] != deps[name]:
             problems.append(
-                f"dual-lock: {name} bun {bun[name]} != npm {npm[name]} "
-                "(regenerate package-lock.json)"
+                f"dual-lock: {name} bun {bun[name]} != declared {deps[name]}"
             )
     return (1 if problems else 0), problems
 
@@ -77,7 +71,7 @@ def main(argv: list[str] | None = None) -> int:
     for line in problems:
         print(line, file=sys.stderr)
     if code == 0:
-        print("dual-lock: bun.lock and package-lock.json agree")
+        print("dual-lock: bun.lock versions match package.json")
     return code
 
 

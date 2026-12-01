@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-AUDIT = ROOT / "scripts/worktree-audit.sh"
+AUDIT = ROOT / "skills" / "poteto-mode" / "scripts" / "worktree-audit.sh"
 spec = importlib.util.spec_from_file_location("review_check_docs", ROOT / "tools/check_docs.py")
 check_docs = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(check_docs)

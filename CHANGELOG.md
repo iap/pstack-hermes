@@ -4,6 +4,13 @@ All notable changes to the pstack-hermes port tooling will be documented in this
 
 ## [Unreleased]
 
+### Changed
+- Bun-only lockfile: `package-lock.json` removed; `scripts/bun.lock` (inside
+  `skills/poteto-mode/scripts/`) is the single package lock for @iap/poteto-mode-tools.
+  The npm-side `npm ci` sidecar is retired. CI gating no longer compares bun vs
+  npm locks; `tools/check_dual_lock.py` verifies `scripts/bun.lock` against
+  `scripts/package.json` only.
+
 ### Added
 - `tools/evals/smoke.py`: a deterministic-first smoke entry point that reuses existing gates, requires explicit `--live --model` for model-calling checks, and emits a tier-labelled JSON record (#260).
 

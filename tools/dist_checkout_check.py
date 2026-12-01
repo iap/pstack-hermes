@@ -125,10 +125,6 @@ SOURCE_TREE_PATHS = (
     "assets",
     "README.md",
     "LICENSE",
-    "package.json",
-    "bun.lock",
-    "package-lock.json",
-    "scripts",
     ".build-provenance.txt",
 )
 

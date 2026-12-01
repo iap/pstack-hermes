@@ -276,8 +276,9 @@ def test_seed_home_skill_arm_registers_a_snapshot_not_the_checkout(tmp_path):
     assert dirs == [str(home / eval_run.SKILL_SNAPSHOT)]
     assert (home / eval_run.SKILL_SNAPSHOT / "poteto-mode" / "SKILL.md").is_file()
     shim = home / eval_run.SKILL_SNAPSHOT / "poteto-mode" / "scripts" / "check-plan.mjs"
-    assert (shim.parent / "../../../scripts/check-plan.mjs").resolve() == (home / "scripts" / "check-plan.mjs").resolve()
-    assert (home / "scripts" / "check-plan.mjs").is_file()
+    assert (shim.parent / "check-plan.mjs").resolve() == (home / eval_run.SKILL_SNAPSHOT / "poteto-mode" / "scripts" / "check-plan.mjs").resolve()
+    assert (home / eval_run.SKILL_SNAPSHOT / "poteto-mode" / "scripts" / "check-plan.mjs").is_file()
+    assert not shim.samefile(eval_run.ROOT / "skills" / "poteto-mode" / "scripts" / "check-plan.mjs")
 
 
 def test_skill_snapshot_cannot_modify_the_checkout(tmp_path):

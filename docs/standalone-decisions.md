@@ -40,14 +40,14 @@ Bump the version in the same PR as the change that justifies it. `CHANGELOG.md` 
 > [!WARNING]
 > Before the first standalone bump, update or retire the `NOTICE.md` ↔ `plugin.json` version check in `tools/check_pins.py` — left as-is, CI fails the standalone bump because the upstream notice still reads `0.15.5`. That update lands in the drop PR (see §7): the first standalone bump happens in or after the drop PR, so §2 and §7 share one timeline.
 
-## 3. Poteto tooling — `@iap/poteto-mode`, extracted to root
+## 3. Poteto tooling — `@iap/poteto-mode-tools`, lives in `skills/poteto-mode/`
 
 > [!IMPORTANT]
-> Confirmed: the extracted tooling package is named `@iap/poteto-mode` and lives at the repository root (`package.json`, `bun.lock`, and `scripts/`).
+> Confirmed: the extracted tooling package is named `@iap/poteto-mode-tools` and lives under `skills/poteto-mode/` (`scripts/package.json`, `scripts/bun.lock`, and `scripts/`).
 
-Rationale: the repo root keeps the Node tooling discoverable as a standard `package.json` workspace; the scoped `@iap/` name is the maintainer's org scope. `skills/poteto-mode/scripts/` is deleted on extraction; `SKILL.md` references the new root-relative path (`scripts/`).
+Rationale: `skills/poteto-mode/` keeps the Node tooling co-located with the skill that drives it, and the scoped `@iap/` name is the maintainer's org scope. Root `scripts/` was deleted on move-in; `SKILL.md` references the skill-relative `scripts/` path. Because `skills/` ships as part of the package, no separate distribution routing is required — the release ZIP already includes `skills/`.
 
-**Distribution (required, part of the extraction PR).** The `dist` channel and release ZIP include `skills/` but not root tooling. Installed-package users depend on the shipped `orch` executable (Orchestrate playbook) and `watch-pr` launcher. The extraction PR must therefore route the tooling into distribution too — e.g. extend the dist publisher / release ZIP to copy `package.json`, `bun.lock`, and `scripts/` into the package, or keep a vendored copy under `skills/`. "Source lives at the root" alone ships a broken install.
+**Distribution.** `scripts/package.json`, `scripts/bun.lock`, and `scripts/` live under `skills/poteto-mode/` and are shipped as part of the `skills/` subtree in the release ZIP. Installed-package users get `orch`, `watch-pr`, and `worktree-audit.sh` from `skills/poteto-mode/scripts/` alongside every other skill. "Source lives in skills/" ships a complete install — no vendored copy needed at root.
 
 ## 4. README — hand-owned at the repo root
 

@@ -49,7 +49,7 @@ Attribution is standing policy in CONTRIBUTING.md - no per-PR checkbox.
       ```
       <output, or CI build link>
       ```
-- [ ] poteto-mode scripts green, if touched (`bun run test` + `bun run typecheck`)
+- [ ] poteto-mode scripts green, if touched (`bun run test` + `bun run typecheck` from `skills/poteto-mode/scripts/`)
       ```
       <output, or "n/a">
       ```
