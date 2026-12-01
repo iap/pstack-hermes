@@ -43,6 +43,14 @@ def test_load_golden():
         assert case["id"] and case["prompt"] and case["expect"]
 
 
+def test_case_runs_on_arm_honors_a_restricted_arm_list():
+    restricted = {"id": "trust-boundary", "arms": ["offline"]}
+    assert eval_run.case_runs_on_arm(restricted, "offline")
+    assert not eval_run.case_runs_on_arm(restricted, "skill")
+    assert not eval_run.case_runs_on_arm(restricted, "baseline")
+    assert eval_run.case_runs_on_arm({"id": "open"}, "skill")
+
+
 def test_build_argv_skill_arm_preloads_skill():
     argv = eval_run.build_argv({"prompt": "do it", "skill": "poteto-mode"}, "hermes", "skill")
     assert argv == ["hermes", "-z", "do it", "--skills", "poteto-mode"]

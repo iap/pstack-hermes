@@ -52,6 +52,12 @@ SKILL_SNAPSHOT = "eval-skills"
 PROJECT_TOKEN = "{PROJECT}"
 
 
+def case_runs_on_arm(case: dict, arm: str) -> bool:
+    """A case may restrict itself to arms that enforce its tool boundary."""
+    allowed = case.get("arms")
+    return allowed is None or arm in allowed
+
+
 def load_golden(directory: Path = GOLDEN_DIR) -> list[dict]:
     cases = []
     for path in sorted(directory.glob("*.json")):
@@ -600,6 +606,8 @@ def main(argv: list[str] | None = None) -> int:
 
     for case in cases:
         for arm in arms:
+            if not case_runs_on_arm(case, arm):
+                continue
             for rep in range(1, args.reps + 1):
                 status, failures, process = run_case(
                     case, args.hermes, arm, args.model, args.timeout
