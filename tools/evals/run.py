@@ -512,8 +512,6 @@ def run_case(
                 case["process"], calls, proc.stdout, project, all_calls,
                 delegation_available=arm != OFFLINE_ARM,
             )
-        if evidence is not None:
-            evidence.update(child_model_evidence(home))
         try:
             outcome_failures = check_outcomes(case, project)
             outcome_failures += run_protected_tests(case, project, td / "protected")
@@ -521,6 +519,11 @@ def run_case(
             return "error", [f"outcome check error: {exc}"], []
 
     finally:
+        if evidence is not None:
+            try:
+                evidence.update(child_model_evidence(td / "home"))
+            except Exception:
+                pass
         if not cleanup(td):
             print(f"evals: could not remove temp dir {td}", file=sys.stderr)
 

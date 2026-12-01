@@ -160,7 +160,10 @@ def check_activation_fixture(root: Path) -> dict:
     quote = "The Principles section below grounds every trigger."
     if not skill.is_file():
         return result(name, tier, "fail", "shipped skill missing")
-    text = skill.read_text(encoding="utf-8")
+    try:
+        text = skill.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
+        return result(name, tier, "error", f"could not read shipped skill: {exc}")
     if quote not in text:
         return result(name, tier, "fail", "verbatim quote missing from shipped skill")
     return result(name, tier, "pass", "verbatim quote present in shipped skill")
