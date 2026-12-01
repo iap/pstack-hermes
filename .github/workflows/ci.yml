@@ -185,12 +185,12 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Unit tests (poteto-mode scripts)
-        working-directory: skills/poteto-mode
-        run: bun test scripts/orch scripts/watch-pr
+        working-directory: skills/poteto-mode/scripts
+        run: bun test orch watch-pr
 
       - name: Typecheck (poteto-mode scripts)
-        working-directory: skills/poteto-mode
-        run: bunx tsc --project scripts/watch-pr/tsconfig.json --noEmit --strict
+        working-directory: skills/poteto-mode/scripts
+        run: bunx tsc --project watch-pr/tsconfig.json --noEmit --strict
 
   pr-checklist:
     # Advisory: reports whether the PR's machine-checkable claims hold. It never
