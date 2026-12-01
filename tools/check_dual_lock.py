@@ -39,6 +39,13 @@ def npm_versions(root: Path) -> dict[str, str]:
     return {}
 
 
+def _is_exact_version(value: str) -> bool:
+    # Only enforce version equality for pinned (exact) declarations. Ranges
+    # and "latest" resolve to a concrete version in bun.lock, so equality
+    # against the declared string is meaningless for them; presence suffices.
+    return bool(re.fullmatch(r"\d+\.\d+\.\d+(?:[-+].*)?", value.strip()))
+
+
 def check(root: Path) -> tuple[int, list[str]]:
     try:
         deps = direct_deps(root)
@@ -49,7 +56,7 @@ def check(root: Path) -> tuple[int, list[str]]:
     for name in sorted(deps):
         if name not in bun:
             problems.append(f"dual-lock: {name} missing from bun.lock")
-        elif bun[name] != deps[name]:
+        elif _is_exact_version(deps[name]) and bun[name] != deps[name]:
             problems.append(
                 f"dual-lock: {name} bun {bun[name]} != declared {deps[name]}"
             )

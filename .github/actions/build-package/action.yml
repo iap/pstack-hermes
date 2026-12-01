@@ -58,5 +58,4 @@ runs:
     # package-lock.json was removed, bun is the sole package manager here.
     - name: Bun lockfile matches package.json
       shell: bash
-      working-directory: skills/poteto-mode/scripts
       run: uv run --frozen python tools/check_dual_lock.py
