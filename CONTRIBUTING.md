@@ -127,14 +127,22 @@ one has already caught (or would have caught) a real defect here.
   dependency change - the usual CI gates run on the PR. The root entry does
   **not** cover `.github/actions/*/action.yml`, so each composite action with
   its own `uses:` needs a directory-scoped entry there.
-- **The repository Actions allowlist is closed.** Settings -> Actions permits
-  GitHub-owned actions plus the `astral-sh/setup-uv@*` and `oven-sh/setup-bun@*`
-  patterns only, with `sha_pinning_required` on and a read-only default
-  `GITHUB_TOKEN` (the policy lives in repository settings, not in this tree).
-  A new third-party action fails at `Set up job` with "not allowed" until its
-  `owner/repo` is added there - deliberately, so introducing an action is a
-  decision rather than an accident. Dependabot keeps already-allowed pins
-  current as usual.
+- **The repository Actions allowlist is narrow, but not closed.** Settings ->
+  Actions is `allowed_actions: selected` with `github_owned_allowed`,
+  `sha_pinning_required` on, and a read-only default `GITHUB_TOKEN` (the policy
+  lives in repository settings, not in this tree). Three channels admit an
+  action: GitHub-owned (`actions/`, `github/`), the explicit
+  `astral-sh/setup-uv@*` / `oven-sh/setup-bun@*` patterns, and
+  **check-before-you-assume** — `verified_allowed` is `true`, so any action by a
+  Marketplace-verified creator also runs without being listed. Verified live
+  (run 46565893052): `docker/setup-buildx-action` starts green under this
+  policy despite appearing in neither the patterns nor the GitHub-owned set.
+  An action from an *unverified* publisher still fails at `Set up job` with
+  "not allowed" until its `owner/repo` is added, deliberately, so introducing
+  one is a decision rather than an accident. Read the live policy with
+  `gh api repos/<owner>/<repo>/actions/permissions/selected-actions` instead of
+  trusting this prose, and treat widening it as a security change, not a
+  routine edit. Dependabot keeps already-allowed pins current as usual.
 - **`HERMES_PIN` is the hermes-agent commit pinned by `validate-gold.yml`.**
   It is a full lowercase 40-char SHA, declared exactly once, and moved
   deliberately (treat a bump as a re-pin).
