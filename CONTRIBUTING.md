@@ -139,9 +139,14 @@ one has already caught (or would have caught) a real defect here.
   policy despite appearing in neither the patterns nor the GitHub-owned set.
   An action from an *unverified* publisher still fails at `Set up job` with
   "not allowed" until its `owner/repo` is added, deliberately, so introducing
-  one is a decision rather than an accident. Read the live policy with
-  `gh api repos/<owner>/<repo>/actions/permissions/selected-actions` instead of
-  trusting this prose, and treat widening it as a security change, not a
+  one is a decision rather than an accident. Read the live policy instead of
+  trusting this prose: `gh api repos/<owner>/<repo>/actions/permissions` reports
+  `allowed_actions` and `sha_pinning_required`, and
+  `gh api repos/<owner>/<repo>/actions/permissions/selected-actions` reports the
+  three admission flags above. Both need Administration read on a fine-grained
+  token, so a contributor without that access cannot read them - ask a
+  repository administrator for the current values rather than assuming this
+  text is current. Treat widening the policy as a security change, not a
   routine edit. Dependabot keeps already-allowed pins current as usual.
 - **`HERMES_PIN` is the hermes-agent commit pinned by `validate-gold.yml`.**
   It is a full lowercase 40-char SHA, declared exactly once, and moved
