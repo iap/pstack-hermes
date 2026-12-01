@@ -24,6 +24,7 @@ Live runs are weekly/manual (cost + latency), never a per-PR gate.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -184,6 +185,47 @@ def preflight(hermes: str = "hermes", timeout: float = 60.0) -> tuple[bool, str]
         tail = (proc.stdout + proc.stderr).strip()[-300:]
         return False, f"{hermes} --version exited {proc.returncode}: {tail}"
     return True, (proc.stdout or proc.stderr).strip().splitlines()[0] if (proc.stdout or proc.stderr).strip() else "ok"
+
+
+def child_model_evidence(home: Path) -> dict[str, str]:
+    """Extract child model/provider/route evidence from a run's session DB."""
+    evidence: dict[str, str] = {
+        "child_model": "unknown",
+        "child_provider": "",
+        "child_route": "",
+    }
+    db = home / "state.db"
+    if not db.is_file():
+        return evidence
+    try:
+        with contextlib.closing(sqlite3.connect(f"file:{db}?mode=ro", uri=True)) as conn:
+            parent = conn.execute(
+                "SELECT id FROM sessions WHERE source='oneshot' ORDER BY started_at DESC LIMIT 1"
+            ).fetchone()
+            children = conn.execute(
+                "SELECT model, model_config, billing_provider, billing_base_url FROM sessions WHERE source='subagent' ORDER BY started_at DESC"
+            ).fetchall()
+        if parent:
+            for model_name, config, billing_provider, billing_base_url in children:
+                try:
+                    meta = json.loads(config or "{}")
+                except (TypeError, ValueError):
+                    meta = {}
+                if not isinstance(meta, dict):
+                    meta = {}
+                if not model_name:
+                    continue
+                # Require the delegate link when metadata is present; accept any
+                # child when metadata is absent/empty (no _delegate_from key).
+                if meta and meta.get("_delegate_from") not in (None, parent[0]):
+                    continue
+                evidence["child_model"] = str(model_name)
+                evidence["child_provider"] = str(billing_provider or meta.get("provider") or meta.get("model_provider") or "")
+                evidence["child_route"] = str(billing_base_url or meta.get("route") or meta.get("_delegate_route") or "")
+                break
+    except sqlite3.Error:
+        pass
+    return evidence
 
 
 def session_has_turns(db_path: Path) -> bool:
@@ -414,6 +456,7 @@ def run_case(
     arm: str = "skill",
     model: str = "",
     timeout: float = 1200,
+    evidence: dict[str, str] | None = None,
 ) -> tuple[str, list[str], list[dict]]:
     """Return ("pass"|"fail"|"error", rubric failures, trajectory results)."""
     if arm == OFFLINE_ARM:
@@ -469,6 +512,8 @@ def run_case(
                 case["process"], calls, proc.stdout, project, all_calls,
                 delegation_available=arm != OFFLINE_ARM,
             )
+        if evidence is not None:
+            evidence.update(child_model_evidence(home))
         try:
             outcome_failures = check_outcomes(case, project)
             outcome_failures += run_protected_tests(case, project, td / "protected")
@@ -652,8 +697,9 @@ def main(argv: list[str] | None = None) -> int:
             if not case_runs_on_arm(case, arm):
                 continue
             for rep in range(1, args.reps + 1):
+                evidence: dict[str, str] = {}
                 status, failures, process = run_case(
-                    case, args.hermes, arm, args.model, args.timeout
+                    case, args.hermes, arm, args.model, args.timeout, evidence=evidence,
                 )
                 suffix = f" rep{rep}" if args.reps > 1 else ""
                 print(f"{status.upper()} {case['id']} [{arm}]{suffix}")
@@ -669,6 +715,7 @@ def main(argv: list[str] | None = None) -> int:
                         "status": status,
                         "failures": failures,
                         "process": process,
+                        "evidence": evidence,
                     }
                 )
                 errors += status == "error"

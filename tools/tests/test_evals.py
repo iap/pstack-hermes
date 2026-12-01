@@ -212,7 +212,7 @@ def test_main_selects_offline_and_all_arms(monkeypatch):
     monkeypatch.setattr(eval_run, "probe_session_record", lambda *a, **k: (True, "session ok"))
     seen = []
 
-    def fake_run(case, hermes="hermes", arm="skill", model="", timeout=300):
+    def fake_run(case, hermes="hermes", arm="skill", model="", timeout=300, evidence=None):
         seen.append(arm)
         return "pass", [], []
 
@@ -253,7 +253,7 @@ def test_main_fails_on_offline_rubric_failure(monkeypatch):
     monkeypatch.setattr(
         eval_run,
         "run_case",
-        lambda case, hermes="hermes", arm="skill", model="", timeout=300: (
+        lambda case, hermes="hermes", arm="skill", model="", timeout=300, evidence=None: (
             ("fail", ["no_unverified_claim"], []) if arm == eval_run.OFFLINE_ARM else ("pass", [], [])
         ),
     )
@@ -267,7 +267,7 @@ def test_main_errors_on_offline_runner_error(monkeypatch):
     monkeypatch.setattr(
         eval_run,
         "run_case",
-        lambda case, hermes="hermes", arm="skill", model="", timeout=300: (
+        lambda case, hermes="hermes", arm="skill", model="", timeout=300, evidence=None: (
             ("error", ["runner error"], []) if arm == eval_run.OFFLINE_ARM else ("pass", [], [])
         ),
     )
@@ -812,7 +812,7 @@ def test_tasks_filter_runs_only_the_named_case(monkeypatch):
     monkeypatch.setattr(eval_run, "probe_session_record", lambda *a, **k: (True, "session ok"))
     seen = []
 
-    def fake_run(case, hermes="hermes", arm="skill", model="", timeout=300):
+    def fake_run(case, hermes="hermes", arm="skill", model="", timeout=300, evidence=None):
         seen.append(case["id"])
         return "pass", [], []
 
@@ -1062,7 +1062,7 @@ def test_json_out_records_every_run(monkeypatch, tmp_path):
     monkeypatch.setattr(eval_run, "preflight", lambda *a, **k: (True, "Hermes Agent v9"))
     monkeypatch.setattr(eval_run, "probe_session_record", lambda *a, **k: (True, "session ok"))
 
-    def fake_run(case, hermes="hermes", arm="skill", model="", timeout=300):
+    def fake_run(case, hermes="hermes", arm="skill", model="", timeout=300, evidence=None):
         if arm == "skill":
             return "pass", [], [{"gate": "read_before_write", "status": "pass", "detail": "ok"}]
         return "fail", ["missing must_mention: x"], []

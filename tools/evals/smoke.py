@@ -36,6 +36,7 @@ DETERMINISTIC = (
     ("plugin_doctor", "deterministic"),
     ("seed_home_baseline", "deterministic"),
     ("trajectory_negative", "deterministic"),
+    ("activation_fixture", "deterministic"),
 )
 LIVE = (("activation", "live"), ("delegate", "live"))
 
@@ -151,6 +152,18 @@ def check_trajectory_negative() -> dict:
     if failures:
         return result(name, tier, "fail", "false verdicts: " + ", ".join(failures))
     return result(name, tier, "pass", f"{len(cases)} negative cases default-deny")
+
+
+def check_activation_fixture(root: Path) -> dict:
+    name, tier = "activation_fixture", "deterministic"
+    skill = root / "skills" / "poteto-mode" / "SKILL.md"
+    quote = "The Principles section below grounds every trigger."
+    if not skill.is_file():
+        return result(name, tier, "fail", "shipped skill missing")
+    text = skill.read_text(encoding="utf-8")
+    if quote not in text:
+        return result(name, tier, "fail", "verbatim quote missing from shipped skill")
+    return result(name, tier, "pass", "verbatim quote present in shipped skill")
 
 
 def live_activation(root: Path, active: Path, hermes: str, model: str) -> dict:
@@ -276,6 +289,8 @@ def main(argv: list[str] | None = None) -> int:
             entry = check_seed_home(root, active)
         elif name == "trajectory_negative":
             entry = check_trajectory_negative()
+        elif name == "activation_fixture":
+            entry = check_activation_fixture(root)
         elif name == "activation":
             entry = live_activation(root, active, args.hermes, args.model)
         elif name == "delegate":
