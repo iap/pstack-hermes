@@ -111,7 +111,7 @@ def expected_principles(pkg: Path) -> int:
 LOADER_WHITELIST = {"$schema", "name", "version", "description", "author", "homepage",
                     "repository", "license", "keywords", "extensions"}
 # Filenames the encoding check touches even without a text suffix (dotfiles carry none).
-TEXT_NAMES = {".gitignore", ".build-provenance.txt", "allowed_signers"}
+TEXT_NAMES = {".gitignore", ".build-provenance.txt"}
 
 # Repo-owned text surfaces that are not installed package content. The package
 # predicate excludes them, which left the AGENTS.md encoding contract unenforced
