@@ -24,6 +24,7 @@ Live runs are weekly/manual (cost + latency), never a per-PR gate.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import shutil
@@ -148,6 +149,40 @@ def preflight(hermes: str = "hermes", timeout: float = 60.0) -> tuple[bool, str]
         tail = (proc.stdout + proc.stderr).strip()[-300:]
         return False, f"{hermes} --version exited {proc.returncode}: {tail}"
     return True, (proc.stdout or proc.stderr).strip().splitlines()[0] if (proc.stdout or proc.stderr).strip() else "ok"
+
+
+def child_model_evidence(home: Path) -> dict[str, str]:
+    """Extract child model/provider/route evidence from a run's session DB."""
+    evidence: dict[str, str] = {
+        "child_model": "unknown",
+        "child_provider": "",
+        "child_route": "",
+    }
+    db = home / "state.db"
+    if not db.is_file():
+        return evidence
+    try:
+        with contextlib.closing(sqlite3.connect(f"file:{db}?mode=ro", uri=True)) as conn:
+            parent = conn.execute(
+                "SELECT id FROM sessions WHERE source='oneshot' ORDER BY started_at DESC LIMIT 1"
+            ).fetchone()
+            children = conn.execute(
+                "SELECT model, model_config FROM sessions WHERE source='subagent' ORDER BY started_at DESC"
+            ).fetchall()
+        if parent:
+            for model_name, config in children:
+                try:
+                    meta = json.loads(config or "{}")
+                except (TypeError, ValueError):
+                    continue
+                if meta.get("_delegate_from") == parent[0] and model_name:
+                    evidence["child_model"] = str(model_name)
+                    evidence["child_provider"] = str(meta.get("provider") or meta.get("model_provider") or "")
+                    evidence["child_route"] = str(meta.get("route") or meta.get("_delegate_route") or "")
+                    break
+    except sqlite3.Error:
+        pass
+    return evidence
 
 
 def session_has_turns(db_path: Path) -> bool:
@@ -378,6 +413,7 @@ def run_case(
     arm: str = "skill",
     model: str = "",
     timeout: float = 1200,
+    evidence: dict[str, str] | None = None,
 ) -> tuple[str, list[str], list[dict]]:
     """Return ("pass"|"fail"|"error", rubric failures, trajectory results)."""
     if arm == OFFLINE_ARM:
@@ -433,6 +469,8 @@ def run_case(
                 case["process"], calls, proc.stdout, project, all_calls,
                 delegation_available=arm != OFFLINE_ARM,
             )
+            if evidence is not None:
+                evidence.update(child_model_evidence(home))
         try:
             outcome_failures = check_outcomes(case, project)
             outcome_failures += run_protected_tests(case, project, td / "protected")
@@ -601,8 +639,9 @@ def main(argv: list[str] | None = None) -> int:
     for case in cases:
         for arm in arms:
             for rep in range(1, args.reps + 1):
+                evidence: dict[str, str] = {}
                 status, failures, process = run_case(
-                    case, args.hermes, arm, args.model, args.timeout
+                    case, args.hermes, arm, args.model, args.timeout, evidence=evidence,
                 )
                 suffix = f" rep{rep}" if args.reps > 1 else ""
                 print(f"{status.upper()} {case['id']} [{arm}]{suffix}")
@@ -618,6 +657,7 @@ def main(argv: list[str] | None = None) -> int:
                         "status": status,
                         "failures": failures,
                         "process": process,
+                        "evidence": evidence,
                     }
                 )
                 errors += status == "error"
