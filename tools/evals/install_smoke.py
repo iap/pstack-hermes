@@ -152,17 +152,19 @@ def assert_tree(installed: Path, expected_skills: int | None) -> dict[str, str]:
         raise StepFailed(f"installed {skills} skills, source tree has {expected_skills}")
     facts["skills"] = str(skills)
 
-    # #168: the orchestrator's root tooling must survive packaging.
-    for rel in ("scripts/orch", "scripts/watch-pr"):
+    # #168: the orchestrator's tooling must survive packaging inside
+    # skills/poteto-mode/scripts/.
+    for rel in ("skills/poteto-mode/scripts/orch", "skills/poteto-mode/scripts/watch-pr"):
         if not (installed / rel).exists():
             raise StepFailed(f"installed tree is missing {rel} (regression class #168)")
     facts["scripts"] = "orch + watch-pr present"
 
-    # #169: the dual lockfile is what hermes' npm ci sidecar needs.
-    for rel in ("package.json", "bun.lock", "package-lock.json"):
+    # #169: the bun lockfile is the only package lock now.
+    for rel in ("skills/poteto-mode/scripts/package.json",
+                "skills/poteto-mode/scripts/bun.lock"):
         if not (installed / rel).is_file():
             raise StepFailed(f"installed tree is missing {rel} (regression class #169)")
-    facts["lockfiles"] = "package.json + bun.lock + package-lock.json"
+    facts["lockfiles"] = "skills/poteto-mode/scripts/package.json + scripts/bun.lock"
 
     if not (installed / "config" / "models.json").is_file():
         raise StepFailed("installed tree is missing config/models.json")

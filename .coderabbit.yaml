@@ -21,5 +21,4 @@ reviews:
   # paths entirely, which makes the bot-review gate unsatisfiable for them.
   # Exact default patterns re-include them without becoming an allowlist.
   path_filters:
-    - "**/package-lock.json"
     - "**/*.lock"

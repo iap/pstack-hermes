@@ -27,18 +27,19 @@ def make_tree(base: Path, skills: int = 2) -> Path:
     """Minimal installed-tree fixture with every shipped component."""
     tree = base / "plugins" / "pstack"
     (tree / "skills").mkdir(parents=True)
-    (tree / "scripts").mkdir()
     (tree / "config").mkdir()
+    (tree / "scripts").mkdir()
+    (tree / "skills" / "poteto-mode").mkdir(parents=True)
+    (tree / "skills" / "poteto-mode" / "scripts").mkdir(parents=True)
     (tree / "plugin.json").write_text('{"name": "pstack", "version": "0.0.0"}', encoding="utf-8")
     for i in range(skills):
         d = tree / "skills" / f"skill-{i}"
         d.mkdir()
         (d / "SKILL.md").write_text("# skill\n", encoding="utf-8")
-    (tree / "scripts" / "orch").write_text("#!/bin/sh\n", encoding="utf-8")
-    (tree / "scripts" / "watch-pr").write_text("#!/bin/sh\n", encoding="utf-8")
-    (tree / "package.json").write_text("{}", encoding="utf-8")
-    (tree / "bun.lock").write_text("", encoding="utf-8")
-    (tree / "package-lock.json").write_text("{}", encoding="utf-8")
+    (tree / "skills" / "poteto-mode" / "scripts" / "orch").write_text("#!/bin/sh\n", encoding="utf-8")
+    (tree / "skills" / "poteto-mode" / "scripts" / "watch-pr").write_text("#!/bin/sh\n", encoding="utf-8")
+    (tree / "skills" / "poteto-mode" / "scripts" / "package.json").write_text("{}", encoding="utf-8")
+    (tree / "skills" / "poteto-mode" / "scripts" / "bun.lock").write_text("", encoding="utf-8")
     (tree / "config" / "models.json").write_text("{}", encoding="utf-8")
     return tree
 
@@ -50,16 +51,16 @@ def test_complete_tree_passes(tmp_path):
     assert "orch" in facts["scripts"]
 
 
-def test_missing_root_script_fails_168(tmp_path):
+def test_missing_poteto_mode_script_fails_168(tmp_path):
     tree = make_tree(tmp_path)
-    (tree / "scripts" / "orch").unlink()
+    (tree / "skills" / "poteto-mode" / "scripts" / "orch").unlink()
     with pytest.raises(smoke.StepFailed, match="#168"):
         smoke.assert_tree(tree, expected_skills=2)
 
 
 def test_missing_lockfile_fails_169(tmp_path):
     tree = make_tree(tmp_path)
-    (tree / "package-lock.json").unlink()
+    (tree / "skills" / "poteto-mode" / "scripts" / "bun.lock").unlink()
     with pytest.raises(smoke.StepFailed, match="#169"):
         smoke.assert_tree(tree, expected_skills=2)
 

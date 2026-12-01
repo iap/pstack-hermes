@@ -135,16 +135,7 @@ CHANGELOG.md records the shipped changes.
 
 ## Known limitations (documented, not drift)
 
-- Node tooling ships dual lockfiles (`bun.lock` + `package-lock.json`) so
-  hermes' `npm ci` sidecar works on install and update (#169). Bun bumps
-  must regenerate both locks; CI fails a desynced pair. Existing installs
-  with a locally generated untracked `package-lock.json`: back it up, then
-  remove it from the installed plugin directory before updating (confirm it
-  is untracked there first with `git -C <plugin-dir> ls-files
-  --error-unmatch package-lock.json`, which fails when the file is not
-  tracked; `git status --porcelain` alone cannot distinguish ignored from
-  tracked-clean), so the updater does not stash-restore it over the
-  now-tracked file and strand other local edits.
+- Single bun lockfile (`scripts/bun.lock`): there is no `package-lock.json` — hermes' installation path no longer uses `npm ci`, so the dual-lock (#169) is retired. When a bun dependency bump is needed, run `bun install` from `skills/poteto-mode/scripts/` to regenerate `scripts/bun.lock` in place.
 - `deslop`, `control-ui`, `control-cli` are named by playbooks but ship
   outside this package; a verdict without its demanded live lane is
   incomplete, not clean. (`no-comments`, `unslop`, `technical-writing` ship.)

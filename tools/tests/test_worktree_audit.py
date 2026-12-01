@@ -2,7 +2,7 @@ import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-AUDIT = ROOT / "scripts" / "worktree-audit.sh"
+AUDIT = ROOT / "skills" / "poteto-mode" / "scripts" / "worktree-audit.sh"
 
 
 def _audit(tmp_path, trunk: str, remote: str = "origin"):

@@ -3,7 +3,9 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const scriptsDirectory = import.meta.dir;
-const packageRoot = join(scriptsDirectory, "..");
+// After the poteto tooling moved under skills/poteto-mode/scripts/, the
+// package.json/bun.lock/node_modules live alongside this file, not in its parent.
+const packageRoot = scriptsDirectory;
 const nodeModulesDirectory = join(packageRoot, "node_modules");
 const commanderPackagePath = join(
   nodeModulesDirectory,

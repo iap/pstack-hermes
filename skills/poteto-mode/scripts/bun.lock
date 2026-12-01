@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "@iap/poteto-mode",
+      "name": "@iap/poteto-mode-tools",
       "dependencies": {
         "commander": "15.1.0",
       },
