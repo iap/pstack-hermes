@@ -27,6 +27,21 @@ uv run --frozen python tools/evals/run.py \
    --json-out tools/evals/results/$(date +%Y-%m-%dT%H%M%S)-sweep.json
  ```
 
+### Live-run policy
+
+Live sweeps are manual and must be bounded: pass an explicit `--model`, use
+`--reps 3` (or higher) before calling a delta real, and never retry on a
+provider 429 or timeout. A rate-limit or timeout is a runner `error`, never a
+rubric `pass` or `fail`, and is recorded as such in the JSON record. There is
+no automatic retry and no unbounded loop; one failing live check is a signal to
+re-run, not a verdict.
+
+### Verifier profile (local)
+
+A distinct-family verifier (a model from a different provider family than the
+generator) is a local profile/runner concern: document the pattern here, keep
+personal config and credentials out of the repository.
+
 ### Smoke checks
 
 `tools/evals/smoke.py` runs deterministic checks by default — package gates,
@@ -84,6 +99,7 @@ difference real.
 | `session probe failed — no readable user and assistant turn` | `hermes -z` runs but the isolated home's gateway never persists a usable turn | use a host where a one-shot turn records messages; the sweep is refused before any case |
 | `Gateway draining: update_paused` | a live gateway holds the update fence | stop the gateway, finish the update |
 | `requires available credits` | paid model on an unfunded account | pass a `:free` model or add credits |
+| provider 429 / timeout | runner `error`, never a rubric `pass` or `fail` | back off and re-run manually; no automatic retry |
 | many `error` rows, no rubric output | harness/environment, not the method | fix the runner before drawing conclusions |
 
 ## Trust boundary for external content
