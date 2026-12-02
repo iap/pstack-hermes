@@ -69,12 +69,25 @@ clean state before merge. The port contract outranks every bot.
     schema before setting it. Hitting the threshold is a signal that the round is
     churning: prefer fewer, larger fix pushes over one commit per finding.
 
-For CodeRabbit, one request per head SHA. Do not re-send its review command
-because a verdict is slow - that is noise, not pressure: a paused review does
-not resume because it was asked twice, and a running one gains nothing from a
-duplicate comment. Diagnose the state first (skipping / paused / running), clear
-it if paused, then wait. Repeating the command also buries the evidence the next
-reader needs under duplicate ask-and-ack comments.
+**Trigger discipline (anti-spam).** Before posting `@coderabbitai`, fetch the last
+CodeRabbit review's `commit.oid` from `latestReviews`. If it equals
+`headRefOid`, do not trigger — there is no new code to review. Batch all fixes
+into one push, then trigger once per round. On a rate-limit response, record
+the cooldown expiry and trigger exactly once after it expires; a second
+rate-limit on the same head SHA escalates to the maintainer. At most one
+`full review` plus one `review` retry per head SHA.
+
+Per-head request budget: at most one `full review` plus one `review` retry per
+head SHA (the `review` retry covers a small fix push, a paused-check recovery
+pair, or a single rate-limit cooldown retry). The pause recovery pair
+(`@coderabbitai resume` + `@coderabbitai review`) and the rate-limit retry each
+count against this budget. A second pause or a second rate-limit on the same
+head SHA escalates to the maintainer instead of another trigger. Do not re-send
+the review command because a verdict is slow - that is noise, not pressure: a
+paused review does not resume because it was asked twice, and a running one
+gains nothing from a duplicate comment. Diagnose the state first (skipping /
+paused / running), clear it if paused, then wait. Repeating the command also
+buries the evidence the next reader needs under duplicate ask-and-ack comments.
 
 Round loop:
 1. Open the PR and wait for Qodo's initial automatic review. Bounded only: poll
@@ -100,10 +113,11 @@ Round loop:
    Use `full review` for the first pass, a rebase, a force-push, or a large
    diff; use `review` only for a small fix push in the same round. Confirm the
    verdict's `commit.oid` equals `headRefOid`.
-4. Triage CodeRabbit. Every fix push requires a new CodeRabbit request. Check
-   the pushed head for a published Qodo review (it can arrive without an
-   `@qodo` reply) and return to step 2 to triage new findings before step 3.
-   Do not repeat a bounded wait already completed for a re-review.
+4. Triage CodeRabbit. Every round that fixes findings requires one CodeRabbit
+   request after all fixes are pushed. Check the pushed head for a published Qodo
+   review (it can arrive without an `@qodo` reply) and return to step 2 to
+   triage new findings before step 3. Do not repeat a bounded wait already
+   completed for a re-review.
 5. Merge only when CodeRabbit is clean on the current head, every Qodo finding
    is fixed or answered, every thread is resolved, CI is green, and the local
    gates pass. Confirm the CodeRabbit check is not `skipping`.

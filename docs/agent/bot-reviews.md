@@ -84,6 +84,12 @@ commit and is never treated as a current-head verdict.
   command after about one hour — then it is a fresh request on the same head, not
   a loop; for seat or installation problems, retry once the cause is fixed.
   Exactly one retry per head SHA; a second skip escalates to the maintainer.
+- `neutral` — rate-limited or reviewed nothing. CodeRabbit returns `NEUTRAL` when
+  its included-review limit is exhausted (cooldown minutes to ~one hour) or when
+  there is nothing new to review. Treat it as "pending cooldown," not "blocked
+  forever": record the cooldown expiry, wait, then trigger once. Do not
+  re-trigger on the same head SHA without new commits. A second `NEUTRAL` on the
+  same head SHA escalates to the maintainer.
 - `in_progress` that never moves — **paused**, not slow. After a run of new commits
   CodeRabbit posts a "Reviews paused" note and stops. Send `@coderabbitai resume`,
   then `@coderabbitai review`. A paused review never times out. Prefer fewer, larger
@@ -91,12 +97,44 @@ commit and is never treated as a current-head verdict.
   a second consecutive pause on that same head SHA escalates to the maintainer,
   not another trigger.
 
-One request per head SHA. Do not re-send because a verdict is slow. The
-single exception: a check that is *paused* (its in-progress run never moves
-while CodeRabbit posts a "Reviews paused" note) is recovered by ONE
-`@coderabbitai resume` + `@coderabbitai review` pair per head SHA; a second
-consecutive pause on that same head SHA escalates to the maintainer instead of
-another trigger.
+Per-head request budget: at most one `full review` plus one `review` retry
+per head SHA (the `review` retry covers a small fix push, a paused-check
+recovery pair, or a single rate-limit cooldown retry). The pause recovery pair
+(`@coderabbitai resume` + `@coderabbitai review`) and the rate-limit retry
+each count against this budget. A second pause or a second rate-limit on the
+same head SHA escalates to the maintainer instead of another trigger. Do not
+re-send because a verdict is slow — that is noise, not pressure.
+
+## Trigger discipline (anti-spam)
+
+Requesting a review is not free: CodeRabbit enforces an included-review limit and
+an auto-pause threshold, and a trigger on an unchanged head produces a `NEUTRAL`
+verdict that blocks the merge gate. Follow these rules so a round does not
+spam the trigger:
+
+1. **Batch before trigger.** Fix all findings (or as many as possible) in one
+   push, then request CodeRabbit once. Prefer fewer, larger fix pushes over one
+   commit per finding. Do not trigger after every individual commit.
+2. **Pre-trigger guard.** Before posting `@coderabbitai`, fetch the last
+   CodeRabbit review's `commit.oid` from `latestReviews`. If it equals
+   `headRefOid`, **do not trigger** — there is no new code to review. The
+   single cooldown retry in the `neutral` policy is the exception. Trigger
+   only when new commits exist since the last reviewed commit, the first
+   review, or that cooldown retry applies.
+3. **Rate-limit handling.** On a rate-limit response, record the cooldown expiry
+   in the round ledger. Do not re-trigger until the cooldown expires. After
+   expiry, trigger exactly once. A second rate-limit on the same head SHA
+   escalates to the maintainer.
+4. **No re-trigger on unchanged `NEUTRAL`.** A `NEUTRAL` verdict with no new
+   commits is not a new review; do not re-trigger, except for the single
+   cooldown retry in the `neutral` policy. Otherwise, only re-trigger after
+   new commits plus cooldown.
+5. **Trigger budget.** At most one `full review` plus one `review` retry per
+   head SHA; further triggers escalate. (Mirrors Qodo's "at most two re-review
+   cycles per head SHA.")
+6. **Merge-gate clarification.** A rate-limited `NEUTRAL` is "pending cooldown,"
+   not "blocked forever." The gate should note the cooldown and the single
+   retry; if the retry still yields `NEUTRAL`, escalate.
 
 ## Round loop
 
@@ -111,10 +149,11 @@ another trigger.
    cycles per head SHA; a further re-review request on that head escalates.
 3. Request CodeRabbit on the current head (`full review` first pass / rebase /
    force-push / large diff; `review` for small fix push). Confirm `commit.oid == headRefOid`.
-4. Triage CodeRabbit. Every fix push requires a new CodeRabbit request. Qodo does
-   not re-run automatically (only on `@qodo`-addressed replies). Return to step 2
-   to triage any new Qodo findings before step 3. Do not repeat a bounded wait
-   already completed for a re-review.
+4. Triage CodeRabbit. Every round that fixes findings requires one CodeRabbit
+   request after all fixes are pushed. Qodo does not re-run automatically (only
+   on `@qodo`-addressed replies). Return to step 2 to triage any new Qodo
+   findings before step 3. Do not repeat a bounded wait already completed for a
+   re-review.
 5. Merge only when all gate conditions hold.
 
 ## Triage matrix (adjudication)
