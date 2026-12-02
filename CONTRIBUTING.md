@@ -236,9 +236,9 @@ Edit `skills/hermesbot/SKILL.md` directly. Validate.
    workflow definition from the tag's tree, so a tag pusher could rewrite the
    release gate itself. From `master`, `release.yml` fetches the tag by name,
    pins its object, requires the peeled commit to be an ancestor of `master`,
-   and verifies the signature against OpenPGP keys registered on your GitHub
-   profile (fetched live at release time — no key material is committed), or
-   fails closed before packaging. Unsigned tags, and `v0.4.3` / `v0.5.0`-style
+   and verifies the signature against OpenPGP keys registered on the repository
+   owner's GitHub profile (fetched live at release time — no key material is
+   committed), or fails closed before packaging. Unsigned tags, and `v0.4.3` / `v0.5.0`-style
    lightweight tags, cannot be released. GitHub tag-protection rules for
    `v*` (create/update → admins only) are the outer fence. SSH allowed_signers
    trust material was dropped; OpenPGP is the sole signer channel.
