@@ -1,8 +1,25 @@
 import subprocess
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 AUDIT = ROOT / "skills" / "poteto-mode" / "scripts" / "worktree-audit.sh"
+
+
+def _bash_available() -> bool:
+    """Probe bash functionally; a Windows WSL launcher may exist but not work."""
+    try:
+        proc = subprocess.run(
+            ["bash", "-c", "exit 0"], capture_output=True, timeout=10
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return proc.returncode == 0
+
+
+# Every test executes the bash script; skip the module where bash is absent.
+pytestmark = pytest.mark.skipif(not _bash_available(), reason="bash not available")
 
 
 def _audit(tmp_path, trunk: str, remote: str = "origin"):

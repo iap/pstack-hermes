@@ -15,6 +15,20 @@ check_docs = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(check_docs)
 
 
+def _bash_available() -> bool:
+    """Probe bash functionally; a Windows WSL launcher may exist but not work."""
+    try:
+        proc = subprocess.run(
+            ["bash", "-c", "exit 0"], capture_output=True, timeout=10
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return proc.returncode == 0
+
+
+needs_bash = pytest.mark.skipif(not _bash_available(), reason="bash not available")
+
+
 @pytest.mark.parametrize("command", [
     "git  switch main", "git\tswitch\tmain", "git  show  main:file",
     "git switch \\\n  main", "git \\\n  switch \\\n  main", "git swit\\\nch main",
@@ -136,6 +150,7 @@ def run_audit(repo, tmp_path, monkeypatch):
     return {row.split("\t")[-1]: row.split("\t") for row in result.stdout.splitlines()[1:]}
 
 
+@needs_bash
 def test_refresh_cache_distinguishes_source_branch(tmp_path, monkeypatch):
     repo, remote, base, tip = fixture_repo(tmp_path)
     # Recent git rejects overlapping names in remote-add, but existing configs
@@ -155,6 +170,7 @@ def test_refresh_cache_distinguishes_source_branch(tmp_path, monkeypatch):
     assert base != tip
 
 
+@needs_bash
 def test_pinned_trunk_survives_publication_ref_overwrite(tmp_path, monkeypatch):
     repo, remote, base, tip = fixture_repo(tmp_path)
     other = tmp_path / "other.git"
@@ -184,6 +200,7 @@ def test_pinned_trunk_survives_publication_ref_overwrite(tmp_path, monkeypatch):
     assert rows[str(later)][7] == "review", rows[str(later)]
 
 
+@needs_bash
 @pytest.mark.parametrize("playbook", ["autopilot-full", "autopilot-stack", "multi-phase-plan"])
 def test_documented_trunk_read_uses_fetched_named_ref(tmp_path, playbook):
     text = (ROOT / f"skills/poteto-mode/playbooks/{playbook}.md").read_text()
