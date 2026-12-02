@@ -34,7 +34,6 @@ tooling:
       - any-glob-to-any-file: "skills/poteto-mode/scripts/**"
       - any-glob-to-any-file: "skills/poteto-mode/scripts/package.json"
       - any-glob-to-any-file: "skills/poteto-mode/scripts/bun.lock"
-      - any-glob-to-any-file: ".github/allowed_signers"
 
 documentation:
   - changed-files:

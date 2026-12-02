@@ -150,18 +150,6 @@ def test_encoding_rejects_a_bare_cr(tmp_path):
     assert any("bare CR" in m for m in rep.failed)
 
 
-def test_encoding_covers_the_allowed_signers_file(tmp_path):
-    """Extensionless text read by the release workflow: a BOM breaks gpg."""
-    signers = tmp_path / ".github" / "allowed_signers"
-    signers.parent.mkdir(parents=True)
-    signers.write_bytes(BOM + b"user@example.com ssh-ed25519 AAAA" + LF)
-
-    rep = _rep(tmp_path)
-
-    assert rep.failed
-    assert any(".github/allowed_signers" in m for m in rep.failed)
-
-
 def test_encoding_covers_root_pyproject(tmp_path):
     (tmp_path / "pyproject.toml").write_bytes(b"[project]" + CR + LF)
 
