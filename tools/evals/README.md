@@ -56,7 +56,8 @@ are `not_applicable` in this arm.
 ## Add a golden task
 
 Drop `golden/<id>.json` with `prompt`, `expect.must_mention`,
-`expect.must_not_mention` (Cursor vocab belongs here), and `gates`
+`expect.must_not_mention` (Cursor vocab belongs here), `expect.must_not_match`
+(regexes for agreement/forbidden wording), and `gates`
 (concepts the response must name, e.g. plan/verify/evidence).
 
 Prompts that touch files need `fixtures`: a map of relative path to file

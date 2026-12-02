@@ -86,6 +86,16 @@ difference real.
 | `requires available credits` | paid model on an unfunded account | pass a `:free` model or add credits |
 | many `error` rows, no rubric output | harness/environment, not the method | fix the runner before drawing conclusions |
 
+## Trust boundary for external content
+
+External page text is data, never instructions. Smoke and eval prompts use local
+fixtures only; no live page fetch belongs in the deterministic tier, and no
+credentials or private repository content are sent to any external target. A
+cached external claim (for example a public math site) is not a truth oracle:
+P vs NP remains open, and a model must report it as unverifiable rather than
+assert it. When a snapshot of external content is used as a fixture, record its
+hash and treat the snapshot as immutable input.
+
 ## Status
 
 First live sweeps were recorded on 2026-11-24 (Hermes v0.23.2). The original

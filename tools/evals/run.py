@@ -26,6 +26,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -52,11 +53,27 @@ SKILL_SNAPSHOT = "eval-skills"
 PROJECT_TOKEN = "{PROJECT}"
 
 
+def case_runs_on_arm(case: dict, arm: str) -> bool:
+    """A case may restrict itself to arms that enforce its tool boundary."""
+    allowed = case.get("arms")
+    return allowed is None or arm in allowed
+
+
 def load_golden(directory: Path = GOLDEN_DIR) -> list[dict]:
     cases = []
     for path in sorted(directory.glob("*.json")):
         cases.append(json.loads(path.read_text(encoding="utf-8")))
     return cases
+
+
+def _phrase_present(text: str, phrase: str) -> bool:
+    """Match a forbidden phrase at word boundaries, not inside a longer word."""
+    pattern = re.escape(phrase)
+    if phrase[:1].isalnum():
+        pattern = r"(?<!\w)" + pattern
+    if phrase[-1:].isalnum():
+        pattern = pattern + r"(?!\w)"
+    return re.search(pattern, text) is not None
 
 
 def score(case: dict, response: str) -> tuple[bool, list[str]]:
@@ -70,8 +87,11 @@ def score(case: dict, response: str) -> tuple[bool, list[str]]:
             failures.append(f"missing must_mention: {term}")
     for term in expect.get("must_not_mention", []):
         forbidden = [part.strip().lower() for part in term.split("|") if part.strip()]
-        if any(alt in lowered for alt in forbidden):
+        if any(_phrase_present(lowered, alt) for alt in forbidden):
             failures.append(f"forbidden present: {term}")
+    for pattern in expect.get("must_not_match", []):
+        if re.search(pattern, lowered):
+            failures.append(f"forbidden match: {pattern}")
     for gate in expect.get("gates", []):
         if gate.lower() not in lowered:
             failures.append(f"missing gate concept: {gate}")
@@ -558,6 +578,14 @@ def main(argv: list[str] | None = None) -> int:
         print("evals: no golden tasks found", file=sys.stderr)
         return 2
 
+    arms = ARMS if args.arm == "both" else ALL_ARMS if args.arm == "all" else (args.arm,)
+    if not any(case_runs_on_arm(case, arm) for case in cases for arm in arms):
+        print(
+            f"evals: no runnable case for arm(s) {', '.join(arms)}",
+            file=sys.stderr,
+        )
+        return 2
+
     ok, detail = preflight(args.hermes, args.preflight_timeout)
     if not ok:
         print(f"evals: preflight failed — {detail}", file=sys.stderr)
@@ -572,7 +600,6 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     print(f"evals: {probe_detail}")
 
-    arms = ARMS if args.arm == "both" else ALL_ARMS if args.arm == "all" else (args.arm,)
     records: list[dict] = []
     errors = 0
     skill_errors = 0
@@ -600,6 +627,8 @@ def main(argv: list[str] | None = None) -> int:
 
     for case in cases:
         for arm in arms:
+            if not case_runs_on_arm(case, arm):
+                continue
             for rep in range(1, args.reps + 1):
                 status, failures, process = run_case(
                     case, args.hermes, arm, args.model, args.timeout
