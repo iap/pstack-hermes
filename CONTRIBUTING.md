@@ -254,8 +254,10 @@ Edit `skills/hermesbot/SKILL.md` directly. Validate.
 
    To make signing the local default without touching the global config:
    `git config gpg.format openpgp && git config user.signingkey 9166D30F6FE70F56 && git config tag.gpgsign true` (repo-local).
-   The OpenPGP key must be registered on your GitHub profile at
-   Settings → SSH and GPG keys → New GPG key.
+   The OpenPGP key must be registered on the repository owner's GitHub profile
+   (`$GITHUB_REPOSITORY_OWNER`) at Settings → SSH and GPG keys → New GPG key;
+   the release gate imports keys only from that account, so a maintainer's own
+   profile is not enough.
 4. The dispatched `release.yml` validates the tagged tree, then
 <!-- coderabbit-ai-generated:v1 -->
 <!-- coderabbit-ai-generated-section:v1:9ad9535da30d31f95f6f7b2099158d95227e5463771f36b895a4222c9dcb07df -->

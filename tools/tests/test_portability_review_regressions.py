@@ -3,7 +3,6 @@
 import importlib.util
 import os
 import re
-import shutil
 import subprocess
 from pathlib import Path
 
@@ -15,7 +14,19 @@ spec = importlib.util.spec_from_file_location("review_check_docs", ROOT / "tools
 check_docs = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(check_docs)
 
-needs_bash = pytest.mark.skipif(shutil.which("bash") is None, reason="bash not available")
+
+def _bash_available() -> bool:
+    """Probe bash functionally; a Windows WSL launcher may exist but not work."""
+    try:
+        proc = subprocess.run(
+            ["bash", "-c", "exit 0"], capture_output=True, timeout=10
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return proc.returncode == 0
+
+
+needs_bash = pytest.mark.skipif(not _bash_available(), reason="bash not available")
 
 
 @pytest.mark.parametrize("command", [
