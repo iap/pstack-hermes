@@ -60,6 +60,12 @@ Drop `golden/<id>.json` with `prompt`, `expect.must_mention`,
 (regexes for agreement/forbidden wording), and `gates`
 (concepts the response must name, e.g. plan/verify/evidence).
 
+A case may also set `"arms": ["offline"]` to run only in arms that enforce its
+tool boundary. `arms` must be a non-empty subset of `skill`, `baseline`, and
+`offline`; an unknown or malformed value is rejected before any run. Excluded
+(case, arm) pairs are skipped, and selecting only excluded arms exits 2
+(`evals: no runnable case`).
+
 Prompts that touch files need `fixtures`: a map of relative path to file
 contents, written into the run's empty temp project before the model starts.
 Use `{PROJECT}` in the prompt for that project's absolute path. Prefer

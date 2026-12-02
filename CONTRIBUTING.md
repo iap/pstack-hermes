@@ -253,10 +253,9 @@ Edit `skills/hermesbot/SKILL.md` directly. Validate.
    ```
 
    To make signing the local default without touching the global config:
-   `git config gpg.format ssh && git config user.signingkey ~/.ssh/pstack-hermes-signing.pub && git config tag.gpgsign true` (repo-local).
-   GitHub only accepts keys registered for signing for the SSH path — add the
-   pubkey at Settings → SSH and GPG keys → New SSH **signing** key if it is
-   not registered yet.
+   `git config gpg.format openpgp && git config user.signingkey 9166D30F6FE70F56 && git config tag.gpgsign true` (repo-local).
+   The OpenPGP key must be registered on your GitHub profile at
+   Settings → SSH and GPG keys → New GPG key.
 4. The dispatched `release.yml` validates the tagged tree, then
 <!-- coderabbit-ai-generated:v1 -->
 <!-- coderabbit-ai-generated-section:v1:9ad9535da30d31f95f6f7b2099158d95227e5463771f36b895a4222c9dcb07df -->

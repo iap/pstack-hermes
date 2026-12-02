@@ -550,28 +550,28 @@ def check_vocab_map(root: Path = ROOT) -> list[str]:
     problems: list[str] = []
     for path in (VOCAB_DOC, VOCAB_SKILL, VOCAB_BANS, VOCAB_VALIDATE):
         if not (root / path).is_file():
-            problems.append(f"{path}: missing")
+            problems.append(f"{path.as_posix()}: missing")
     if problems:
         return problems
 
     doc_text = _read(root / VOCAB_DOC)
     if VOCAB_BEGIN not in doc_text or VOCAB_END not in doc_text:
-        return [f"{VOCAB_DOC}: machine-readable VOCAB-MAP block missing"]
+        return [f"{VOCAB_DOC.as_posix()}: machine-readable VOCAB-MAP block missing"]
     block = doc_text.split(VOCAB_BEGIN, 1)[1].split(VOCAB_END, 1)[0]
     match = re.search(r"```json\s*(.*?)\s*```", block, re.S)
     if not match:
-        return [f"{VOCAB_DOC}: VOCAB-MAP block has no json fence"]
+        return [f"{VOCAB_DOC.as_posix()}: VOCAB-MAP block has no json fence"]
     try:
         data = json.loads(match.group(1))
     except json.JSONDecodeError as exc:
-        return [f"{VOCAB_DOC}: invalid VOCAB-MAP json: {exc}"]
+        return [f"{VOCAB_DOC.as_posix()}: invalid VOCAB-MAP json: {exc}"]
     gates = data.get("gates")
     if not isinstance(gates, dict):
-        return [f"{VOCAB_DOC}: VOCAB-MAP has no gates object"]
+        return [f"{VOCAB_DOC.as_posix()}: VOCAB-MAP has no gates object"]
 
     for key in sorted(set(gates) - set(VOCAB_GATE_SOURCES)):
         problems.append(
-            f"{VOCAB_DOC}: gates.{key} has no checker coverage "
+            f"{VOCAB_DOC.as_posix()}: gates.{key} has no checker coverage "
             f"(add it to VOCAB_GATE_SOURCES in tools/check_docs.py)"
         )
     literals = _vocab_literals(
@@ -580,25 +580,25 @@ def check_vocab_map(root: Path = ROOT) -> list[str]:
     for key, (name, path, exact) in VOCAB_GATE_SOURCES.items():
         documented = gates.get(key)
         if documented is None:
-            problems.append(f"{VOCAB_DOC}: gates.{key} missing (enforced in {path})")
+            problems.append(f"{VOCAB_DOC.as_posix()}: gates.{key} missing (enforced in {path.as_posix()})")
             continue
         if name not in literals.get(path, {}):
-            problems.append(f"{path}: {name} missing (canonical: {VOCAB_DOC})")
+            problems.append(f"{path.as_posix()}: {name} missing (canonical: {VOCAB_DOC.as_posix()})")
             continue
         value = literals[path][name]
         if value == VOCAB_AUGMENTED:
             problems.append(
-                f"{path}: {name} uses an augmented assignment; the literal gate cannot verify it"
+                f"{path.as_posix()}: {name} uses an augmented assignment; the literal gate cannot verify it"
             )
             continue
         code = set(value)
         documented_set = set(documented)
         for token in sorted(documented_set - code):
-            problems.append(f"{path}: {name} missing {token!r} (canonical: {VOCAB_DOC})")
+            problems.append(f"{path.as_posix()}: {name} missing {token!r} (canonical: {VOCAB_DOC.as_posix()})")
         if exact:
             for token in sorted(code - documented_set):
                 problems.append(
-                    f"{VOCAB_DOC}: gates.{key} missing enforced token {token!r} (update {VOCAB_DOC})"
+                    f"{VOCAB_DOC.as_posix()}: gates.{key} missing enforced token {token!r} (update {VOCAB_DOC.as_posix()})"
                 )
 
     doc_rows = _vocab_table_rows(doc_text.split("## Canonical mapping", 1)[-1].split("## ", 1)[0])
@@ -608,8 +608,8 @@ def check_vocab_map(root: Path = ROOT) -> list[str]:
         actual = skill_rows[index] if index < len(skill_rows) else "<missing>"
         if expected != actual:
             problems.append(
-                f"{VOCAB_SKILL}: row {index + 1} is {actual!r}, canonical is {expected!r} "
-                f"(update {VOCAB_SKILL})"
+                f"{VOCAB_SKILL.as_posix()}: row {index + 1} is {actual!r}, canonical is {expected!r} "
+                f"(update {VOCAB_SKILL.as_posix()})"
             )
     return problems
 

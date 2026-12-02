@@ -3,6 +3,7 @@
 import importlib.util
 import os
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -13,6 +14,8 @@ AUDIT = ROOT / "skills" / "poteto-mode" / "scripts" / "worktree-audit.sh"
 spec = importlib.util.spec_from_file_location("review_check_docs", ROOT / "tools/check_docs.py")
 check_docs = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(check_docs)
+
+needs_bash = pytest.mark.skipif(shutil.which("bash") is None, reason="bash not available")
 
 
 @pytest.mark.parametrize("command", [
@@ -136,6 +139,7 @@ def run_audit(repo, tmp_path, monkeypatch):
     return {row.split("\t")[-1]: row.split("\t") for row in result.stdout.splitlines()[1:]}
 
 
+@needs_bash
 def test_refresh_cache_distinguishes_source_branch(tmp_path, monkeypatch):
     repo, remote, base, tip = fixture_repo(tmp_path)
     # Recent git rejects overlapping names in remote-add, but existing configs
@@ -155,6 +159,7 @@ def test_refresh_cache_distinguishes_source_branch(tmp_path, monkeypatch):
     assert base != tip
 
 
+@needs_bash
 def test_pinned_trunk_survives_publication_ref_overwrite(tmp_path, monkeypatch):
     repo, remote, base, tip = fixture_repo(tmp_path)
     other = tmp_path / "other.git"
@@ -184,6 +189,7 @@ def test_pinned_trunk_survives_publication_ref_overwrite(tmp_path, monkeypatch):
     assert rows[str(later)][7] == "review", rows[str(later)]
 
 
+@needs_bash
 @pytest.mark.parametrize("playbook", ["autopilot-full", "autopilot-stack", "multi-phase-plan"])
 def test_documented_trunk_read_uses_fetched_named_ref(tmp_path, playbook):
     text = (ROOT / f"skills/poteto-mode/playbooks/{playbook}.md").read_text()

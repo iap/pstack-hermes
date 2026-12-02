@@ -8,6 +8,9 @@
 __pycache__/
 *.pyc
 
+# Windows reserved device name accidentally created by shell redirection
+nul
+
 # uv-managed virtualenv (uv run creates it; never commit)
 .venv/
 

@@ -59,6 +59,20 @@ def case_runs_on_arm(case: dict, arm: str) -> bool:
     return allowed is None or arm in allowed
 
 
+def validate_case_arms(case: dict) -> str | None:
+    """Return an error message for a malformed ``arms`` restriction, else None."""
+    allowed = case.get("arms")
+    if allowed is None:
+        return None
+    name = case.get("id", "<unknown>")
+    if not isinstance(allowed, list) or not allowed:
+        return f"{name}: arms must be a non-empty list of known arms"
+    unknown = [arm for arm in allowed if arm not in ALL_ARMS]
+    if unknown:
+        return f"{name}: unknown arm(s): {', '.join(str(arm) for arm in unknown)}"
+    return None
+
+
 def load_golden(directory: Path = GOLDEN_DIR) -> list[dict]:
     cases = []
     for path in sorted(directory.glob("*.json")):
@@ -577,6 +591,12 @@ def main(argv: list[str] | None = None) -> int:
     if not cases:
         print("evals: no golden tasks found", file=sys.stderr)
         return 2
+
+    for case in cases:
+        problem = validate_case_arms(case)
+        if problem:
+            print(f"evals: {problem}", file=sys.stderr)
+            return 2
 
     arms = ARMS if args.arm == "both" else ALL_ARMS if args.arm == "all" else (args.arm,)
     if not any(case_runs_on_arm(case, arm) for case in cases for arm in arms):

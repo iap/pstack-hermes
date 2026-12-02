@@ -1,8 +1,14 @@
+import shutil
 import subprocess
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 AUDIT = ROOT / "skills" / "poteto-mode" / "scripts" / "worktree-audit.sh"
+
+# Every test executes the bash script; skip the module where bash is absent.
+pytestmark = pytest.mark.skipif(shutil.which("bash") is None, reason="bash not available")
 
 
 def _audit(tmp_path, trunk: str, remote: str = "origin"):
