@@ -147,9 +147,10 @@ def test_case_runs_on_arm_honors_a_restricted_arm_list():
     assert not eval_run.case_runs_on_arm(restricted, "skill")
     assert not eval_run.case_runs_on_arm(restricted, "baseline")
     assert eval_run.case_runs_on_arm({"id": "open"}, "skill")
+    assert not eval_run.case_runs_on_arm({"id": "null", "arms": None}, "skill")
 
 
-def test_validate_case_arms_accepts_known_or_absent_restriction():
+def test_validate_case_arms_accepts_only_an_absent_or_known_restriction():
     assert eval_run.validate_case_arms({"id": "x"}) is None
     assert eval_run.validate_case_arms({"id": "x", "arms": ["offline"]}) is None
 
@@ -157,6 +158,7 @@ def test_validate_case_arms_accepts_known_or_absent_restriction():
 def test_validate_case_arms_rejects_unknown_or_malformed_restriction():
     assert "unknown arm" in eval_run.validate_case_arms({"id": "x", "arms": ["offlin"]})
     assert "non-empty list" in eval_run.validate_case_arms({"id": "x", "arms": []})
+    assert "non-empty list" in eval_run.validate_case_arms({"id": "x", "arms": None})
     assert "non-empty list" in eval_run.validate_case_arms({"id": "x", "arms": "offline"})
 
 
@@ -167,6 +169,15 @@ def test_main_rejects_a_golden_case_with_an_unknown_arm(tmp_path, capsys):
     )
     assert eval_run.main(["--golden", str(tmp_path)]) == 2
     assert "unknown arm" in capsys.readouterr().err
+
+
+def test_main_rejects_a_golden_case_with_null_arms(tmp_path, capsys):
+    (tmp_path / "bad.json").write_text(
+        json.dumps({"id": "bad", "prompt": "p", "expect": {}, "arms": None}),
+        encoding="utf-8",
+    )
+    assert eval_run.main(["--golden", str(tmp_path)]) == 2
+    assert "non-empty list" in capsys.readouterr().err
 
 
 def test_build_argv_skill_arm_preloads_skill():

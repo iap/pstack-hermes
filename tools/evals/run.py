@@ -55,15 +55,17 @@ PROJECT_TOKEN = "{PROJECT}"
 
 def case_runs_on_arm(case: dict, arm: str) -> bool:
     """A case may restrict itself to arms that enforce its tool boundary."""
-    allowed = case.get("arms")
-    return allowed is None or arm in allowed
+    if "arms" not in case:
+        return True
+    allowed = case["arms"]
+    return isinstance(allowed, list) and arm in allowed
 
 
 def validate_case_arms(case: dict) -> str | None:
     """Return an error message for a malformed ``arms`` restriction, else None."""
-    allowed = case.get("arms")
-    if allowed is None:
+    if "arms" not in case:
         return None
+    allowed = case["arms"]
     name = case.get("id", "<unknown>")
     if not isinstance(allowed, list) or not allowed:
         return f"{name}: arms must be a non-empty list of known arms"
