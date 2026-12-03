@@ -26,7 +26,7 @@ Then:
    #159, poteto extraction #158).
 
 Poteto checkers: see [CONTRIBUTING Setup](../../CONTRIBUTING.md#setup)
-(`bun run test` / `typecheck` from the root, under `scripts/`).
+(`bun run test` / `typecheck` from `skills/poteto-mode/scripts/`).
 
 ## Hermes vocabulary
 

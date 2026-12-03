@@ -41,13 +41,6 @@ enter the prompt index with 60-char descriptions and lose the namespace.
 
 ## Update
 
-> [!WARNING]
-> Existing installs with a locally generated untracked `package-lock.json`:
-> back it up and remove it from the installed plugin directory before
-> updating (confirm untracked status with `git -C <plugin-dir> ls-files
-> --error-unmatch package-lock.json`), so the updater does not stash-restore
-> it over the now-tracked file and strand other local edits.
-
 ```sh
 hermes plugins update pstack
 ```
@@ -135,7 +128,7 @@ CHANGELOG.md records the shipped changes.
 
 ## Known limitations (documented, not drift)
 
-- Single bun lockfile (`scripts/bun.lock`): there is no `package-lock.json` — hermes' installation path no longer uses `npm ci`, so the dual-lock (#169) is retired. When a bun dependency bump is needed, run `bun install` from `skills/poteto-mode/scripts/` to regenerate `scripts/bun.lock` in place.
+- Single bun lockfile (`skills/poteto-mode/scripts/bun.lock`): there is no `package-lock.json` — hermes' installation path no longer uses `npm ci`, so the dual-lock (#169) is retired. When a bun dependency bump is needed, run `bun install` from `skills/poteto-mode/scripts/` to regenerate `bun.lock` in place.
 - `deslop`, `control-ui`, `control-cli` are named by playbooks but ship
   outside this package; a verdict without its demanded live lane is
   incomplete, not clean. (`no-comments`, `unslop`, `technical-writing` ship.)

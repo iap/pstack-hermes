@@ -92,11 +92,11 @@ Install-relevant changes (manifest, skill discovery, package layout) also run
 - branch-local tree, from the repo root: `hermes plugins doctor "$PWD" --ci`
 - installed package, from outside the repo: `hermes plugins doctor pstack --ci`
 
-Poteto-mode checkers (CI runs these), from the repo root:
+Poteto-mode checkers (CI runs these), from `skills/poteto-mode/scripts/`:
 
 ```sh
-bun run test        # deps + bun test orch watch-pr (run from skills/poteto-mode/scripts)
-bun run typecheck   # deps + tsc --project watch-pr/tsconfig.json --noEmit --strict (run from skills/poteto-mode/scripts)
+bun run test        # deps + bun test orch watch-pr
+bun run typecheck   # deps + tsc --project watch-pr/tsconfig.json --noEmit --strict
 ```
 
 ## Product policy (do not invert)
@@ -108,7 +108,7 @@ bun run typecheck   # deps + tsc --project watch-pr/tsconfig.json --noEmit --str
 | Versioning | `plugin.json` version is locally owned since the standalone refactor (#156) |
 | Releases | Tooling releases recorded in `CHANGELOG.md`; never move an existing tag |
 | Planning | GitHub issues, native sub-issues and milestones own plans; `docs/` holds instructions only |
-| Encoding | LF-only, no BOM, UTF-8 — package content **and** `.github/`, `tools/`, `docs/`, `scripts/`, root docs (CI-enforced) |
+| Encoding | LF-only, no BOM, UTF-8 — package content (incl. `skills/poteto-mode/scripts/`) **and** `.github/`, `tools/`, `docs/`, root docs (CI-enforced) |
 | Default branch | `master` |
 
 ## Where to edit

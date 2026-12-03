@@ -7,8 +7,9 @@ Decisions locked before the standalone refactor touches code. Each entry states 
 > "effective when the converter is dropped" are now in force; historical
 > "until then" framing in §2/§3/§4/§6/§7 describes the pre-drop state and
 > is kept as the decision record, not current instructions. §3's
-> distribution gap is closed: the release ZIP includes
-> `package.json`, `bun.lock`, and `scripts/`.
+> distribution gap is closed: the release ZIP includes the tooling under
+> `skills/poteto-mode/scripts/` (`package.json`, `bun.lock`, `orch`, `watch-pr`)
+> as part of `skills/`.
 
 > [!NOTE]
 > This file is hand-written and durable. Later PRs point here instead of re-litigating these calls.

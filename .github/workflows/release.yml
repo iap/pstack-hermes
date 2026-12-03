@@ -3,8 +3,9 @@
 # Manually dispatched from master with the release tag as input. A v* tag-push
 # trigger would run the workflow definition from the pushed tag's tree, letting
 # a tag pusher rewrite this gate itself while keeping contents: write. Dispatch
-# from master runs the gate from master (trusted code, master-resident signer
-# list) and only fetches, verifies, and then checks out the tagged commit.
+# from master runs the gate from master (trusted code; OpenPGP keys are fetched
+# live from the repo owner's GitHub profile) and only fetches, verifies, and
+# then checks out the tagged commit.
 #
 # Produces:
 #   - pstack-<version>.zip — portable plugin package
@@ -50,7 +51,7 @@ jobs:
 # The pinned tag must point at a commit that is an ancestor of master
 # before any tag-controlled code executes; the workspace then switches
 # to exactly that commit for building and publishing.
-      - name: "Release gate: verify tag from master (SSH ed25519, OpenPGP fallback)"
+      - name: "Release gate: verify tag from master (OpenPGP)"
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -117,12 +118,12 @@ jobs:
           set -euo pipefail
           git checkout -f "$PEELED_SHA"
 
-      # Dual-lock gate from the trusted master revision (#169): the build
-      # action below comes from the tagged tree, which may predate the
-      # dual-lock steps. Run the master-side checker against the tagged
-      # tree's locks before packaging, so an old tag cannot ship desynced
-      # locks. check_dual_lock.py is stdlib-only, so python3 suffices.
-      - name: Dual locks agree on tagged tree (master-side check)
+      # Bun-lock consistency gate from the trusted master revision (#276):
+      # the build action below comes from the tagged tree, which may predate
+      # the single-lock steps. Run the master-side checker against the tagged
+      # tree's package.json and bun.lock before packaging. check_dual_lock.py
+      # is stdlib-only, so python3 suffices.
+      - name: Bun lockfile matches package.json (master-side check)
         shell: bash
         run: |
           set -euo pipefail
