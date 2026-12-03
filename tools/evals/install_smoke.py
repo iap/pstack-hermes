@@ -194,7 +194,7 @@ def install(hermes: str, env: dict[str, str], identifier: str, ref: str) -> None
     run(cmd, env=env)
 
 
-def main(argv: list[str] | None = None) -> int:
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
@@ -210,7 +210,17 @@ def main(argv: list[str] | None = None) -> int:
         "--no-lifecycle", action="store_true", help="stop after install + doctor + assertions"
     )
     ap.add_argument("--keep", action="store_true", help="keep the temp HERMES_HOME for inspection")
-    args = ap.parse_args(argv)
+    ap.add_argument(
+        "--timeout",
+        type=int,
+        default=1800,
+        help="per-step subprocess timeout in seconds (default: 1800)",
+    )
+    return ap.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
 
     hermes = shutil.which(args.hermes)
     if hermes is None:
