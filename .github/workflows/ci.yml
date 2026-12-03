@@ -62,6 +62,14 @@ jobs:
           fi
           echo "no unexpected tracked changes: OK"
 
+      # The suite was Ubuntu-only, which let Windows-only path/encoding bugs
+      # ship (#284). Run the Windows portability subset here: the POSIX-shell
+      # tests are covered on Ubuntu and are deselected via the needs_bash mark
+      # so a Git-Bash launcher on the runner cannot hang the job.
+      - name: Unit tests (Windows portability subset)
+        if: runner.os == 'Windows'
+        run: uv run --frozen pytest -q -m "not needs_bash"
+
       - name: Upload package artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
