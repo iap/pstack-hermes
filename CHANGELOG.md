@@ -4,19 +4,36 @@ All notable changes to the pstack-hermes port tooling will be documented in this
 
 ## [Unreleased]
 
+## [0.16.7] - 2026-12-03
+
 ### Changed
-- Bun-only lockfile: `package-lock.json` removed; `scripts/bun.lock` (inside
-  `skills/poteto-mode/scripts/`) is the single package lock for @iap/poteto-mode-tools.
-  The npm-side `npm ci` sidecar is retired. CI gating no longer compares bun vs
-  npm locks; `tools/check_dual_lock.py` verifies `scripts/bun.lock` against
-  `scripts/package.json` only.
+- Bun-only lockfile: `package-lock.json` removed; `skills/poteto-mode/scripts/bun.lock`
+  is the single package lock for @iap/poteto-mode-tools. The npm-side `npm ci`
+  sidecar is retired. CI gating no longer compares bun vs npm locks;
+  `tools/check_dual_lock.py` verifies `skills/poteto-mode/scripts/bun.lock` against
+  `skills/poteto-mode/scripts/package.json` only.
+- Poteto-mode tooling moved under `skills/poteto-mode/scripts/` and now ships
+  with the `skills/` subtree; the root `scripts/` directory is gone (#276).
+- Release signing: SSH `allowed_signers` trust material is dropped; OpenPGP is
+  the sole `v*` tag-signer channel verified by `release.yml` (#283).
+- CI: the required `build (windows-latest)` leg now runs the Windows-safe
+  pytest subset (`-m "not needs_bash"`); the POSIX-shell tests carry the
+  registered `needs_bash` marker and remain covered on Ubuntu (#285).
 
 ### Added
 - `tools/evals/smoke.py`: a deterministic-first smoke entry point that reuses existing gates, requires explicit `--live --model` for model-calling checks, and emits a tier-labelled JSON record (#260).
-- `trust-boundary` golden case plus per-case `arms` restriction and `expect.must_not_match` regex scoring in `tools/evals/run.py`; `arms` is validated against the known arms before any run (G4).
+- `trust-boundary` golden case plus per-case `arms` restriction and `expect.must_not_match` regex scoring in `tools/evals/run.py`; `arms` is validated against the known arms before any run (G4, #263).
+- Sweep output records per-case child-model evidence from the explicit
+  `_delegate_from` parent link; entries without that link stay `unknown`
+  (G2, #261/#277).
+- `docs/EVALS.md` documents the live-run policy and verifier profile (G3, #262).
 
 ### Fixed
-- `tools/evals/trajectory.py` now finds banned delegation keys nested inside `tasks[]` or deeper. Matching checks dictionary keys only, including schema property names, and ignores string values such as task prose. Regression tests cover nested keys, case folding, and benign nested prose.
+- `tools/evals/trajectory.py` now finds banned delegation keys nested inside `tasks[]` or deeper. Matching checks dictionary keys only, including schema property names, and ignores string values such as task prose. Regression tests cover nested keys, case folding, and benign nested prose (#257).
+- `watch-pr` hardens stack and review reads and gate-claim alignment (#265, #266).
+- Windows test portability: `tools/check_docs.py` emits POSIX repo paths and
+  bash-dependent tests skip functionally when bash is unavailable; trust-boundary
+  docs and `arms` follow-ups land with it (#284).
 
 ## [0.16.6] - 2026-11-27
 
