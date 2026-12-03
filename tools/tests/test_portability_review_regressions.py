@@ -150,6 +150,7 @@ def run_audit(repo, tmp_path, monkeypatch):
     return {row.split("\t")[-1]: row.split("\t") for row in result.stdout.splitlines()[1:]}
 
 
+@pytest.mark.needs_bash
 @needs_bash
 def test_refresh_cache_distinguishes_source_branch(tmp_path, monkeypatch):
     repo, remote, base, tip = fixture_repo(tmp_path)
@@ -170,6 +171,7 @@ def test_refresh_cache_distinguishes_source_branch(tmp_path, monkeypatch):
     assert base != tip
 
 
+@pytest.mark.needs_bash
 @needs_bash
 def test_pinned_trunk_survives_publication_ref_overwrite(tmp_path, monkeypatch):
     repo, remote, base, tip = fixture_repo(tmp_path)
@@ -200,6 +202,7 @@ def test_pinned_trunk_survives_publication_ref_overwrite(tmp_path, monkeypatch):
     assert rows[str(later)][7] == "review", rows[str(later)]
 
 
+@pytest.mark.needs_bash
 @needs_bash
 @pytest.mark.parametrize("playbook", ["autopilot-full", "autopilot-stack", "multi-phase-plan"])
 def test_documented_trunk_read_uses_fetched_named_ref(tmp_path, playbook):

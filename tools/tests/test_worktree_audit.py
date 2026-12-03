@@ -19,7 +19,12 @@ def _bash_available() -> bool:
 
 
 # Every test executes the bash script; skip the module where bash is absent.
-pytestmark = pytest.mark.skipif(not _bash_available(), reason="bash not available")
+# The needs_bash mark deselects the module on the Windows lane, where a Git Bash
+# launcher may exist but the POSIX script is covered on Ubuntu.
+pytestmark = [
+    pytest.mark.needs_bash,
+    pytest.mark.skipif(not _bash_available(), reason="bash not available"),
+]
 
 
 def _audit(tmp_path, trunk: str, remote: str = "origin"):
