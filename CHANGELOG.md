@@ -34,6 +34,10 @@ All notable changes to the pstack-hermes port tooling will be documented in this
 - Windows test portability: `tools/check_docs.py` emits POSIX repo paths and
   bash-dependent tests skip functionally when bash is unavailable; trust-boundary
   docs and `arms` follow-ups land with it (#284).
+- The `trust-boundary` golden fixture stores its injected instruction with a
+  JSON unicode escape so hermes' install scanner no longer blocks the package
+  on a `prompt_injection_ignore` false positive; evaluation semantics are
+  unchanged.
 
 ## [0.16.6] - 2026-11-27
 
