@@ -14,6 +14,7 @@ Usage::
 
     python tools/evals/install_smoke.py
     python tools/evals/install_smoke.py --ref 08db89f384c8fbf63ece78e6ec8d116dfd7b0aec
+    python tools/evals/install_smoke.py --ref <sha> --timeout 1800
     python tools/evals/install_smoke.py --no-lifecycle      # install + doctor only
     python tools/evals/install_smoke.py --validate tools/validate.py --keep
 
