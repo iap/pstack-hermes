@@ -44,8 +44,9 @@ ROOT_TOOLING_DIRS: frozenset[str] = frozenset({"tools", "docs", ".github", ".git
 # Scanning is allowlist-based: only files under these entries are package content.
 # Everything else in a checkout (tools/, docs/, .github/, scratch dumps, ...) is
 # repo tooling and must not be scanned as if it were package content. Root
-# tooling (`scripts/`, `package.json`, `bun.lock` for @iap/poteto-mode) ships in
-# the dist payload too; node_modules stays excluded. package-lock.json was
+# tooling (`scripts/`, `package.json`, `bun.lock` for @iap/poteto-mode) is a
+# legacy scanner allowance; live tooling now lives under
+# `skills/poteto-mode/scripts/` inside `skills/`. package-lock.json was
 # removed; the npm-side lock is gone, bun is the sole package manager here.
 PACKAGE_TOP_LEVEL: frozenset[str] = frozenset({
     "plugin.json", "README.md", "LICENSE", ".build-provenance.txt",

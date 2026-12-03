@@ -14,9 +14,10 @@ environment-dependent and must be resolved at runtime.
 
 ## Shipped surfaces
 
-The release ZIP ships `skills/`, `scripts/`, `config/`, `assets/`, `README.md`,
-`LICENSE`, `plugin.json` and lockfiles. A branch, path, tool or model those files
-assume belongs to the user's environment, not to this repository.
+The release ZIP ships `skills/` (including `skills/poteto-mode/scripts/` with its
+`package.json` / `bun.lock`), `config/`, `assets/`, `README.md`, `LICENSE` and
+`plugin.json`. A branch, path, tool or model those files assume belongs to the
+user's environment, not to this repository.
 
 - Default branch: resolve the trunk remote first, then derive
   `<repository>` from `git remote get-url <trunk-remote>` and query the forge

@@ -53,9 +53,10 @@ runs:
         PACKAGE_PATH: ${{ inputs.package-path }}
       run: uv run --frozen tools/scanner_gate.py --package "$PACKAGE_PATH"
 
-    # Bun-lock consistency gate: package.json (inside scripts/) declares the
-    # direct deps; scripts/bun.lock records their resolved versions. Since
-    # package-lock.json was removed, bun is the sole package manager here.
+    # Bun-lock consistency gate: `skills/poteto-mode/scripts/package.json`
+    # declares the direct deps; `skills/poteto-mode/scripts/bun.lock` records
+    # their resolved versions. package-lock.json was removed, so bun is the
+    # sole package manager here.
     - name: Bun lockfile matches package.json
       shell: bash
       run: uv run --frozen python tools/check_dual_lock.py
