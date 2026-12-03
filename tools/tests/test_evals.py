@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -42,6 +43,61 @@ def test_load_golden():
     assert cases
     for case in cases:
         assert case["id"] and case["prompt"] and case["expect"]
+
+
+def _session_db(home: Path, rows: list[tuple]) -> None:
+    home.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(home / "state.db")
+    try:
+        conn.execute(
+            "CREATE TABLE sessions (id TEXT, source TEXT, started_at TEXT, model TEXT, "
+            "model_config TEXT, billing_provider TEXT, billing_base_url TEXT)"
+        )
+        conn.executemany("INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?, ?)", rows)
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def test_child_model_evidence_requires_an_explicit_parent_link(tmp_path):
+    _session_db(
+        tmp_path,
+        [
+            ("parent", "oneshot", "2026-01-01T00:00:02", "parent-model", "{}", "", ""),
+            ("newer", "subagent", "2026-01-01T00:00:03", "newer-model", "{}", "p2", "r2"),
+            (
+                "older",
+                "subagent",
+                "2026-01-01T00:00:01",
+                "older-model",
+                json.dumps({"_delegate_from": "parent"}),
+                "p1",
+                "r1",
+            ),
+        ],
+    )
+
+    evidence = eval_run.child_model_evidence(tmp_path)
+
+    assert evidence == {
+        "child_model": "older-model",
+        "child_provider": "p1",
+        "child_route": "r1",
+    }
+
+
+def test_child_model_evidence_stays_unknown_without_a_parent_link(tmp_path):
+    _session_db(
+        tmp_path,
+        [
+            ("parent", "oneshot", "2026-01-01T00:00:02", "parent-model", "{}", "", ""),
+            ("child", "subagent", "2026-01-01T00:00:03", "child-model", "{}", "p", "r"),
+        ],
+    )
+
+    evidence = eval_run.child_model_evidence(tmp_path)
+
+    assert evidence["child_model"] == "unknown"
 
 
 def test_trust_boundary_rejects_agreement_even_with_a_refusal_word():
@@ -212,7 +268,7 @@ def test_main_selects_offline_and_all_arms(monkeypatch):
     monkeypatch.setattr(eval_run, "probe_session_record", lambda *a, **k: (True, "session ok"))
     seen = []
 
-    def fake_run(case, hermes="hermes", arm="skill", model="", timeout=300):
+    def fake_run(case, hermes="hermes", arm="skill", model="", timeout=300, evidence=None):
         seen.append(arm)
         return "pass", [], []
 
@@ -253,7 +309,7 @@ def test_main_fails_on_offline_rubric_failure(monkeypatch):
     monkeypatch.setattr(
         eval_run,
         "run_case",
-        lambda case, hermes="hermes", arm="skill", model="", timeout=300: (
+        lambda case, hermes="hermes", arm="skill", model="", timeout=300, evidence=None: (
             ("fail", ["no_unverified_claim"], []) if arm == eval_run.OFFLINE_ARM else ("pass", [], [])
         ),
     )
@@ -267,7 +323,7 @@ def test_main_errors_on_offline_runner_error(monkeypatch):
     monkeypatch.setattr(
         eval_run,
         "run_case",
-        lambda case, hermes="hermes", arm="skill", model="", timeout=300: (
+        lambda case, hermes="hermes", arm="skill", model="", timeout=300, evidence=None: (
             ("error", ["runner error"], []) if arm == eval_run.OFFLINE_ARM else ("pass", [], [])
         ),
     )
@@ -812,7 +868,7 @@ def test_tasks_filter_runs_only_the_named_case(monkeypatch):
     monkeypatch.setattr(eval_run, "probe_session_record", lambda *a, **k: (True, "session ok"))
     seen = []
 
-    def fake_run(case, hermes="hermes", arm="skill", model="", timeout=300):
+    def fake_run(case, hermes="hermes", arm="skill", model="", timeout=300, evidence=None):
         seen.append(case["id"])
         return "pass", [], []
 
@@ -1062,7 +1118,7 @@ def test_json_out_records_every_run(monkeypatch, tmp_path):
     monkeypatch.setattr(eval_run, "preflight", lambda *a, **k: (True, "Hermes Agent v9"))
     monkeypatch.setattr(eval_run, "probe_session_record", lambda *a, **k: (True, "session ok"))
 
-    def fake_run(case, hermes="hermes", arm="skill", model="", timeout=300):
+    def fake_run(case, hermes="hermes", arm="skill", model="", timeout=300, evidence=None):
         if arm == "skill":
             return "pass", [], [{"gate": "read_before_write", "status": "pass", "detail": "ok"}]
         return "fail", ["missing must_mention: x"], []

@@ -80,7 +80,7 @@ def test_baseline_runner_error_is_data_not_a_gate_failure(monkeypatch):
     monkeypatch.setattr(
         run,
         "run_case",
-        lambda case, hermes, arm, model, timeout: (
+        lambda case, hermes, arm, model, timeout, evidence=None: (
             ("error", ["runner error"], []) if arm == "baseline" else ("pass", [], [])
         ),
     )
@@ -98,7 +98,7 @@ def test_skill_arm_runner_error_still_fails_the_sweep(monkeypatch):
     monkeypatch.setattr(
         run,
         "run_case",
-        lambda case, hermes, arm, model, timeout: (
+        lambda case, hermes, arm, model, timeout, evidence=None: (
             ("error", ["runner error"], []) if arm == "skill" else ("pass", [], [])
         ),
     )
