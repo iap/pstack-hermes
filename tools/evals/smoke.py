@@ -158,9 +158,9 @@ def check_activation_fixture(root: Path) -> dict:
     name, tier = "activation_fixture", "deterministic"
     skill = root / "skills" / "poteto-mode" / "SKILL.md"
     quote = "The Principles section below grounds every trigger."
-    if not skill.is_file():
-        return result(name, tier, "fail", "shipped skill missing")
     try:
+        if not skill.is_file():
+            return result(name, tier, "fail", "shipped skill missing")
         text = skill.read_text(encoding="utf-8")
     except (OSError, UnicodeError) as exc:
         return result(name, tier, "error", f"could not read shipped skill: {exc}")
@@ -173,8 +173,11 @@ def live_activation(root: Path, active: Path, hermes: str, model: str) -> dict:
     name, tier = "activation", "live"
     skill = root / "skills" / "poteto-mode" / "SKILL.md"
     quote = "The Principles section below grounds every trigger."
-    if not skill.is_file() or quote not in skill.read_text(encoding="utf-8"):
-        return result(name, tier, "fail", "quote missing from shipped skill")
+    try:
+        if not skill.is_file() or quote not in skill.read_text(encoding="utf-8"):
+            return result(name, tier, "fail", "quote missing from shipped skill")
+    except (OSError, UnicodeError) as exc:
+        return result(name, tier, "error", f"could not read shipped skill: {exc}")
     prompt = "Quote verbatim the first Non-negotiables sentence from poteto-mode. Answer with only that sentence."
     with tempfile.TemporaryDirectory(prefix="pstack-smoke-activation-") as tmp:
         home = Path(tmp)
@@ -223,7 +226,11 @@ def live_delegate(root: Path, active: Path, hermes: str, model: str) -> dict:
             return result(name, tier, "error", f"rc={proc.returncode} provider/timeout: {hit[:300]}")
         db = home / "state.db"
         child_model = "unknown"
-        if db.is_file():
+        try:
+            has_db = db.is_file()
+        except OSError as exc:
+            return result(name, tier, "error", f"session record unreadable: {exc}")
+        if has_db:
             try:
                 with contextlib.closing(sqlite3.connect(f"file:{db}?mode=ro", uri=True)) as conn:
                     parent = conn.execute(

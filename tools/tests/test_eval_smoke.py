@@ -65,6 +65,22 @@ def test_seed_home_check_detects_baseline_contamination(tmp_path):
     assert result["status"] == "pass", result["detail"]
 
 
+def test_activation_fixture_reports_permission_error_instead_of_crashing(tmp_path, monkeypatch):
+    skill = tmp_path / "skills" / "poteto-mode" / "SKILL.md"
+    real_is_file = Path.is_file
+
+    def fake_is_file(self):
+        if self == skill:
+            raise PermissionError("permission denied")
+        return real_is_file(self)
+
+    monkeypatch.setattr(Path, "is_file", fake_is_file)
+    entry = smoke.check_activation_fixture(tmp_path)
+
+    assert entry["status"] == "error"
+    assert "could not read shipped skill" in entry["detail"]
+
+
 def test_seed_home_prunes_alternate_checkout_skills(tmp_path):
     import tempfile
 
