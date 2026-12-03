@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import importlib.util
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -150,3 +152,58 @@ def test_unrelated_update_failure_is_not_a_pinned_refusal():
 def test_listing_contains_ignores_unrelated_shapes():
     assert not smoke.listing_contains("not-a-listing", "pstack")
     assert not smoke.listing_contains([], "pstack")
+
+
+def test_parse_args_default_timeout():
+    args = smoke.parse_args([])
+    assert args.timeout == 1800
+
+
+def test_parse_args_timeout_override():
+    args = smoke.parse_args(["--timeout", "77"])
+    assert args.timeout == 77
+
+
+def test_help_lists_timeout():
+    result = subprocess.run(
+        [sys.executable, str(ROOT / "tools" / "evals" / "install_smoke.py"), "--help"],
+        capture_output=True,
+        text=True,
+    )
+    assert "--timeout" in result.stdout
+
+
+def test_install_forwards_timeout(monkeypatch):
+    captured = {}
+
+    def fake_run(cmd, **kwargs):
+        captured["cmd"] = cmd
+        captured.update(kwargs)
+        return 0, ""
+
+    monkeypatch.setattr(smoke, "run", fake_run)
+    smoke.install("hermes", {}, "iap/pstack-hermes", "abc123", timeout=1234)
+    assert captured["timeout"] == 1234
+    assert captured["cmd"][-2:] == ["--ref", "abc123"]
+
+
+def test_listed_forwards_timeout(monkeypatch):
+    captured = {}
+
+    def fake_run(cmd, **kwargs):
+        captured.update(kwargs)
+        return 0, "[]"
+
+    monkeypatch.setattr(smoke, "run", fake_run)
+    assert smoke.listed("hermes", {}, timeout=1234) is False
+    assert captured["timeout"] == 1234
+    assert captured["allow_fail"] is True
+
+
+def test_run_reports_configured_timeout(monkeypatch):
+    def raise_timeout(*args, **kwargs):
+        raise subprocess.TimeoutExpired(cmd=args[0], timeout=kwargs["timeout"])
+
+    monkeypatch.setattr(smoke.subprocess, "run", raise_timeout)
+    with pytest.raises(smoke.StepFailed, match=r"timed out after 77s"):
+        smoke.run(["hermes"], env={}, timeout=77)
