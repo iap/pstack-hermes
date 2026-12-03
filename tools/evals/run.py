@@ -215,9 +215,10 @@ def child_model_evidence(home: Path) -> dict[str, str]:
                     meta = {}
                 if not model_name:
                     continue
-                # Require the delegate link when metadata is present; accept any
-                # child when metadata is absent/empty (no _delegate_from key).
-                if meta and meta.get("_delegate_from") not in (None, parent[0]):
+                # Only a child that explicitly links to the selected parent
+                # counts; otherwise a stale/foreign subagent would be
+                # misattributed as this run's child.
+                if meta.get("_delegate_from") != parent[0]:
                     continue
                 evidence["child_model"] = str(model_name)
                 evidence["child_provider"] = str(billing_provider or meta.get("provider") or meta.get("model_provider") or "")

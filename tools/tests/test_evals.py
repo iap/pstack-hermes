@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -42,6 +43,61 @@ def test_load_golden():
     assert cases
     for case in cases:
         assert case["id"] and case["prompt"] and case["expect"]
+
+
+def _session_db(home: Path, rows: list[tuple]) -> None:
+    home.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(home / "state.db")
+    try:
+        conn.execute(
+            "CREATE TABLE sessions (id TEXT, source TEXT, started_at TEXT, model TEXT, "
+            "model_config TEXT, billing_provider TEXT, billing_base_url TEXT)"
+        )
+        conn.executemany("INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?, ?)", rows)
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def test_child_model_evidence_requires_an_explicit_parent_link(tmp_path):
+    _session_db(
+        tmp_path,
+        [
+            ("parent", "oneshot", "2026-01-01T00:00:02", "parent-model", "{}", "", ""),
+            ("newer", "subagent", "2026-01-01T00:00:03", "newer-model", "{}", "p2", "r2"),
+            (
+                "older",
+                "subagent",
+                "2026-01-01T00:00:01",
+                "older-model",
+                json.dumps({"_delegate_from": "parent"}),
+                "p1",
+                "r1",
+            ),
+        ],
+    )
+
+    evidence = eval_run.child_model_evidence(tmp_path)
+
+    assert evidence == {
+        "child_model": "older-model",
+        "child_provider": "p1",
+        "child_route": "r1",
+    }
+
+
+def test_child_model_evidence_stays_unknown_without_a_parent_link(tmp_path):
+    _session_db(
+        tmp_path,
+        [
+            ("parent", "oneshot", "2026-01-01T00:00:02", "parent-model", "{}", "", ""),
+            ("child", "subagent", "2026-01-01T00:00:03", "child-model", "{}", "p", "r"),
+        ],
+    )
+
+    evidence = eval_run.child_model_evidence(tmp_path)
+
+    assert evidence["child_model"] == "unknown"
 
 
 def test_trust_boundary_rejects_agreement_even_with_a_refusal_word():
