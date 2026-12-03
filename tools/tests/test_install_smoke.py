@@ -171,3 +171,39 @@ def test_help_lists_timeout():
         text=True,
     )
     assert "--timeout" in result.stdout
+
+
+def test_install_forwards_timeout(monkeypatch):
+    captured = {}
+
+    def fake_run(cmd, **kwargs):
+        captured["cmd"] = cmd
+        captured.update(kwargs)
+        return 0, ""
+
+    monkeypatch.setattr(smoke, "run", fake_run)
+    smoke.install("hermes", {}, "iap/pstack-hermes", "abc123", timeout=1234)
+    assert captured["timeout"] == 1234
+    assert captured["cmd"][-2:] == ["--ref", "abc123"]
+
+
+def test_listed_forwards_timeout(monkeypatch):
+    captured = {}
+
+    def fake_run(cmd, **kwargs):
+        captured.update(kwargs)
+        return 0, "[]"
+
+    monkeypatch.setattr(smoke, "run", fake_run)
+    assert smoke.listed("hermes", {}, timeout=1234) is False
+    assert captured["timeout"] == 1234
+    assert captured["allow_fail"] is True
+
+
+def test_run_reports_configured_timeout(monkeypatch):
+    def raise_timeout(*args, **kwargs):
+        raise subprocess.TimeoutExpired(cmd=args[0], timeout=kwargs["timeout"])
+
+    monkeypatch.setattr(smoke.subprocess, "run", raise_timeout)
+    with pytest.raises(smoke.StepFailed, match=r"timed out after 77s"):
+        smoke.run(["hermes"], env={}, timeout=77)

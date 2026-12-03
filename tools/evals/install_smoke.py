@@ -128,8 +128,13 @@ def listing_contains(entries: object, name: str) -> bool:
     return False
 
 
-def listed(hermes: str, env: dict[str, str]) -> bool:
-    _, out = run([hermes, "plugins", "list", "--json", "--user"], env=env, allow_fail=True)
+def listed(hermes: str, env: dict[str, str], timeout: int) -> bool:
+    _, out = run(
+        [hermes, "plugins", "list", "--json", "--user"],
+        env=env,
+        timeout=timeout,
+        allow_fail=True,
+    )
     start = out.find("[")
     start = 0 if start < 0 else start
     try:
@@ -187,11 +192,11 @@ def installed_commit(installed: Path) -> str:
     return (out.stdout or "").strip() if out.returncode == 0 else ""
 
 
-def install(hermes: str, env: dict[str, str], identifier: str, ref: str) -> None:
+def install(hermes: str, env: dict[str, str], identifier: str, ref: str, timeout: int) -> None:
     cmd = [hermes, "plugins", "install", identifier, "--enable", "--yes-deps"]
     if ref:
         cmd += ["--ref", ref]
-    run(cmd, env=env)
+    run(cmd, env=env, timeout=timeout)
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -237,10 +242,10 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         print(f"[1/{total}] install {args.identifier}{' @ ' + args.ref[:8] if args.ref else ''}")
-        install(hermes, env, args.identifier, args.ref)
+        install(hermes, env, args.identifier, args.ref, args.timeout)
         installed = find_installed(home)
         facts.update(assert_tree(installed, expected))
-        if not listed(hermes, env):
+        if not listed(hermes, env, args.timeout):
             raise StepFailed("plugin is not listed after install")
         pinned_ref = args.ref or installed_commit(installed)
         if not pinned_ref:
@@ -250,7 +255,9 @@ def main(argv: list[str] | None = None) -> int:
             )
 
         print(f"[2/{total}] hermes plugins doctor --ci")
-        doctor = run([hermes, "plugins", "doctor", PLUGIN_NAME, "--ci"], env=env)[1]
+        doctor = run(
+            [hermes, "plugins", "doctor", PLUGIN_NAME, "--ci"], env=env, timeout=args.timeout
+        )[1]
         facts["doctor"] = next(
             (ln.strip() for ln in doctor.splitlines() if "manifest:" in ln), "ok"
         )
@@ -259,20 +266,25 @@ def main(argv: list[str] | None = None) -> int:
             print(f"[3/{total}] lifecycle skipped (--no-lifecycle)")
         else:
             print(f"[3/{total}] remove {PLUGIN_NAME}")
-            run([hermes, "plugins", "remove", PLUGIN_NAME], env=env)
+            run([hermes, "plugins", "remove", PLUGIN_NAME], env=env, timeout=args.timeout)
             assert_absent(home)
-            if listed(hermes, env):
+            if listed(hermes, env, args.timeout):
                 raise StepFailed("plugin is still listed after remove")
             facts["remove"] = "directory and listing entry gone"
 
             print(f"[4/{total}] reinstall pinned @ {pinned_ref[:8]}")
-            install(hermes, env, args.identifier, pinned_ref)
+            install(hermes, env, args.identifier, pinned_ref, args.timeout)
             facts.update(assert_tree(find_installed(home), expected))
-            run([hermes, "plugins", "doctor", PLUGIN_NAME, "--ci"], env=env)
+            run([hermes, "plugins", "doctor", PLUGIN_NAME, "--ci"], env=env, timeout=args.timeout)
             facts["reinstall"] = f"pinned at {pinned_ref[:8]}"
 
             print(f"[5/{total}] hermes plugins update")
-            rc, out = run([hermes, "plugins", "update", PLUGIN_NAME], env=env, allow_fail=True)
+            rc, out = run(
+                [hermes, "plugins", "update", PLUGIN_NAME],
+                env=env,
+                timeout=args.timeout,
+                allow_fail=True,
+            )
             if rc != 0:
                 if not is_pinned_install_refusal(out):
                     tail = out.strip().splitlines()[-6:]
@@ -283,7 +295,7 @@ def main(argv: list[str] | None = None) -> int:
                 facts["update"] = "refused, pinned install (documented)"
             else:
                 facts["update"] = "applied"
-            run([hermes, "plugins", "doctor", PLUGIN_NAME, "--ci"], env=env)
+            run([hermes, "plugins", "doctor", PLUGIN_NAME, "--ci"], env=env, timeout=args.timeout)
             facts.update(assert_tree(find_installed(home), expected))
 
         if args.validate:
@@ -298,6 +310,7 @@ def main(argv: list[str] | None = None) -> int:
                     "--require-gold",
                 ],
                 env=env,
+                timeout=args.timeout,
             )[1]
             facts["gold"] = next(
                 (ln.strip() for ln in out.splitlines() if "skill_count" in ln), "passed"
