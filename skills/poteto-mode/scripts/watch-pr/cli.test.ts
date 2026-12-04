@@ -175,6 +175,36 @@ describe("rendering", () => {
 });
 
 describe("main", () => {
+  it("waits for required approval and reports READY only after approval", async () => {
+    const reader = fakeReader();
+    let approved = false;
+    const harness = testRuntime({
+      ...reader,
+      async pullRequest(pr) {
+        return {
+          ...(await reader.pullRequest(pr)),
+          mergeStateStatus: approved ? "CLEAN" : "BLOCKED",
+          reviewDecision: approved ? "APPROVED" : "REVIEW_REQUIRED",
+        };
+      },
+    });
+    const code = await main(["--pr", "1"], {
+      ...harness.runtime,
+      clock: {
+        ...harness.runtime.clock,
+        async sleep() {
+          expect(approved).toBe(false);
+          approved = true;
+        },
+      },
+    });
+    expect(code).toBe(0);
+    expect(harness.stdout.map((line) => JSON.parse(line))).toMatchObject([
+      { kind: "WAITING", frontier: { number: 1 }, reason: { kind: "approval-required" } },
+      { kind: "READY", scope: { pr: { proof: { gate: { reviewDecision: "APPROVED" } } } } },
+    ]);
+  });
+
   it("returns EX_USAGE 64 and writes usage errors only to stderr", async () => {
     const harness = testRuntime(fakeReader());
     expect(await main(["--interval", "0"], harness.runtime)).toBe(64);
