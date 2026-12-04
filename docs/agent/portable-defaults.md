@@ -59,7 +59,7 @@ user's environment, not to this repository.
 If discovery or the required fetch fails, report an unknown or incomplete result,
 even when a cached ref resolves. Do not read or reset to stale refs. Never substitute the
 current checkout branch for the trunk: that can compare a branch with itself and
-call it merged. `scripts/worktree-audit.sh` is the reference pattern (`merged=unknown`
+call it merged. `skills/poteto-mode/scripts/worktree-audit.sh` is the reference pattern (`merged=unknown`
 plus a stderr warning).
 
 ## Tests and evaluation

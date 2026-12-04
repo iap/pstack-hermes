@@ -57,7 +57,7 @@ bun run test                              # deps + `bun test orch watch-pr` (run
 bun run typecheck                         # deps + tsc --noEmit --strict
 ```
 
-The `check-plan` regressions in `pytest` call `node scripts/check-plan.mjs`, so
+The `check-plan` regressions in `pytest` call `node skills/poteto-mode/scripts/check-plan.mjs`, so
 `node` must be on `PATH` for the full Python suite.
 
 ## The pipeline

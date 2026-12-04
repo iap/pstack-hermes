@@ -46,7 +46,7 @@ Bump the version in the same PR as the change that justifies it. `CHANGELOG.md` 
 > [!IMPORTANT]
 > Confirmed: the extracted tooling package is named `@iap/poteto-mode-tools` and lives under `skills/poteto-mode/` (`scripts/package.json`, `scripts/bun.lock`, and `scripts/`).
 
-Rationale: `skills/poteto-mode/` keeps the Node tooling co-located with the skill that drives it, and the scoped `@iap/` name is the maintainer's org scope. Root `scripts/` was deleted on move-in; `SKILL.md` references the skill-relative `scripts/` path. Because `skills/` ships as part of the package, no separate distribution routing is required — the release ZIP already includes `skills/`.
+Rationale: `skills/poteto-mode/` keeps the Node tooling co-located with the skill that drives it, and the scoped `@iap/` name is the maintainer's org scope. Root `scripts/` was deleted on move-in; the playbooks in `skills/poteto-mode/playbooks/` reference the skill-relative `scripts/` path. Because `skills/` ships as part of the package, no separate distribution routing is required — the release ZIP already includes `skills/`.
 
 **Distribution.** `scripts/package.json`, `scripts/bun.lock`, and `scripts/` live under `skills/poteto-mode/` and are shipped as part of the `skills/` subtree in the release ZIP. Installed-package users get `orch`, `watch-pr`, and `worktree-audit.sh` from `skills/poteto-mode/scripts/` alongside every other skill. "Source lives in skills/" ships a complete install — no vendored copy needed at root.
 
