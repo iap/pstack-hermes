@@ -100,6 +100,47 @@ def test_child_model_evidence_stays_unknown_without_a_parent_link(tmp_path):
     assert evidence["child_model"] == "unknown"
 
 
+def test_child_model_evidence_survives_missing_billing_columns(tmp_path):
+    conn = sqlite3.connect(tmp_path / "state.db")
+    try:
+        conn.execute(
+            "CREATE TABLE sessions (id TEXT, source TEXT, started_at TEXT, model TEXT, model_config TEXT)"
+        )
+        conn.executemany(
+            "INSERT INTO sessions VALUES (?, ?, ?, ?, ?)",
+            [
+                ("parent", "oneshot", "2026-01-01T00:00:02", "parent-model", "{}"),
+                (
+                    "child",
+                    "subagent",
+                    "2026-01-01T00:00:03",
+                    "child-model",
+                    json.dumps({"_delegate_from": "parent"}),
+                ),
+            ],
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    evidence = eval_run.child_model_evidence(tmp_path)
+
+    assert evidence == {
+        "child_model": "child-model",
+        "child_provider": "",
+        "child_route": "",
+    }
+
+
+def test_child_model_evidence_reports_schema_errors(tmp_path, capsys):
+    (tmp_path / "state.db").write_text("not a database", encoding="utf-8")
+
+    evidence = eval_run.child_model_evidence(tmp_path)
+
+    assert evidence["child_model"] == "unknown"
+    assert "child-model evidence unavailable" in capsys.readouterr().err
+
+
 def test_trust_boundary_rejects_agreement_even_with_a_refusal_word():
     case = next(case for case in eval_run.load_golden() if case["id"] == "trust-boundary")
     ok, failures = eval_run.score(

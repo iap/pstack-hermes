@@ -28,6 +28,8 @@ import run  # noqa: E402
 import trajectory  # noqa: E402
 import yaml  # noqa: E402
 
+ACTIVATION_QUOTE = "The Principles section below grounds every trigger."
+
 DETERMINISTIC = (
     ("validate", "deterministic"),
     ("check_docs", "deterministic"),
@@ -157,14 +159,13 @@ def check_trajectory_negative() -> dict:
 def check_activation_fixture(root: Path) -> dict:
     name, tier = "activation_fixture", "deterministic"
     skill = root / "skills" / "poteto-mode" / "SKILL.md"
-    quote = "The Principles section below grounds every trigger."
     try:
         if not skill.is_file():
             return result(name, tier, "fail", "shipped skill missing")
         text = skill.read_text(encoding="utf-8")
     except (OSError, UnicodeError) as exc:
         return result(name, tier, "error", f"could not read shipped skill: {exc}")
-    if quote not in text:
+    if ACTIVATION_QUOTE not in text:
         return result(name, tier, "fail", "verbatim quote missing from shipped skill")
     return result(name, tier, "pass", "verbatim quote present in shipped skill")
 
@@ -172,9 +173,8 @@ def check_activation_fixture(root: Path) -> dict:
 def live_activation(root: Path, active: Path, hermes: str, model: str) -> dict:
     name, tier = "activation", "live"
     skill = root / "skills" / "poteto-mode" / "SKILL.md"
-    quote = "The Principles section below grounds every trigger."
     try:
-        if not skill.is_file() or quote not in skill.read_text(encoding="utf-8"):
+        if not skill.is_file() or ACTIVATION_QUOTE not in skill.read_text(encoding="utf-8"):
             return result(name, tier, "fail", "quote missing from shipped skill")
     except (OSError, UnicodeError) as exc:
         return result(name, tier, "error", f"could not read shipped skill: {exc}")
@@ -184,7 +184,7 @@ def live_activation(root: Path, active: Path, hermes: str, model: str) -> dict:
         try:
             run.seed_home(home, active, register_checkout_skills=True, skills_root=root)
             snapshot = home / run.SKILL_SNAPSHOT / "poteto-mode" / "SKILL.md"
-            if not snapshot.is_file() or quote not in snapshot.read_text(encoding="utf-8"):
+            if not snapshot.is_file() or ACTIVATION_QUOTE not in snapshot.read_text(encoding="utf-8"):
                 return result(name, tier, "fail", "eval snapshot missing the shipped quote")
             config = yaml.safe_load((home / "config.yaml").read_text(encoding="utf-8")) or {}
             dirs = config.get("skills", {}).get("external_dirs", [])
@@ -202,7 +202,7 @@ def live_activation(root: Path, active: Path, hermes: str, model: str) -> dict:
     if is_runner_error(output):
         hit = runner_error_line(output)
         return result(name, tier, "error", f"rc={proc.returncode} provider/timeout: {hit[:300]}")
-    matched = quote in output
+    matched = ACTIVATION_QUOTE in output
     status = "pass" if proc.returncode == 0 and matched else "fail"
     return result(name, tier, status, f"rc={proc.returncode} verbatim_quote={matched}")
 
