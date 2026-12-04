@@ -58,8 +58,8 @@ jobs:
           fi
           # `ci` never runs for conflicted PRs; the schedule sweeps all open PRs.
           if [ -z "$pr" ] && [ "$EVENT_NAME" = "schedule" ]; then
-            pr="$(gh pr list --repo "$GH_REPO" --state open --json number \
-              --jq '[.[].number] | join("\n")')"
+            pr="$(gh api --paginate "repos/$GH_REPO/pulls?state=open&per_page=100" \
+              --jq '.[].number')"
           fi
           if [ -z "$pr" ]; then
             echo "pr=" >> "$GITHUB_OUTPUT"
