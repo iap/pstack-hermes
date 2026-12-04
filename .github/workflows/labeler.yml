@@ -1,20 +1,33 @@
 name: PR labels
 
 on:
-  pull_request_target:
-    types: [opened, reopened, synchronize]
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Pull request number to label
+        required: true
+        type: number
 
 permissions:
   contents: read
   pull-requests: write
 
-# `pull_request_target` is required for a write token on fork PRs, and is safe
-# ONLY while no PR-controlled code is checked out or executed. actions/labeler
-# reads .github/labeler.yml from the base and the PR's changed-file list via
-# the API - it never runs PR content. If this job ever needs files from the PR
-# head, do not add a checkout here: move that work to a `pull_request` workflow.
+# `workflow_run` replaces `pull_request_target`, whose runs all failed at
+# startup with zero jobs in this repo (issue #271). It executes the base
+# branch's copy of this file with a write token and never checks out or runs PR
+# content, so the trust model is unchanged. actions/labeler reads
+# .github/labeler.yml from the base and the PR's changed-file list via the API.
+# The `pr-number` input is required because a `workflow_run` payload has no
+# `pull_request` context for the action to read.
 jobs:
   label:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.event == 'pull_request' &&
+       github.event.workflow_run.pull_requests[0].number != null)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -28,3 +41,4 @@ jobs:
           # falls back to its default (off), which is why stale labels were
           # never actually removed until this was corrected.
           sync-labels: true
+          pr-number: ${{ github.event.workflow_run.pull_requests[0].number || github.event.inputs.pr }}
