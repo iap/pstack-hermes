@@ -172,7 +172,7 @@ one has already caught (or would have caught) a real defect here.
   step needs it. Checkouts that never push set `persist-credentials: false`.
 - **Every job sets `timeout-minutes`.** A hung step otherwise burns the
   6-hour default before anyone notices.
-- **The labeler and `.github/workflows/round-ledger.yml` run on `workflow_run` (when `ci` completes), not `pull_request_target`**, because every `pull_request_target` run in this repo failed at startup with zero jobs (issue #271). Both execute the base branch's copy of the workflow with a write token, read PR state via the API, and never check out or execute PR content; the labeler passes an explicit `pr-number` because a `workflow_run` payload has no `pull_request` context. Never add a PR-head checkout to either job; put such work in a `pull_request` workflow instead.
+- **The labeler and `.github/workflows/round-ledger.yml` run on `workflow_run` (when `ci` completes), not `pull_request_target`**, because every `pull_request_target` run in this repo failed at startup with zero jobs (issue #271). Both execute the base branch's copy of the workflow with a write token, read PR state via the API, and never check out or execute PR content; the labeler resolves its `pr-number` from the run (or the head branch for fork runs) and sweeps all open PRs on a schedule for conflicted PRs that never get a `ci` run. Never add a PR-head checkout to either job; put such work in a `pull_request` workflow instead.
 
 ## Common tasks
 

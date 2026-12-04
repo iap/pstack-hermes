@@ -4,6 +4,11 @@ on:
   workflow_run:
     workflows: [ci]
     types: [completed]
+  schedule:
+    # Fallback for PRs that never produce a `ci` run (merge conflicts) and for
+    # fork runs whose `workflow_run.pull_requests` array is empty. Scheduled
+    # runs only add labels; they never remove them.
+    - cron: "0 */6 * * *"
   workflow_dispatch:
     inputs:
       pr:
@@ -20,25 +25,59 @@ permissions:
 # branch's copy of this file with a write token and never checks out or runs PR
 # content, so the trust model is unchanged. actions/labeler reads
 # .github/labeler.yml from the base and the PR's changed-file list via the API.
-# The `pr-number` input is required because a `workflow_run` payload has no
-# `pull_request` context for the action to read.
+# A `workflow_run` payload can omit the pull request (fork runs), and `ci` does
+# not run for conflicted PRs, so the job resolves the PR by head branch and the
+# schedule labels all open PRs.
 jobs:
   label:
     if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.event == 'pull_request' &&
-       github.event.workflow_run.pull_requests[0].number != null)
+      github.event_name != 'workflow_run' ||
+      github.event.workflow_run.event == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - name: Resolve pull request number(s)
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EVENT_PR: ${{ github.event.workflow_run.pull_requests[0].number }}
+          HEAD_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          DISPATCH_PR: ${{ github.event.inputs.pr }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          pr="${DISPATCH_PR:-$EVENT_PR}"
+          # Fork runs can omit pull_requests; resolve by head repository/branch.
+          if [ -z "$pr" ] && [ -n "$HEAD_REPO" ] && [ -n "$HEAD_BRANCH" ]; then
+            owner="${HEAD_REPO%%/*}"
+            pr="$(gh pr list --repo "$GH_REPO" --head "$HEAD_BRANCH" --state open \
+              --json number,headRepositoryOwner \
+              | jq -r --arg owner "$owner" 'map(select(.headRepositoryOwner.login == $owner)) | if length == 1 then .[0].number else empty end')"
+          fi
+          # `ci` never runs for conflicted PRs; the schedule sweeps all open PRs.
+          if [ -z "$pr" ] && [ "$EVENT_NAME" = "schedule" ]; then
+            pr="$(gh pr list --repo "$GH_REPO" --state open --json number \
+              --jq '[.[].number] | join("\n")')"
+          fi
+          if [ -z "$pr" ]; then
+            echo "pr=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          {
+            echo "pr<<EOF"
+            printf '%s\n' "$pr"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
       - uses: actions/labeler@bf12e9b00b37c5c0ca2b87b79b2daf7891dbda13 # v7.0.0
         with:
           configuration-path: .github/labeler.yml
           # Keep labels accurate as the PR evolves: stale labels are removed
-          # on synchronize, not just added.
+          # on synchronize, not just added. Scheduled fallbacks only add.
           # NOTE: the input id is kebab-case. `syncLabels` is silently ignored -
           # the runner logs "Unexpected input(s) 'syncLabels'" and the action
           # falls back to its default (off), which is why stale labels were
           # never actually removed until this was corrected.
-          sync-labels: true
-          pr-number: ${{ github.event.workflow_run.pull_requests[0].number || github.event.inputs.pr }}
+          sync-labels: ${{ github.event_name != 'schedule' }}
+          pr-number: ${{ steps.pr.outputs.pr }}

@@ -4,6 +4,9 @@ on:
   push:
     branches: [master]
   pull_request:
+    # `ready_for_review` keeps the workflow_run-driven ledger fresh when a
+    # draft is marked ready without a new push.
+    types: [opened, synchronize, reopened, ready_for_review]
 
 permissions:
   contents: read

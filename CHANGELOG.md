@@ -8,9 +8,12 @@ All notable changes to the pstack-hermes port tooling will be documented in this
 - CI: `round-ledger` and `PR labels` now run on `workflow_run` (when the `ci`
   workflow completes) instead of `pull_request_target`, whose runs all failed
   at startup with zero jobs in this repo (#271). Both still execute the base
-  branch's workflow with a write token and never check out PR content; the
-  labeler passes an explicit `pr-number` because a `workflow_run` payload has
-  no `pull_request` context. Manual `workflow_dispatch` refresh is unchanged.
+  branch's workflow with a write token and never check out PR content. The
+  labeler resolves its `pr-number` from the run or the head branch (fork runs
+  can omit `pull_requests`) and sweeps open PRs on a schedule for conflicted
+  PRs that never get a `ci` run; `ci` now also runs on `ready_for_review` so the
+  ledger refreshes when a draft is marked ready. Manual `workflow_dispatch`
+  refresh is unchanged.
 - Eval sweep evidence is now schema-tolerant and loud: `child_model_evidence`
   selects only the session-DB columns that exist, so an older schema without
   `billing_provider`/`billing_base_url` no longer discards the child model, and
