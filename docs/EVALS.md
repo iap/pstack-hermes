@@ -87,13 +87,14 @@ grade truth. Use `--arm all` to report it beside the skill and baseline arms.
 | `pass` / `fail` | rubric (and any declared process gate) decided the case |
 | `error` | runner problem: timeout, non-zero exit, unreadable session record |
 | delta | skill pass-rate minus baseline pass-rate, in percentage points; `n/a` when an arm has no scored run |
-| `evidence` | per-run child-model proof: `child_model`, `child_provider`, `child_route`; `unknown` when no child links to the run |
+| `evidence` | per-run child-model proof: `child_model`, `child_provider`, `child_route`; `child_model` is `unknown` when no child links to the run |
 
 Each record also carries an `evidence` object read from the run's isolated
-`state.db`: `child_model` is the delegated child's model, with `child_provider`
-and `child_route` taken from its billing fields. It is diagnostic only — never a
-gate — so a run with no linked child, or an older schema, reports `unknown` and
-still scores normally.
+`state.db`: `child_model` is the delegated child's model. `child_provider` and
+`child_route` use the billing columns when the schema has them and otherwise
+fall back to the child's model configuration. It is diagnostic only — never a
+gate — so `child_model` stays `unknown` only when no child links to the run or
+the schema cannot supply the model/link data, and the run still scores normally.
 
 One rep is a smoke signal. Three reps is the minimum before calling a
 difference real.
