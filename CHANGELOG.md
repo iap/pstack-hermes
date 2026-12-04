@@ -6,6 +6,9 @@ All notable changes to the pstack-hermes port tooling will be documented in this
 
 ### Fixed
 - watch-pr waits for required review approval rather than reporting a PR ready when its checks pass.
+- Release: a missing CHANGELOG section for the release version now fails the
+  workflow instead of writing a generic placeholder. A release without a
+  changelog entry is a broken release.
 - CI: `round-ledger` and `PR labels` now run on `workflow_run` (when the `ci`
   workflow completes) instead of `pull_request_target`, whose runs all failed
   at startup with zero jobs in this repo (#271). Both still execute the base
