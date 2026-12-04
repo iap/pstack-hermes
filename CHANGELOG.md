@@ -6,8 +6,9 @@ All notable changes to the pstack-hermes port tooling will be documented in this
 
 ### Fixed
 - `tools/evals/install_smoke.py --timeout` makes the installed-user lifecycle
-  usable on slow hosts; the value is forwarded to every step, including
-  validation (#288).
+  usable on slow hosts; the value is forwarded to the install, listing, doctor,
+  remove, update, and validation steps; the local `git rev-parse` probe stays at
+  60s (#288).
 - Corrected the installed-package README bun-lock path and stale release/path
   wording in hand-written docs (#289, #290).
 
