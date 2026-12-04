@@ -30,6 +30,14 @@ python3 tools/evals/install_smoke.py --keep         # keep the temp HERMES_HOME
 uv run --frozen pytest -q tools/tests/test_evals.py tools/tests/test_install_smoke.py
 ```
 
+## Sweep record
+
+`--json-out PATH` writes every run with its rubric failures, process-gate
+results, and an `evidence` object (`child_model`, `child_provider`,
+`child_route`) read from the run's session DB. Evidence is diagnostic only: a
+run with no child linked via `_delegate_from`, or a schema that cannot answer,
+reports `unknown` and is still scored normally.
+
 ## Isolation
 
 The skill arm registers a per-run copy of `skills/` inside the isolated

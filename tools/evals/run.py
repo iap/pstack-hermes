@@ -187,8 +187,21 @@ def preflight(hermes: str = "hermes", timeout: float = 60.0) -> tuple[bool, str]
     return True, (proc.stdout or proc.stderr).strip().splitlines()[0] if (proc.stdout or proc.stderr).strip() else "ok"
 
 
+def _session_columns(conn: sqlite3.Connection) -> set[str]:
+    """Column names in the sessions table (empty when the table is absent)."""
+    return {str(row[1]) for row in conn.execute("PRAGMA table_info(sessions)")}
+
+
 def child_model_evidence(home: Path) -> dict[str, str]:
-    """Extract child model/provider/route evidence from a run's session DB."""
+    """Extract child model/provider/route evidence from a run's session DB.
+
+    Best-effort diagnostics: a missing DB, an older schema, or an unreadable
+    record yields the default ``unknown`` evidence plus a stderr note, never a
+    crash and never a gate. The parent is the newest one-shot session in the
+    isolated per-case home; only a child whose ``_delegate_from`` names that
+    parent is attributed, so a stale or foreign subagent is not misread as this
+    run's child.
+    """
     evidence: dict[str, str] = {
         "child_model": "unknown",
         "child_provider": "",
@@ -199,33 +212,46 @@ def child_model_evidence(home: Path) -> dict[str, str]:
         return evidence
     try:
         with contextlib.closing(sqlite3.connect(f"file:{db}?mode=ro", uri=True)) as conn:
+            columns = _session_columns(conn)
+            if "model" not in columns:
+                return evidence
+            base = [name for name in ("model", "model_config") if name in columns]
+            optional = [name for name in ("billing_provider", "billing_base_url") if name in columns]
+            selected = [*base, *optional]
             parent = conn.execute(
                 "SELECT id FROM sessions WHERE source='oneshot' ORDER BY started_at DESC LIMIT 1"
             ).fetchone()
             children = conn.execute(
-                "SELECT model, model_config, billing_provider, billing_base_url FROM sessions WHERE source='subagent' ORDER BY started_at DESC"
+                f"SELECT {', '.join(selected)} FROM sessions WHERE source='subagent' ORDER BY started_at DESC"
             ).fetchall()
-        if parent:
-            for model_name, config, billing_provider, billing_base_url in children:
-                try:
-                    meta = json.loads(config or "{}")
-                except (TypeError, ValueError):
-                    meta = {}
-                if not isinstance(meta, dict):
-                    meta = {}
-                if not model_name:
-                    continue
-                # Only a child that explicitly links to the selected parent
-                # counts; otherwise a stale/foreign subagent would be
-                # misattributed as this run's child.
-                if meta.get("_delegate_from") != parent[0]:
-                    continue
-                evidence["child_model"] = str(model_name)
-                evidence["child_provider"] = str(billing_provider or meta.get("provider") or meta.get("model_provider") or "")
-                evidence["child_route"] = str(billing_base_url or meta.get("route") or meta.get("_delegate_route") or "")
-                break
-    except sqlite3.Error:
-        pass
+        if not parent:
+            return evidence
+        index = {name: position for position, name in enumerate(selected)}
+        for row in children:
+            model_name = row[index["model"]]
+            config = row[index["model_config"]] if "model_config" in index else None
+            billing_provider = row[index["billing_provider"]] if "billing_provider" in index else None
+            billing_base_url = row[index["billing_base_url"]] if "billing_base_url" in index else None
+            try:
+                meta = json.loads(config or "{}")
+            except (TypeError, ValueError):
+                meta = {}
+            if not isinstance(meta, dict):
+                meta = {}
+            if not model_name:
+                continue
+            if meta.get("_delegate_from") != parent[0]:
+                continue
+            evidence["child_model"] = str(model_name)
+            evidence["child_provider"] = str(
+                billing_provider or meta.get("provider") or meta.get("model_provider") or ""
+            )
+            evidence["child_route"] = str(
+                billing_base_url or meta.get("route") or meta.get("_delegate_route") or ""
+            )
+            break
+    except sqlite3.Error as exc:
+        print(f"evals: child-model evidence unavailable: {exc}", file=sys.stderr)
     return evidence
 
 
@@ -523,8 +549,8 @@ def run_case(
         if evidence is not None:
             try:
                 evidence.update(child_model_evidence(td / "home"))
-            except Exception:
-                pass
+            except Exception as exc:  # diagnostics only: never mask the run result
+                print(f"evals: child-model evidence unavailable: {exc}", file=sys.stderr)
         if not cleanup(td):
             print(f"evals: could not remove temp dir {td}", file=sys.stderr)
 

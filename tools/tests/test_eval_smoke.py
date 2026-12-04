@@ -81,6 +81,23 @@ def test_activation_fixture_reports_permission_error_instead_of_crashing(tmp_pat
     assert "could not read shipped skill" in entry["detail"]
 
 
+def test_shipped_skill_contains_activation_quote():
+    entry = smoke.check_activation_fixture(ROOT)
+
+    assert entry["status"] == "pass", entry["detail"]
+
+
+def test_activation_fixture_fails_without_the_quote(tmp_path):
+    skill = tmp_path / "skills" / "poteto-mode" / "SKILL.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_text("unrelated prose", encoding="utf-8")
+
+    entry = smoke.check_activation_fixture(tmp_path)
+
+    assert entry["status"] == "fail"
+    assert "verbatim quote missing" in entry["detail"]
+
+
 def test_seed_home_prunes_alternate_checkout_skills(tmp_path):
     import tempfile
 

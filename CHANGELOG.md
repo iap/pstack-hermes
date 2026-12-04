@@ -5,6 +5,13 @@ All notable changes to the pstack-hermes port tooling will be documented in this
 ## [Unreleased]
 
 ### Fixed
+- Eval sweep evidence is now schema-tolerant and loud: `child_model_evidence`
+  selects only the session-DB columns that exist, so an older schema without
+  `billing_provider`/`billing_base_url` no longer discards the child model, and
+  an unreadable record prints a stderr note instead of failing silently. The
+  sweep `evidence` object is documented in `docs/EVALS.md` and
+  `tools/evals/README.md`, the activation-quote guard runs in CI through pytest,
+  and the quote constant is shared instead of duplicated.
 - `tools/evals/install_smoke.py --timeout` makes the installed-user lifecycle
   usable on slow hosts; the value is forwarded to the install, listing, doctor,
   remove, update, and validation steps; the local `git rev-parse` probe stays at
