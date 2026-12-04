@@ -242,6 +242,13 @@ export type PrWaitReason =
 export type QueueWaitReason =
   | PrWaitReason
   | { readonly kind: "merge-queue"; readonly unmergedCount: number };
+export type TimeoutReason =
+  | PrWaitReason
+  | {
+      readonly kind: "queued-stack";
+      readonly frontier: PrContext;
+      readonly unmergedCount: number;
+    };
 /**
  * `frontier` names the lowest unmerged PR that is actually waiting, and
  * `pending` is that PR's checks only. Pooling every row's pending under the
@@ -339,14 +346,7 @@ export type BlockerVerdict =
       };
     });
 export type TimeoutVerdict = Terminal<"TIMEOUT", 5> & {
-  readonly reason:
-    | PrWaitReason
-    | { readonly kind: "status-unavailable"; readonly failure: QueryFailure }
-    | {
-        readonly kind: "queued-stack";
-        readonly frontier: PrContext;
-        readonly unmergedCount: number;
-      };
+  readonly reason: TimeoutReason | { readonly kind: "status-unavailable"; readonly failure: QueryFailure };
 };
 export type TerminalVerdict =
   | (Terminal<"STATUS", 0> & {

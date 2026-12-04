@@ -654,7 +654,7 @@ export type QueueEvaluation =
       readonly kind: "timeout";
       readonly state: QueueState;
       readonly frontier: T.PrContext;
-      readonly unmergedCount: number;
+      readonly reason: T.TimeoutReason;
     }
   | {
       readonly kind: "waiting";
@@ -700,13 +700,26 @@ export function evaluateQueue(
       frontier,
       remaining: active.length,
     };
-  if (deadlinePassed(state.startedAt, options, now))
+  if (deadlinePassed(state.startedAt, options, now)) {
+    const reason = waitReason(rows[0]);
+    if (reason !== null)
+      return {
+        kind: "timeout",
+        state: { ...state, frontier },
+        frontier,
+        reason,
+      };
     return {
       kind: "timeout",
       state: { ...state, frontier },
       frontier,
-      unmergedCount: active.length,
+      reason: {
+        kind: "queued-stack",
+        frontier,
+        unmergedCount: active.length,
+      },
     };
+  }
   const reason: T.QueueWaitReason = waitReason(rows[0]) ?? {
     kind: "merge-queue",
     unmergedCount: active.length,
@@ -824,11 +837,7 @@ export async function runQueued(args: {
             kind: "TIMEOUT",
             terminal: true,
             exitCode: 5,
-            reason: {
-              kind: "queued-stack",
-              frontier: evaluation.frontier,
-              unmergedCount: evaluation.unmergedCount,
-            },
+            reason: evaluation.reason,
           }),
         };
       case "waiting":

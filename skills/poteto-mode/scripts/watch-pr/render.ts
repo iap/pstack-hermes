@@ -36,12 +36,12 @@ function mergeCell(row: T.PrSnapshot): string {
   if (row.facts.isDraft) return "⏸ draft";
   if (row.facts.reviewDecision === "CHANGES_REQUESTED")
     return "⚠️ changes requested";
-  if (row.facts.reviewDecision === "REVIEW_REQUIRED") return "⏳ approval required";
-  return row.facts.mergeable === "CONFLICTING" ||
+  if (row.facts.mergeable === "CONFLICTING" ||
     row.facts.mergeStateStatus === "DIRTY" ||
-    row.facts.mergeStateStatus === "CONFLICTING"
-    ? "⚠️ conflict"
-    : "✅";
+    row.facts.mergeStateStatus === "CONFLICTING")
+    return "⚠️ conflict";
+  if (row.facts.reviewDecision === "REVIEW_REQUIRED") return "⏳ approval required";
+  return "✅";
 }
 export function renderStatusTable(rows: T.NonEmpty<T.PrSnapshot>): string {
   const lines = ["| PR | CI | Review | Merge |", "| --- | --- | --- | --- |"];
