@@ -337,14 +337,16 @@ row is a starting point, not a state to leave in place.
 `.github/workflows/round-ledger.yml` maintains the **machine block** of this
 comment automatically: head SHA, CI check rollup, CodeRabbit check bucket,
 latest Qodo review timestamp + parsed commit, unresolved thread count. It runs
-on `pull_request_target` (open/sync/reopen/ready) and `workflow_dispatch` —
-the repo default `GITHUB_TOKEN` is read-only, so the write-capable base-repo
-token (no PR code is checked out or executed, same contract as `labeler.yml`)
-is required to comment — and rewrites only the section between
+on `workflow_run` when the `ci` workflow completes on a pull request, plus
+`workflow_dispatch` — `pull_request_target` is not used because every run of
+that event in this repo failed at startup with zero jobs (issue #271). The
+`workflow_run` job executes the base branch's copy of the file with the
+write-capable base-repo token (no PR code is checked out or executed, same
+contract as `labeler.yml`) and rewrites only the section between
 `<!-- round-ledger:auto:start -->` and `<!-- round-ledger:auto:end -->`; the
 triage rows below `<!-- round-ledger:manual -->` are preserved verbatim.
-Fork PRs are skipped by the job guard. Bots post issue comments rather than
-reviews, so after bot verdicts land a manual refresh is
+Pushes and fork PRs are skipped by the job guard. Bots post issue comments
+rather than reviews, so after bot verdicts land a manual refresh is
 `gh workflow run round-ledger.yml -f pr=<N>`. The triage verdicts
 (fix / reply / dismiss) stay agent/maintainer-written — the workflow never
 adjudicates findings, and its output is informational, never a merge gate.
