@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { type CliRuntime, main, parseArgs } from "./cli.ts";
 import { fakeReader, passingCheck } from "./fakes.test-helper.ts";
 import { renderJson, renderPretty } from "./render.ts";
-import type { GitHubReader, WatcherVerdict } from "./types.ts";
+import type { GitHubReader, PrSnapshot, WatcherVerdict } from "./types.ts";
 import { parsePrNumber } from "./types.ts";
 
 const silentIo = { stdout: () => {}, stderr: () => {} };
@@ -172,9 +172,98 @@ describe("rendering", () => {
     expect(rendered).toContain("BLOCKER: review-automation-skipped");
     expect(rendered).toContain("skipping is not clean");
   });
+
+  it("reports conflict ahead of required approval", () => {
+    const conflicting: WatcherVerdict = {
+      schemaVersion: 1,
+      sequence: 1,
+      observedAt: "2026-07-26T00:00:00.000Z",
+      mode: "single",
+      kind: "STATUS",
+      terminal: true,
+      exitCode: 0,
+      reason: "status-only",
+      rows: [row],
+    };
+    const rendered = renderPretty(conflicting);
+    expect(rendered).toContain("| ⚠️ conflict |");
+    expect(rendered).not.toContain("⏳ approval required");
+  });
+
+  const row: PrSnapshot = {
+    kind: "open",
+    context,
+    facts: {
+      context,
+      mergeable: "CONFLICTING",
+      mergeStateStatus: "CONFLICTING",
+      reviewDecision: "REVIEW_REQUIRED",
+      headRefOid: "head",
+      headRefName: "feature",
+      baseRefName: "main",
+      state: "OPEN",
+      mergedAt: null,
+      isDraft: false,
+    },
+    threads: [],
+    ci: {
+      kind: "ci-clean",
+      source: "gh-pr-checks",
+      all: [
+        {
+          kind: "passed",
+          name: "ci",
+          reportedState: "SUCCESS",
+          description: "",
+          link: "",
+          workflow: "",
+        },
+      ],
+      failed: [],
+      pending: [],
+      hadPreviousPassingCi: false,
+      github: {
+        kind: "allowed",
+        basis: "merge-state",
+        mergeStateStatus: "CLEAN",
+        headRollupState: "SUCCESS",
+      },
+    },
+    reviewAutomationRunning: false,
+  };
 });
 
 describe("main", () => {
+  it("waits for required approval and reports READY only after approval", async () => {
+    const reader = fakeReader();
+    let approved = false;
+    const harness = testRuntime({
+      ...reader,
+      async pullRequest(pr) {
+        return {
+          ...(await reader.pullRequest(pr)),
+          mergeStateStatus: approved ? "CLEAN" : "BLOCKED",
+          reviewDecision: approved ? "APPROVED" : "REVIEW_REQUIRED",
+        };
+      },
+    });
+    const code = await main(["--pr", "1"], {
+      ...harness.runtime,
+      clock: {
+        ...harness.runtime.clock,
+        async sleep() {
+          expect(approved).toBe(false);
+          approved = true;
+        },
+      },
+    });
+    expect(code).toBe(0);
+    expect(harness.stdout.map((line) => JSON.parse(line))).toMatchObject([
+      { kind: "WAITING", frontier: { number: 1 }, reason: { kind: "approval-required" } },
+      { kind: "READY", scope: { pr: { proof: { gate: { reviewDecision: "APPROVED" } } } } },
+    ]);
+  });
+
   it("returns EX_USAGE 64 and writes usage errors only to stderr", async () => {
     const harness = testRuntime(fakeReader());
     expect(await main(["--interval", "0"], harness.runtime)).toBe(64);

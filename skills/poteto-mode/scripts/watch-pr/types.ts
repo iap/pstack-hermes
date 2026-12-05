@@ -166,7 +166,7 @@ export interface ReadyPr {
     readonly ci: CiClean;
     readonly gate: {
       readonly state: "OPEN";
-      readonly reviewDecision: Exclude<ReviewDecision, "CHANGES_REQUESTED">;
+      readonly reviewDecision: Exclude<ReviewDecision, "CHANGES_REQUESTED" | "REVIEW_REQUIRED">;
       readonly draft: "not-draft" | "draft-allowed";
     };
   };
@@ -236,6 +236,19 @@ export type QueryFailure =
       readonly detail: string;
       readonly rawValue: string;
     };
+export type PrWaitReason =
+  | { readonly kind: "pending-checks"; readonly pending: NonEmpty<PendingCheck> }
+  | { readonly kind: "approval-required" };
+export type QueueWaitReason =
+  | PrWaitReason
+  | { readonly kind: "merge-queue"; readonly unmergedCount: number };
+export type TimeoutReason =
+  | PrWaitReason
+  | {
+      readonly kind: "queued-stack";
+      readonly frontier: PrContext;
+      readonly unmergedCount: number;
+    };
 /**
  * `frontier` names the lowest unmerged PR that is actually waiting, and
  * `pending` is that PR's checks only. Pooling every row's pending under the
@@ -250,7 +263,7 @@ export type QueryFailure =
 export interface WaitingDecision {
   readonly kind: "waiting";
   readonly frontier: PrContext;
-  readonly pending: NonEmpty<PendingCheck>;
+  readonly reason: PrWaitReason;
 }
 export type PrDecision =
   | { readonly kind: "blocker"; readonly blocker: MergeBlocker }
@@ -291,12 +304,7 @@ export type ProgressVerdict =
     })
   | (Progress<"WAITING"> & {
       readonly frontier: PrContext;
-      readonly reason:
-        | {
-            readonly kind: "pending-checks";
-            readonly pending: NonEmpty<PendingCheck>;
-          }
-        | { readonly kind: "merge-queue"; readonly unmergedCount: number };
+      readonly reason: QueueWaitReason;
     })
   | (Progress<"ADVANCE", "queued-stack"> & {
       readonly merged: PrContext;
@@ -338,17 +346,7 @@ export type BlockerVerdict =
       };
     });
 export type TimeoutVerdict = Terminal<"TIMEOUT", 5> & {
-  readonly reason:
-    | {
-        readonly kind: "pending-checks";
-        readonly pending: NonEmpty<PendingCheck>;
-      }
-    | { readonly kind: "status-unavailable"; readonly failure: QueryFailure }
-    | {
-        readonly kind: "queued-stack";
-        readonly frontier: PrContext;
-        readonly unmergedCount: number;
-      };
+  readonly reason: TimeoutReason | { readonly kind: "status-unavailable"; readonly failure: QueryFailure };
 };
 export type TerminalVerdict =
   | (Terminal<"STATUS", 0> & {

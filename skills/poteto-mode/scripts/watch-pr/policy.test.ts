@@ -194,7 +194,7 @@ it("attributes a stack wait to the PR whose checks are pending, not the bottom",
   expect(decision).toMatchObject({
     kind: "waiting",
     frontier: { number: 21 },
-    pending: [{ name: "upstack-build" }],
+    reason: { kind: "pending-checks", pending: [{ name: "upstack-build" }] },
   });
 });
 
@@ -486,6 +486,74 @@ describe("queued-stack cadence", () => {
     if (second.kind !== "waiting") throw new Error("expected waiting");
     expect(second.emit).toBe(false);
     expect(planQueue(second.state, 300).work?.kind).toBe("whole-stack-sweep");
+  });
+
+  it("attributes approval waits to the affected PR without parking a ready queue frontier", async () => {
+    const ready = await openSnapshot(context(20));
+    const needsApproval = await readSnapshot({
+      reader: fakeReader({ facts: { reviewDecision: "REVIEW_REQUIRED" } }),
+      context: context(21), pendingHistory: "omit", allowDraft: false,
+    });
+    const wait = { kind: "waiting", frontier: context(21), reason: { kind: "approval-required" } };
+    expect(selectTierMajorStackDecision([ready, needsApproval])).toMatchObject(wait);
+
+    const queue = createQueueState([ready.context, needsApproval.context], 0);
+    const first = applyQueueSnapshot(queue, ready, 0, options);
+    const both = applyQueueSnapshot(first.state, needsApproval, 0, options);
+    expect(evaluateQueue(both.state, 0, options)).toMatchObject({
+      kind: "waiting", frontier: context(20), reason: { kind: "merge-queue" },
+    });
+    const alone = createQueueState([needsApproval.context], 0);
+    const last = applyQueueSnapshot(alone, needsApproval, 0, options);
+    expect(evaluateQueue(last.state, 0, options)).toMatchObject(wait);
+  });
+
+  it("times out with the approval-required reason when approval stays outstanding", async () => {
+    const frontier = context(20);
+    const row = await readSnapshot({
+      reader: fakeReader({ facts: { reviewDecision: "REVIEW_REQUIRED" } }),
+      context: frontier,
+      pendingHistory: "omit",
+      allowDraft: false,
+    });
+    const state = createQueueState([frontier], 0);
+    const applied = applyQueueSnapshot(state, row, 0, options);
+    const verdict = evaluateQueue(applied.state, 60, { ...options, timeout: 30 });
+    expect(verdict.kind).toBe("timeout");
+    if (verdict.kind !== "timeout") throw new Error("expected timeout");
+    expect(verdict.reason.kind).toBe("approval-required");
+  });
+
+  it("retains the generic queued-stack timeout for other waits", async () => {
+    const frontier = context(20);
+    const row = await readSnapshot({
+      reader: fakeReader({ facts: { reviewDecision: "APPROVED" } }),
+      context: frontier,
+      pendingHistory: "omit",
+      allowDraft: false,
+    });
+    const state = createQueueState([frontier], 0);
+    const applied = applyQueueSnapshot(state, row, 0, options);
+    const verdict = evaluateQueue(applied.state, 60, { ...options, timeout: 30 });
+    expect(verdict.kind).toBe("timeout");
+    if (verdict.kind !== "timeout") throw new Error("expected timeout");
+    expect(verdict.reason.kind).toBe("queued-stack");
+  });
+
+  it("reports an approval wait before the deadline passes", async () => {
+    const frontier = context(20);
+    const row = await readSnapshot({
+      reader: fakeReader({ facts: { reviewDecision: "REVIEW_REQUIRED" } }),
+      context: frontier,
+      pendingHistory: "omit",
+      allowDraft: false,
+    });
+    const state = createQueueState([frontier], 0);
+    const applied = applyQueueSnapshot(state, row, 0, options);
+    const verdict = evaluateQueue(applied.state, 10, options);
+    expect(verdict.kind).toBe("waiting");
+    if (verdict.kind !== "waiting") throw new Error("expected waiting");
+    expect(verdict.reason.kind).toBe("approval-required");
   });
 });
 
