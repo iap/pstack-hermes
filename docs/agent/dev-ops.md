@@ -54,7 +54,11 @@ Stop spawning when the remaining work is one file or one command.
   `git restore` on paths you did not edit. Stage explicit paths only.
 - **One branch per worktree.** A branch checked out in another worktree cannot
   be checked out here; do not switch, remove, or prune a worktree you do not
-  own. Inspect with `skills/poteto-mode/scripts/worktree-audit.sh` (read-only).
+  own. When another agent is active in the main checkout, add a worktree
+  (`git worktree add <dir> <branch>`) instead of switching its branch; each
+  worktree owns its `.venv`/`node_modules`, and leave `git fetch --prune`,
+  `git gc`, and `worktree prune` alone while another worktree is active.
+  Inspect with `skills/poteto-mode/scripts/worktree-audit.sh` (read-only).
 - **Shared refs are not yours.** Do not force-push, delete, or retag a branch
   or tag you did not create, and never move an existing tag.
 - **Parallel machines.** Each machine or worktree owns its checkout and
