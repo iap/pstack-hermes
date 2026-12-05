@@ -51,7 +51,9 @@ Stop spawning when the remaining work is one file or one command.
   you found (`git status --short`, `git worktree list`), and work around it.
 - **No cleanup commands to unblock yourself.** Do not run `git add -A`/`-a`,
   `git stash`, `git clean`, `git reset --hard`, `git checkout -- .`, or
-  `git restore` on paths you did not edit. Stage explicit paths only.
+  `git restore` on paths you did not edit. Stage explicit paths only, and never
+  commit while the index holds entries you did not stage: use an isolated
+  worktree, or stop and report.
 - **One branch per worktree.** A branch checked out in another worktree cannot
   be checked out here; do not switch, remove, or prune a worktree you do not
   own. Each worktree owns its `.venv`/`node_modules`, and leave
