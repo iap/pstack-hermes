@@ -417,14 +417,28 @@ def cmd_prepare(args, runner=run) -> int:
         if applied == 0:
             print("dependabot-batch: nothing to commit (updates already in base)", file=sys.stderr)
             return 1
-        _expect(runner(["git", "reset", "--soft", base_ref], root), "git reset --soft")
-        message = "\n".join(
-            f"- #{pr['number']} {pr['ecosystem']}: {pr['title']}" for pr in prs
-        )
-        _expect(
-            runner(["git", "commit", "-m", batch_title(prs), "-m", message], root),
-            "git commit",
-        )
+        prev_tip = runner(["git", "rev-parse", "HEAD"], root)
+        if prev_tip.returncode != 0:
+            raise RuntimeError("git rev-parse HEAD failed")
+        prev_tip_sha = prev_tip.stdout.strip()
+        try:
+            _expect(runner(["git", "reset", "--soft", base_ref], root), "git reset --soft")
+            message = "\n".join(
+                f"- #{pr['number']} {pr['ecosystem']}: {pr['title']}" for pr in prs
+            )
+            _expect(
+                runner(["git", "commit", "-m", batch_title(prs), "-m", message], root),
+                "git commit",
+            )
+        except RuntimeError as exc:
+            _expect(runner(["git", "reset", "--hard", prev_tip_sha], root), "git reset --hard")
+            _set_owned_tip(branch, root, runner)
+            print(
+                f"dependabot-batch: final batch commit failed ({exc}); branch {branch!r} "
+                "keeps earlier updates for a rerun",
+                file=sys.stderr,
+            )
+            return 1
         _set_owned_tip(branch, root, runner)
     except RuntimeError as exc:
         print(f"dependabot-batch: {exc}", file=sys.stderr)
@@ -594,7 +608,8 @@ def cmd_close(args, runner=run) -> int:
         if not args.apply:
             print(f"  would close #{number} and delete {head}")
             continue
-        if data.get("state") != "CLOSED":
+        already_closed = data.get("state") == "CLOSED"
+        if not already_closed:
             closed = runner(
                 ["gh", "pr", "close", str(number), "--repo", args.repo,
                  "--comment", f"Superseded by {target}."],
@@ -606,15 +621,21 @@ def cmd_close(args, runner=run) -> int:
                 failures += 1
                 continue
         deleted = runner(
-            ["gh", "api", "-X", "DELETE", f"repos/{args.repo}/git/refs/heads/{head}"],
+            ["git", "push", f"--force-with-lease=refs/heads/{head}:{want}",
+             "origin", "--delete", head],
             root,
         )
         if deleted.returncode != 0:
-            print(f"dependabot-batch: closed #{number} but could not delete {head}: "
-                  f"{deleted.stderr.strip()[:200]}", file=sys.stderr)
+            outcome = "already closed" if already_closed else "closed"
+            print(
+                f"dependabot-batch: #{number} {outcome}, but {head} moved or could not "
+                f"be deleted; left the branch in place: {deleted.stderr.strip()[:200]}",
+                file=sys.stderr,
+            )
             failures += 1
             continue
-        print(f"  closed #{number}, deleted {head}")
+        outcome = "already closed" if already_closed else "closed"
+        print(f"  {outcome} #{number}, deleted {head}")
 
     if failures:
         print(f"dependabot-batch: {failures} action(s) failed", file=sys.stderr)
