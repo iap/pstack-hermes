@@ -290,5 +290,30 @@ def test_ledger_head_reads_only_the_generated_block_of_first_marked_comment():
 
 def test_ledger_applies_only_to_same_repo_prs():
     assert gate._ledger_applies("iap/pstack-hermes", "iap/pstack-hermes")
+    assert gate._ledger_applies("IAP/Pstack-Hermes", "iap/pstack-hermes")
     assert not gate._ledger_applies("fork/pstack-hermes", "iap/pstack-hermes")
     assert not gate._ledger_applies(None, "iap/pstack-hermes")
+
+
+def test_queued_newer_run_without_start_time_supersedes_older_success():
+    old = CR_CLEAN | {"started_at": "2026-01-01T00:00:00Z", "id": 1}
+    queued = CR_CLEAN | {
+        "conclusion": "",
+        "status": "queued",
+        "started_at": None,
+        "id": 2,
+    }
+    problems = gate.evaluate([old, queued], BODY_CLEAN)
+    assert any("not finished: CodeRabbit" in p for p in problems)
+
+
+def test_synthetic_combined_failure_survives_same_named_real_context():
+    real = {
+        "context": "combined status",
+        "state": "success",
+        "id": 5,
+        "created_at": "2026-01-01T00:00:00Z",
+    }
+    synthetic = {"context": "combined status", "state": "failure", "_synthetic": True}
+    problems = gate.evaluate([CR_CLEAN, real, synthetic], BODY_CLEAN)
+    assert any("check failed: combined status (FAILURE)" in p for p in problems)

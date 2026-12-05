@@ -128,19 +128,28 @@ def evaluate(
     problems: list[str] = []
     coderabbit_seen = False
 
-    def _latest_key(entry: dict) -> tuple[str, int]:
-        # Order by creation (started_at), never completion: an older run that
-        # finishes late must not supersede a newer run. ID breaks ties.
+    def _latest_key(entry: dict) -> tuple[int, str]:
+        # Order by creation, never completion: an older run that finishes late
+        # must not supersede a newer run. GitHub ids increase with creation
+        # and exist even when started_at is null (queued runs), so id is the
+        # primary key; the start stamp breaks ties for id-less entries.
         stamp = entry.get("started_at") or entry.get("created_at") or ""
-        return (str(stamp), int(entry.get("id") or 0))
+        return (int(entry.get("id") or 0), str(stamp))
 
     latest: dict[tuple[str, str], dict] = {}
+    synthetic: list[dict] = []
     for entry in check_runs or []:
+        if entry.get("_synthetic"):
+            # The synthetic combined-status aggregate from status_entries is
+            # not a run; keep it out of dedupe so a same-named real context
+            # can never hide an unexplained page-level failure.
+            synthetic.append(entry)
+            continue
         key = (_name(entry), _app(entry))
         if key not in latest or _latest_key(entry) >= _latest_key(latest[key]):
             latest[key] = entry
 
-    for entry in latest.values():
+    for entry in [*latest.values(), *synthetic]:
         name = _name(entry)
         status = _status(entry)
         conclusion = _conclusion(entry)
@@ -235,7 +244,7 @@ def status_entries(pages: list[dict]) -> list[dict]:
         str(item.get("state") or "").upper() in {"FAILURE", "ERROR", "PENDING"} for item in statuses
     )
     if not explained:
-        statuses.append({"context": "combined status", "state": combined[0]})
+        statuses.append({"context": "combined status", "state": combined[0], "_synthetic": True})
     return statuses
 
 
@@ -294,8 +303,11 @@ def _ledger_head(comments: list[dict]) -> str | None:
 
 
 def _ledger_applies(head_repo: str | None, repo: str) -> bool:
-    """The ledger workflow only publishes for same-repo PRs (never forks)."""
-    return head_repo == repo
+    """The ledger workflow only publishes for same-repo PRs (never forks).
+
+    GitHub owner/repo names are case-insensitive, so compare casefolded.
+    """
+    return head_repo is not None and head_repo.casefold() == repo.casefold()
 
 
 def fetch(pr: int, repo: str) -> tuple[list[dict], str, int, str | None, str | None]:
