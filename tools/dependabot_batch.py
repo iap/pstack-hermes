@@ -396,7 +396,7 @@ def cmd_prepare(args, runner=run) -> int:
                     file=sys.stderr,
                 )
                 return 1
-            merged = runner(["git", "merge", "--squash", "FETCH_HEAD"], root)
+            merged = runner(["git", "merge", "--squash", fetched], root)
             if merged.returncode != 0:
                 runner(["git", "reset", "--hard", "HEAD"], root)
                 _set_owned_tip(branch, root, runner)
