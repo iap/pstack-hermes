@@ -308,3 +308,36 @@ def test_close_rejects_prs_not_listed_by_the_batch():
     assert dependabot_batch.cmd_close(_close_args(batch_pr=300, prs=[999]), runner) == 1
     joined = [" ".join(call) for call in runner.calls]
     assert not any("gh pr close" in line for line in joined)
+
+
+def test_prepare_refuses_discovery_without_head_oid():
+    row = {
+        "number": 267, "title": "x", "headRefName": "dependabot/uv/x",
+        "headRefOid": "", "url": "u", "author": "dependabot[bot]", "headRepo": REPO,
+    }
+    runner = FakeRunner(
+        [
+            ("gh api --paginate", _proc(0, json.dumps(row), "")),
+            ("git rev-parse --verify --quiet refs/heads/", _proc(1, "", "")),
+            ("git rev-parse --verify --quiet refs/remotes/origin/", _proc(1, "", "")),
+        ]
+    )
+    args = SimpleNamespace(
+        repo=REPO, root=Path("."), date="2026-12-08", base="master",
+        branch="", push=False, create_pr=False, skip_gates=False,
+    )
+    assert dependabot_batch.cmd_prepare(args, runner) == 1
+
+
+def test_close_rejects_unpinned_supersedes_entry():
+    body = {"body": "<!-- supersedes: #267 -->", "state": "MERGED", "mergedAt": "2026-12-08"}
+    runner = FakeRunner(
+        [
+            (
+                f"gh pr view 300 --repo {REPO} --json body,state,mergedAt",
+                _proc(0, json.dumps(body), ""),
+            ),
+        ]
+    )
+    assert dependabot_batch.cmd_close(_close_args(batch_pr=300), runner) == 1
+    assert not any("gh pr close" in " ".join(call) for call in runner.calls)
