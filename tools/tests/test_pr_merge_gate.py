@@ -209,3 +209,86 @@ def test_ledger_head_mismatch_blocks_and_match_passes():
     assert any("round-ledger head" in p for p in problems)
     problems = gate.evaluate([CR_CLEAN], BODY_CLEAN, ledger_head=None, head_sha=head)
     assert any("no round-ledger comment" in p for p in problems)
+
+
+def test_late_completion_does_not_supersede_newer_started_run():
+    old = CR_CLEAN | {
+        "started_at": "2026-01-01T00:00:00Z",
+        "completed_at": "2026-01-01T03:00:00Z",
+        "id": 1,
+    }
+    new = CR_CLEAN | {
+        "conclusion": "skipped",
+        "started_at": "2026-01-01T01:00:00Z",
+        "completed_at": "2026-01-01T01:30:00Z",
+        "id": 2,
+    }
+    problems = gate.evaluate([old, new], BODY_CLEAN)
+    assert any("not clean" in p for p in problems)
+
+
+def _threads_page(nodes, *, has_next=False, cursor=None):
+    return {
+        "data": {
+            "repository": {
+                "pullRequest": {
+                    "reviewThreads": {
+                        "nodes": nodes,
+                        "pageInfo": {"hasNextPage": has_next, "endCursor": cursor},
+                    }
+                }
+            }
+        }
+    }
+
+
+def test_threads_page_counts_and_validates():
+    import pytest
+
+    count, nxt = gate._threads_page(
+        _threads_page([{"isResolved": True}, {"isResolved": False}]), set()
+    )
+    assert (count, nxt) == (1, None)
+    seen: set[str] = set()
+    count, nxt = gate._threads_page(
+        _threads_page([], has_next=True, cursor="c1"), seen
+    )
+    assert (count, nxt) == (0, "c1")
+    with pytest.raises(RuntimeError):
+        gate._threads_page(_threads_page([], has_next=True, cursor="c1"), seen)
+    with pytest.raises(RuntimeError):
+        gate._threads_page(_threads_page([], has_next=True, cursor=None), set())
+    with pytest.raises(RuntimeError):
+        gate._threads_page(_threads_page([{"isResolved": "yes"}]), set())
+    with pytest.raises(RuntimeError):
+        gate._threads_page({"data": {}}, set())
+
+
+def _ledger_comment(body, login="github-actions[bot]"):
+    return {"user": {"login": login}, "body": body}
+
+
+def test_ledger_head_reads_only_the_generated_block_of_first_marked_comment():
+    head = "a" * 40
+    good = (
+        "<!-- round-ledger -->\n<!-- round-ledger:auto:start -->\n"
+        f"- head: `{head}`\n<!-- round-ledger:auto:end -->\n"
+        "<!-- round-ledger:manual -->\n- triage\n"
+    )
+    assert gate._ledger_head([_ledger_comment(good)]) == head
+    stray_manual = (
+        "<!-- round-ledger -->\n<!-- round-ledger:auto:start -->\n"
+        "- CI checks: x\n<!-- round-ledger:auto:end -->\n"
+        f"<!-- round-ledger:manual -->\n- head: `{head}`\n"
+    )
+    assert gate._ledger_head([_ledger_comment(stray_manual)]) is None
+    later_duplicate = _ledger_comment(good)
+    assert gate._ledger_head([_ledger_comment(stray_manual), later_duplicate]) is None
+    assert gate._ledger_head([_ledger_comment(good, login="someone-else")]) is None
+    assert gate._ledger_head([]) is None
+
+
+def test_ledger_applies_only_to_same_repo_prs():
+    assert gate._ledger_applies("iap/pstack-hermes", "iap/pstack-hermes")
+    assert not gate._ledger_applies("fork/pstack-hermes", "iap/pstack-hermes")
+    assert not gate._ledger_applies(None, "iap/pstack-hermes")

@@ -11,7 +11,8 @@ Green CI is not the merge gate. The repository requires all of:
 
 This tool checks the machine-readable half: the check runs, the unchecked
 boxes in the PR body's ``## Bot review (gate)`` section, unresolved review
-threads, and that the round-ledger comment names the current head. Qodo
+threads, and that the round-ledger comment names the current head (same-repo
+PRs only; the ledger workflow does not publish for forks). Qodo
 triage and local gates stay human Ã¢â‚¬â€ the tool never claims they are done,
 only that nothing machine-visible blocks the merge.
 
@@ -128,13 +129,9 @@ def evaluate(
     coderabbit_seen = False
 
     def _latest_key(entry: dict) -> tuple[str, int]:
-        stamp = (
-            entry.get("completed_at")
-            or entry.get("started_at")
-            or entry.get("updated_at")
-            or entry.get("created_at")
-            or ""
-        )
+        # Order by creation (started_at), never completion: an older run that
+        # finishes late must not supersede a newer run. ID breaks ties.
+        stamp = entry.get("started_at") or entry.get("created_at") or ""
         return (str(stamp), int(entry.get("id") or 0))
 
     latest: dict[tuple[str, str], dict] = {}
@@ -242,7 +239,66 @@ def status_entries(pages: list[dict]) -> list[dict]:
     return statuses
 
 
-def fetch(pr: int, repo: str) -> tuple[list[dict], str, int, str | None, str]:
+def _threads_page(page: object, seen_cursors: set[str]) -> tuple[int, str | None]:
+    """Validate one reviewThreads page; return (unresolved count, next cursor).
+
+    Raises RuntimeError on any malformed shape so main reports the documented
+    fetch-failure exit code instead of hanging or crashing with a traceback.
+    """
+    try:
+        conn = page["data"]["repository"]["pullRequest"]["reviewThreads"]  # type: ignore[index]
+    except (KeyError, TypeError) as exc:
+        raise RuntimeError(f"malformed reviewThreads page: {exc}") from exc
+    if not isinstance(conn, dict):
+        raise RuntimeError("malformed reviewThreads page: connection is not an object")
+    nodes = conn.get("nodes")
+    if not isinstance(nodes, list):
+        raise RuntimeError("malformed reviewThreads page: nodes is not a list")
+    unresolved = 0
+    for node in nodes:
+        if not isinstance(node, dict) or not isinstance(node.get("isResolved"), bool):
+            raise RuntimeError("malformed reviewThreads page: node without boolean isResolved")
+        unresolved += 0 if node["isResolved"] else 1
+    info = conn.get("pageInfo")
+    if not isinstance(info, dict) or not isinstance(info.get("hasNextPage"), bool):
+        raise RuntimeError("malformed reviewThreads page: pageInfo.hasNextPage is not boolean")
+    if not info["hasNextPage"]:
+        return unresolved, None
+    cursor = info.get("endCursor")
+    if not isinstance(cursor, str) or not cursor or cursor in seen_cursors:
+        raise RuntimeError("malformed reviewThreads page: missing or repeated endCursor")
+    seen_cursors.add(cursor)
+    return unresolved, cursor
+
+
+def _ledger_head(comments: list[dict]) -> str | None:
+    """Head SHA from the workflow-owned ledger comment's generated block.
+
+    Mirrors round-ledger.yml target selection: the first github-actions[bot]
+    comment carrying the ledger marker. Only text between the auto markers
+    counts; a missing/malformed generated head yields None (gate blocks),
+    never a fallback to manual text or later duplicate comments.
+    """
+    for comment in comments:
+        author = str((comment.get("user") or {}).get("login") or "")
+        body_text = str(comment.get("body") or "")
+        if author != "github-actions[bot]" or "<!-- round-ledger -->" not in body_text:
+            continue
+        start = body_text.find("<!-- round-ledger:auto:start -->")
+        end = body_text.find("<!-- round-ledger:auto:end -->")
+        if start < 0 or end < 0 or end < start:
+            return None
+        match = re.search(r"- head: `([0-9a-f]{40})`", body_text[start:end])
+        return match.group(1) if match else None
+    return None
+
+
+def _ledger_applies(head_repo: str | None, repo: str) -> bool:
+    """The ledger workflow only publishes for same-repo PRs (never forks)."""
+    return head_repo == repo
+
+
+def fetch(pr: int, repo: str) -> tuple[list[dict], str, int, str | None, str | None]:
     """Read the head's check runs and the PR body through `gh`."""
     view = subprocess.run(
         ["gh", "pr", "view", str(pr), "--repo", repo, "--json", "headRefOid,body"],
@@ -293,46 +349,44 @@ def fetch(pr: int, repo: str) -> tuple[list[dict], str, int, str | None, str]:
     owner, _, repo_name = repo.partition("/")
     unresolved = 0
     cursor = ""
+    seen_cursors: set[str] = set()
     threads_query = (
         "query($owner:String!,$repo:String!,$pr:Int!,$cursor:String){"
         "repository(owner:$owner,name:$repo){pullRequest(number:$pr){"
         "reviewThreads(first:100,after:$cursor){"
         "pageInfo{hasNextPage endCursor}nodes{isResolved}}}}}"
     )
-    while True:
+    for _ in range(100):
         args = [
             "gh", "api", "graphql", "-f", f"query={threads_query}",
             "-F", f"owner={owner}", "-F", f"repo={repo_name}", "-F", f"pr={pr}",
         ]
         if cursor:
             args += ["-F", f"cursor={cursor}"]
-        page = gh_json(args)
-        try:
-            conn = page["data"]["repository"]["pullRequest"]["reviewThreads"]  # type: ignore[index]
-        except (KeyError, TypeError) as exc:
-            raise RuntimeError(f"unexpected reviewThreads response: {exc}") from exc
-        unresolved += sum(1 for n in conn["nodes"] if not n["isResolved"])
-        if not conn["pageInfo"]["hasNextPage"]:
+        count, next_cursor = _threads_page(gh_json(args), seen_cursors)
+        unresolved += count
+        if next_cursor is None:
             break
-        cursor = conn["pageInfo"]["endCursor"]
+        cursor = next_cursor
+    else:
+        raise RuntimeError("reviewThreads pagination exceeded 100 pages")
 
     comments_obj = gh_json(
         ["gh", "api", "--paginate", "--slurp", f"repos/{repo}/issues/{pr}/comments?per_page=100"]
     )
     comment_pages: list[list[dict]] = comments_obj if isinstance(comments_obj, list) else [comments_obj]  # type: ignore[assignment]
-    ledger_head = None
-    for page in comment_pages:
-        for comment in page or []:
-            author = str((comment.get("user") or {}).get("login") or "")
-            body_text = str(comment.get("body") or "")
-            if author == "github-actions[bot]" and "<!-- round-ledger -->" in body_text:
-                match = re.search(r"- head: `([0-9a-f]{40})`", body_text)
-                ledger_head = match.group(1) if match else None
-                break
-        if ledger_head:
-            break
+    comments = [c for page in comment_pages for c in (page or [])]
+    ledger_head = _ledger_head(comments)
 
-    return runs + status_entries(status_pages), meta.get("body") or "", unresolved, ledger_head, sha
+    pull_obj = gh_json(["gh", "api", f"repos/{repo}/pulls/{pr}"])
+    try:
+        head_repo_obj = pull_obj["head"]["repo"]  # type: ignore[index]
+        head_repo = str(head_repo_obj["full_name"]) if isinstance(head_repo_obj, dict) else None
+    except (KeyError, TypeError) as exc:
+        raise RuntimeError(f"unexpected pull response: {exc}") from exc
+    ledger_sha = sha if _ledger_applies(head_repo, repo) else None
+
+    return runs + status_entries(status_pages), meta.get("body") or "", unresolved, ledger_head, ledger_sha
 
 
 def main(argv: list[str] | None = None) -> int:
