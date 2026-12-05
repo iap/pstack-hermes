@@ -96,7 +96,7 @@ Poteto-mode checkers (CI runs these), from `skills/poteto-mode/scripts/`:
 
 ```sh
 bun run test        # deps + bun test orch watch-pr
-bun run typecheck   # deps + tsc --project watch-pr/tsconfig.json --noEmit --strict
+bun run typecheck   # deps + tsc for both watch-pr and orch/bootstrap projects
 ```
 
 ## Product policy (do not invert)

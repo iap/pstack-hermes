@@ -98,7 +98,7 @@ export interface CommitRollup {
 export interface GitHubMergeRefusal {
   readonly kind: "refused";
   readonly mergeStateStatus: "BLOCKED";
-  readonly headRollupState: "ERROR" | "FAILURE";
+  readonly headRollupState: "ERROR" | "FAILURE" | null;
 }
 export type GitHubMergeAllowed =
   | {
@@ -111,7 +111,7 @@ export type GitHubMergeAllowed =
       readonly kind: "allowed";
       readonly basis: "rollup";
       readonly mergeStateStatus: "BLOCKED";
-      readonly headRollupState: Exclude<RollupState, "ERROR" | "FAILURE">;
+      readonly headRollupState: Exclude<RollupState, "ERROR" | "FAILURE" | null>;
     };
 export type GitHubMergeAssessment = GitHubMergeAllowed | GitHubMergeRefusal;
 interface CiBase {

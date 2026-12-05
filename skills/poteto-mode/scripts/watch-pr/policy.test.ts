@@ -53,6 +53,7 @@ describe("readiness truth table", () => {
       ["BLOCKED", "FAILURE", "refused"],
       ["BLOCKED", "ERROR", "refused"],
       ["BLOCKED", "PENDING", "allowed"],
+      ["BLOCKED", null, "refused"],
       ["UNSTABLE", "FAILURE", "allowed"],
       ["UNKNOWN", "ERROR", "allowed"],
       ["UNKNOWN", "EXPECTED", "allowed"],
@@ -67,6 +68,24 @@ describe("readiness truth table", () => {
         assessGitHubMerge({ mergeStateStatus, headRollupState }).kind
       ).toBe(expected);
     }
+  });
+
+  it("refuses a blocked PR whose head has no check rollup", async () => {
+    const reader = fakeReader({
+      facts: { mergeStateStatus: "BLOCKED" },
+      fastPath: { kind: "checks", checks: [passingCheck()] },
+      commitRollups: [{ oid: "other", state: "SUCCESS" }],
+    });
+    const snapshot = await readSnapshot({
+      reader,
+      context: context(1),
+      pendingHistory: "include",
+      allowDraft: false,
+    });
+    expect(snapshot.kind).toBe("open");
+    if (snapshot.kind !== "open") throw new Error("expected open snapshot");
+    expect(snapshot.ci.kind).toBe("ci-github-rejected");
+    expect(classifyPr(snapshot).kind).toBe("blocker");
   });
 
   it("turns a clean visible list plus GitHub refusal into an explicit CI blocker", async () => {

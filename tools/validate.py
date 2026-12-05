@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validation harness for the converted pstack -> hermes agent-plugins-v1 package.
+"""Validation harness for the hand-written pstack hermes agent-plugins-v1 package.
 
 Layers:
   [1] Static manifest + structure checks (pure stdlib; mirrors hermes_cli/agent_plugins.py rules)
@@ -106,8 +106,9 @@ def expected_principles(pkg: Path) -> int:
                if d.is_dir() and d.name.startswith("principle-")
                and (d / "SKILL.md").is_file())
 
-# The loader TOLERATES one more manifest field than convert.py emits ("extensions");
-# this is validate's superset whitelist, distinct from the converter's 9-field output set.
+# The loader TOLERATES one more manifest field than the shipped manifest uses
+# ("extensions"); this is validate's superset whitelist, distinct from the
+# nine fields plugin.json actually declares.
 LOADER_WHITELIST = {"$schema", "name", "version", "description", "author", "homepage",
                     "repository", "license", "keywords", "extensions"}
 # Filenames the encoding check touches even without a text suffix (dotfiles carry none).
@@ -520,8 +521,10 @@ def check_phase1(pkg: Path, rep: Report) -> None:
         rep.fail(f"Phase-2A: Cursor delegation tokens remain: {stragglers}")
     else:
         rep.ok("Phase-2A: no Cursor delegation tokens in any skill")
-    pm_text = (pkg / "skills" / "poteto-mode" / "SKILL.md").read_text(encoding="utf-8")
-    if "delegate_task" in pm_text:
+    pm = pkg / "skills" / "poteto-mode" / "SKILL.md"
+    if not pm.is_file():
+        rep.fail("Phase-2A: poteto-mode/SKILL.md missing")
+    elif "delegate_task" in pm.read_text(encoding="utf-8"):
         rep.ok("Phase-2A: poteto-mode Subagents section uses delegate_task")
     else:
         rep.fail("Phase-2A: poteto-mode has no delegate_task phrasing")
@@ -582,7 +585,8 @@ def check_phase1(pkg: Path, rep: Report) -> None:
     g1_targets = [pkg / "skills" / "poteto-mode" / "playbooks" / "feature.md",
                   pkg / "skills" / "poteto-mode" / "SKILL.md"]
     g1_missing = [str(p.relative_to(pkg)) for p in g1_targets
-                  if "Exception (hermes port)" not in p.read_text(encoding="utf-8")]
+                  if not p.is_file()
+                  or "Exception (hermes port)" not in p.read_text(encoding="utf-8")]
     if g1_missing:
         rep.fail(f"G1: escape hatch missing in {g1_missing}")
     else:

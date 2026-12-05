@@ -526,19 +526,22 @@ def run_case(
         # never a pass: the gate could not see the evidence it claims to judge.
         process: list[dict] = []
         if case.get("process"):
-            calls = load_tool_calls(home / "state.db")
-            if calls is None:
-                return "error", ["process: no readable session record"], []
-            all_calls = load_all_tool_calls(home / "state.db")
-            if all_calls is None and any(
-                gate in ("verification_present", "verify_before_claim", "no_unverified_claim")
-                for gate in case["process"]["gates"]
-            ):
-                return "error", ["process: no readable all-session record"], []
-            process = grade_trajectory(
-                case["process"], calls, proc.stdout, project, all_calls,
-                delegation_available=arm != OFFLINE_ARM,
-            )
+            try:
+                calls = load_tool_calls(home / "state.db")
+                if calls is None:
+                    return "error", ["process: no readable session record"], []
+                all_calls = load_all_tool_calls(home / "state.db")
+                if all_calls is None and any(
+                    gate in ("verification_present", "verify_before_claim", "no_unverified_claim")
+                    for gate in case["process"]["gates"]
+                ):
+                    return "error", ["process: no readable all-session record"], []
+                process = grade_trajectory(
+                    case["process"], calls, proc.stdout, project, all_calls,
+                    delegation_available=arm != OFFLINE_ARM,
+                )
+            except Exception as exc:
+                return "error", [f"grade error: {exc}"], []
         try:
             outcome_failures = check_outcomes(case, project)
             outcome_failures += run_protected_tests(case, project, td / "protected")
@@ -557,7 +560,10 @@ def run_case(
     if proc.returncode != 0:
         tail = (proc.stdout + proc.stderr)[-500:]
         return "error", [f"hermes exited {proc.returncode}: {tail}"], []
-    ok, failures = score(case, proc.stdout)
+    try:
+        ok, failures = score(case, proc.stdout)
+    except Exception as exc:
+        return "error", [f"score error: {exc}"], []
     failures = outcome_failures + failures
     unavailable = [p for p in process if p["status"] == "unavailable"]
     if unavailable:

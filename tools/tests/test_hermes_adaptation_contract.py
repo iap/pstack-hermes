@@ -13,6 +13,13 @@ def _skill(pkg, rel, text):
     return path
 
 
+def test_phase1_missing_poteto_skill_reports_failure_instead_of_crashing(tmp_path):
+    rep = validate.Report()
+    validate.check_phase1(tmp_path, rep)
+    assert rep.failed
+    assert any("poteto-mode" in message for message in rep.failed)
+
+
 def test_adaptation_contract_catches_inert_personas_and_stale_runtime_claims(tmp_path):
     pkg = tmp_path / "pkg"
     _skill(

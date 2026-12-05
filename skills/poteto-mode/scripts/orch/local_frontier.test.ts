@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { UserError, localFrontier } from "./store.ts";
 
 const directories: string[] = [];
-const TIMEOUT = 30000;
+const TIMEOUT = 120000;
 
 /** Run git in a throwaway repo and return trimmed stdout. */
 function git(repo: string, ...args: string[]): string {

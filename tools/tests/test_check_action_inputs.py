@@ -64,6 +64,16 @@ def test_declared_input_passes(tmp_path):
     assert code == 0
 
 
+def test_malformed_local_action_yaml_is_a_tool_error(tmp_path):
+    _workflow(tmp_path, "./.github/actions/demo")
+    d = tmp_path / ".github" / "actions" / "demo"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "action.yml").write_text("inputs: [unclosed\n", encoding="utf-8")
+    code, report = check_action_inputs.check(tmp_path, fetch=lambda url, **_: None)
+    assert code == 2
+    assert any("cannot resolve" in line for line in report)
+
+
 def test_undeclared_input_is_caught_the_labeler_case(tmp_path):
     """The counterfactual: `syncLabels` is not `sync-labels`."""
     _local_action_with_inputs(tmp_path, ["sync-labels"])

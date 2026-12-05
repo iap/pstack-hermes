@@ -178,14 +178,14 @@ def assert_tree(installed: Path, expected_skills: int | None) -> dict[str, str]:
     return facts
 
 
-def installed_commit(installed: Path) -> str:
+def installed_commit(installed: Path, timeout: float = 60) -> str:
     """Commit the installed clone sits on, or "" when it is not a git checkout."""
     try:
         out = subprocess.run(
             ["git", "-C", str(installed), "rev-parse", "HEAD"],
             capture_output=True,
             text=True,
-            timeout=60,
+            timeout=timeout,
             check=False,
         )
     except (OSError, subprocess.SubprocessError):
@@ -248,7 +248,7 @@ def main(argv: list[str] | None = None) -> int:
         facts.update(assert_tree(installed, expected))
         if not listed(hermes, env, args.timeout):
             raise StepFailed("plugin is not listed after install")
-        pinned_ref = args.ref or installed_commit(installed)
+        pinned_ref = args.ref or installed_commit(installed, args.timeout)
         if not pinned_ref:
             raise StepFailed(
                 "installed tree is not a git checkout, so there is no commit to re-pin; "

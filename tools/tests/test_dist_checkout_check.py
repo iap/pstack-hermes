@@ -19,6 +19,12 @@ import dist_checkout_check as checker  # noqa: E402
 ATTRS_NAME = checker.ATTRS_NAME
 
 
+def test_text_extensions_have_one_owner():
+    import validate
+
+    assert checker.TEXT_EXTS is validate.TEXT_EXTS
+
+
 def _package(tmp_path: Path, attrs: str | None) -> Path:
     """Build a minimal dist-like package.
 

@@ -66,13 +66,21 @@ def check(root: Path = ROOT) -> tuple[int, list[str]]:
     # composite run steps needs no shellcheck at all, and demanding one there
     # would turn a clean no-op into a tool error.
     pending: list[tuple[str, int, str]] = []
+    tool_errors: list[str] = []
     for action_file in files:
         rel = action_file.relative_to(root).as_posix()
-        blocks = run_blocks(action_file)
+        try:
+            blocks = run_blocks(action_file)
+        except (yaml.YAMLError, OSError) as exc:
+            tool_errors.append(f"error: {rel}: unparseable action YAML: {exc}")
+            continue
         if not blocks:
             report.append(f"skip: {rel} (no composite run steps)")
             continue
         pending.extend((rel, idx, script) for idx, script in blocks)
+
+    if tool_errors:
+        return 2, tool_errors + report
 
     if not pending:
         return 0, report

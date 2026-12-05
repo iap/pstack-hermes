@@ -6,7 +6,11 @@ export function assessGitHubMerge(args: {
   readonly headRollupState: T.RollupState;
 }): T.GitHubMergeAssessment {
   if (args.mergeStateStatus === "BLOCKED") {
-    if (args.headRollupState === "ERROR" || args.headRollupState === "FAILURE")
+    if (
+      args.headRollupState === "ERROR" ||
+      args.headRollupState === "FAILURE" ||
+      args.headRollupState === null
+    )
       return {
         kind: "refused",
         mergeStateStatus: args.mergeStateStatus,

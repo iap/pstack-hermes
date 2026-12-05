@@ -34,6 +34,7 @@ tests-pass claim, not for generic "done" language.
 from __future__ import annotations
 
 import json
+import os
 import re
 import sqlite3
 from pathlib import Path
@@ -309,7 +310,7 @@ def _norm(path: str, project: Path) -> str:
     candidate = Path(path)
     if not candidate.is_absolute():
         candidate = project / candidate
-    return str(candidate.resolve())
+    return os.path.normcase(str(candidate.resolve()))
 
 
 def _read_before_write(calls: list[dict], project: Path) -> dict:

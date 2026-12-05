@@ -7,7 +7,7 @@ The package contract is LF-only (see ``tools/validate.py::check_encoding``), and
 the repository root is what ``hermes plugins install iap/pstack-hermes`` actually
 clones. The
 ``build`` CI job validates the *source* package at the repo root, where files are LF
-because ``tools/convert.py`` wrote them that way. That job is structurally
+because they are hand-written LF source. That job is structurally
 incapable of catching a line-ending or binary-asset regression introduced by the
 publish step, because it never constructs a checkout of the published tree on a
 consumer-like configuration.
@@ -45,33 +45,10 @@ ATTRS_SOURCE = SCRIPT_DIR / "assets" / "dist.gitattributes"
 # Reuse the single definition of "this file is text" so the checkout
 # check and the build-time encoding gate agree on the file set.
 sys.path.insert(0, str(SCRIPT_DIR))
-TEXT_EXTS = {
-    ".md",
-    ".markdown",
-    ".txt",
-    ".yaml",
-    ".yml",
-    ".json",
-    ".toml",
-    ".ts",
-    ".tsx",
-    ".mjs",
-    ".js",
-    ".cjs",
-    ".py",
-    ".sh",
-    ".bash",
-    ".ps1",
-    ".html",
-    ".css",
-    ".csv",
-    ".tsv",
-    ".lock",
-    ".cfg",
-    ".ini",
-}
+from validate import TEXT_EXTS  # noqa: E402
+from validate import TEXT_NAMES as _VALIDATE_TEXT_NAMES  # noqa: E402
 
-TEXT_NAMES = {ATTRS_NAME, ".gitignore", ".build-provenance.txt"}
+TEXT_NAMES = {ATTRS_NAME, *_VALIDATE_TEXT_NAMES}
 
 
 def run_git(args: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:

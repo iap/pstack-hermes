@@ -57,6 +57,15 @@ def test_broken_shell_is_caught(tmp_path):
     assert any("FAIL" in line for line in report)
 
 
+def test_malformed_action_yaml_is_a_tool_error(tmp_path):
+    act = tmp_path / ".github" / "actions" / "demo"
+    act.mkdir(parents=True)
+    (act / "action.yml").write_text("runs: [unclosed\n", encoding="utf-8")
+    code, report = check_action_shell.check(tmp_path)
+    assert code == 2
+    assert any("unparseable" in line for line in report)
+
+
 def test_missing_actions_dir_is_a_tool_error(tmp_path):
     code, report = check_action_shell.check(tmp_path)
     assert code == 2

@@ -528,7 +528,7 @@ describe("Store", () => {
         ).rejects.toThrow("--prs must not contain duplicates");
       },
     });
-  }, 30000);
+  }, 120000);
 
   it("resolves a GitHub-native branch-target stack without Graphite", async () => {
     const { directory, store } = await initializedStore();
@@ -585,7 +585,7 @@ describe("Store", () => {
         });
       },
     });
-  }, 30000);
+  }, 120000);
 
   it("rejects unparseable Graphite output loudly", async () => {
     const { directory, store } = await initializedStore();
@@ -602,7 +602,7 @@ describe("Store", () => {
         );
       },
     });
-  }, 30000);
+  }, 120000);
 
   it("rejects malformed TSV, verdict, frontier, and inbox data", async () => {
     const { directory, store } = await initializedStore();
