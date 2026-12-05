@@ -452,7 +452,6 @@ def check_model_map(root: Path = ROOT) -> list[str]:
 
 
 VOCAB_DOC = Path("docs") / "hermes-vocabulary.md"
-VOCAB_SKILL = Path("skills") / "hermes-vocabulary" / "SKILL.md"
 VOCAB_BANS = Path("tools") / "bans.py"
 VOCAB_VALIDATE = Path("tools") / "validate.py"
 VOCAB_BEGIN = "<!-- VOCAB-MAP-BEGIN -->"

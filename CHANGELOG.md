@@ -5,6 +5,13 @@ All notable changes to the pstack-hermes port tooling will be documented in this
 ## [Unreleased]
 
 ### Fixed
+- Harness consolidation revised after review: the removed `hermes-vocabulary` and
+  `hermes-troubleshooting` skills are replaced by one packaged
+  `skills/hermes-agent` skill (loadable after install) plus
+  `docs/harness/hermes-agent.md`; the canonical vocabulary table stays solely in
+  `docs/hermes-vocabulary.md` (harness links to it instead of copying it), with a
+  corrected `/goals` row. Vocabulary bans remain reverted (empty lists) and the
+  enforcement docs now say so instead of claiming gate coverage.
 - watch-pr waits for required review approval rather than reporting a PR ready when its checks pass; the status table now reports conflicts ahead of outstanding approval, and queue timeouts retain the approval-required reason.
 - Release: a missing CHANGELOG section for the release version now fails the
   workflow instead of writing a generic placeholder. A release without a

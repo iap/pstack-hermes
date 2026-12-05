@@ -81,7 +81,7 @@ a hermes defect that reproduces with the plugin disabled →
 
 ## What hermes loads
 
-- **49 skills** (26 workflow/mode +
+- **48 skills** (25 workflow/mode +
   23 `principle-*`), single-level `skills/<dir>/SKILL.md`,
   discovered via the root `plugin.json` (agent-plugins-v1 manifest,
   9 whitelisted fields).
@@ -91,9 +91,10 @@ a hermes defect that reproduces with the plugin disabled →
 - Skill scripts (e.g. `scripts/`) ship verbatim; the loader
   never executes them, but skills instruct the agent to run them (`bun`, `gh`).
 
-- `docs/harness/hermes-agent.md` — consolidated harness reference (vocabulary +
-  troubleshooting), single home for `delegate_task`, `clarify`, `hermes cron`,
-  `goal.md`, `/goals`, etc.
+- `skills/hermes-agent/` — consolidated harness skill (hermes vocabulary
+  redirect + troubleshooting hand-off), the packaged runtime entry point.
+- `docs/harness/hermes-agent.md` — long-form harness reference for contributors
+  (canonical vocabulary table stays in `docs/hermes-vocabulary.md`).
 
 Not shipped: `automations/benny/` and `skills/make-bot-ui/` (install-scanner
 verdicts — persistence / privilege escalation; `--force` cannot override) and
