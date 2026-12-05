@@ -178,6 +178,11 @@ def clone_like_consumer(staged: Path, workdir: Path) -> Path:
         raise RuntimeError("git init failed")
     run_git(["config", "user.email", "ci@example.invalid"], repo)
     run_git(["config", "user.name", "ci"], repo)
+    # A consumer must not inherit the publisher's signing configuration: the
+    # point is to materialize the tree the way a fresh clone would, without an
+    # unrelated host gpg-agent or passphrase blocking the fixture.
+    run_git(["config", "commit.gpgsign", "false"], repo)
+    run_git(["config", "tag.gpgSign", "false"], repo)
     for item in staged.iterdir():
         target = repo / item.name
         if item.is_dir():
