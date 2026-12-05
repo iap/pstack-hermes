@@ -42,6 +42,8 @@ SUPERSEDES_RE = re.compile(r"<!--\s*supersedes:\s*([^>]*)-->")
 DEPENDABOT_PREFIX = "dependabot/"
 DEPENDABOT_AUTHORS = frozenset({"dependabot[bot]", "dependabot"})
 POTETO_DIR = "skills/poteto-mode/scripts"
+# Custom ref recording the tip this tool last generated on a batch branch.
+OWNED_REF = "refs/dependabot-batch/"
 
 GATE_COMMANDS = [
     ("validate", ["uv", "run", "--frozen", "tools/validate.py"], None),
@@ -87,22 +89,25 @@ def batch_title(prs: list[dict]) -> str:
 
 
 def supersedes_marker(prs: list[dict]) -> str:
-    """HTML marker enumerating the originals, consumed by `close`."""
-    numbers = " ".join(f"#{int(pr['number'])}" for pr in prs)
-    return f"<!-- supersedes: {numbers} -->"
+    """HTML marker enumerating the originals and their heads."""
+    parts = []
+    for pr in prs:
+        oid = str(pr.get("headRefOid") or "")
+        parts.append(f"#{int(pr['number'])}@{oid}" if oid else f"#{int(pr['number'])}")
+    return f"<!-- supersedes: {' '.join(parts)} -->"
 
 
-def superseded_from_body(body: str) -> list[int]:
-    """Recover the superseded PR numbers from a batch PR body."""
+def superseded_from_body(body: str) -> list[tuple[int, str | None]]:
+    """Recover (PR number, recorded head SHA) pairs from a batch PR body."""
     match = SUPERSEDES_RE.search(body or "")
     if match is None:
         return []
-    numbers: list[int] = []
+    items: list[tuple[int, str | None]] = []
     for token in match.group(1).split():
-        token = token.lstrip("#")
-        if token.isdigit():
-            numbers.append(int(token))
-    return numbers
+        number, _, oid = token.lstrip("#").partition("@")
+        if number.isdigit():
+            items.append((int(number), oid or None))
+    return items
 
 
 def parse_prs(payload: str | list, base_repo: str = "") -> list[dict]:
@@ -126,6 +131,7 @@ def parse_prs(payload: str | list, base_repo: str = "") -> list[dict]:
                 "number": int(pr["number"]),
                 "title": str(pr.get("title") or ""),
                 "headRefName": head,
+                "headRefOid": str(pr.get("headRefOid") or ""),
                 "url": str(pr.get("url") or ""),
                 "ecosystem": parts[1] if len(parts) > 1 else "",
                 "author": str(pr.get("author") or ""),
@@ -259,7 +265,8 @@ def fetch_open_prs(repo: str, runner=run) -> list[dict]:
             f"repos/{repo}/pulls?state=open&per_page=100",
             "--jq",
             ".[] | {number, title, headRefName: .head.ref, url: .html_url, "
-            "author: .user.login, headRepo: (.head.repo.full_name // \"\")}",
+            "headRefOid: (.head.sha // \"\"), author: .user.login, "
+            "headRepo: (.head.repo.full_name // \"\")}",
         ]
     )
     _expect(proc, "gh api pulls")
@@ -276,6 +283,28 @@ def poteto_gate(root: Path, runner=run) -> tuple[bool, str]:
         if proc.returncode != 0:
             return False, "\n".join(outputs)
     return True, "\n".join(outputs)
+
+
+def _git_path(root: Path, name: str, runner) -> Path:
+    """Resolve a scratch file inside the (worktree-aware) git directory."""
+    proc = runner(["git", "rev-parse", "--git-path", name], root)
+    if proc.returncode != 0:
+        raise RuntimeError("git rev-parse --git-path failed")
+    path = Path(proc.stdout.strip())
+    return path if path.is_absolute() else root / path
+
+
+def _owned_tip(branch: str, root: Path, runner) -> str:
+    proc = runner(["git", "rev-parse", "--verify", "--quiet", OWNED_REF + branch], root)
+    return proc.stdout.strip() if proc.returncode == 0 else ""
+
+
+def _set_owned_tip(branch: str, root: Path, runner) -> None:
+    tip = runner(["git", "rev-parse", "HEAD"], root)
+    if tip.returncode != 0:
+        raise RuntimeError("git rev-parse HEAD failed")
+    _expect(runner(["git", "update-ref", OWNED_REF + branch, tip.stdout.strip()], root),
+            "git update-ref")
 
 
 def _path_touched(root: Path, base: str, prefix: str, runner) -> set[str]:
@@ -297,20 +326,27 @@ def cmd_plan(args, runner=run) -> int:
 
 
 def _prepare_branch(branch: str, base: str, root: Path, runner) -> None:
-    """Create the batch branch, or reset an unpushed tool-owned leftover."""
-    exists = runner(["git", "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"], root)
+    """Create the batch branch, or reset a branch this tool provably wrote."""
+    ref = f"refs/heads/{branch}"
+    exists = runner(["git", "rev-parse", "--verify", "--quiet", ref], root)
     pushed = runner(
         ["git", "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{branch}"], root
     )
     if exists.returncode == 0:
-        if pushed.returncode == 0 or not branch.startswith("chore/dependabot-batch-"):
+        if pushed.returncode == 0:
+            raise RuntimeError(f"branch {branch!r} is already pushed; delete it or pass --branch")
+        owned = _owned_tip(branch, root, runner)
+        current = runner(["git", "rev-parse", ref], root).stdout.strip()
+        if not owned or owned != current:
             raise RuntimeError(
-                f"branch {branch!r} already exists; delete it or pass --branch"
+                f"branch {branch!r} exists but is not an unmodified tool-generated branch; "
+                "delete it or pass --branch"
             )
         _expect(runner(["git", "switch", branch], root), "git switch")
         _expect(runner(["git", "reset", "--hard", f"origin/{base}"], root), "git reset")
-        return
-    _expect(runner(["git", "switch", "-c", branch, f"origin/{base}"], root), "git switch")
+    else:
+        _expect(runner(["git", "switch", "-c", branch, f"origin/{base}"], root), "git switch")
+    _set_owned_tip(branch, root, runner)
 
 
 def cmd_prepare(args, runner=run) -> int:
@@ -348,6 +384,7 @@ def cmd_prepare(args, runner=run) -> int:
             merged = runner(["git", "merge", "--squash", "FETCH_HEAD"], root)
             if merged.returncode != 0:
                 runner(["git", "reset", "--hard", "HEAD"], root)
+                _set_owned_tip(branch, root, runner)
                 print(
                     f"dependabot-batch: conflict applying #{pr['number']} ({head}); "
                     f"branch {branch!r} keeps earlier updates for a rerun",
@@ -360,6 +397,7 @@ def cmd_prepare(args, runner=run) -> int:
                 runner(["git", "commit", "-m", f"temp: batch #{pr['number']}"], root),
                 "git commit",
             )
+            _set_owned_tip(branch, root, runner)
             applied += 1
         if applied == 0:
             print("dependabot-batch: nothing to commit (updates already in base)", file=sys.stderr)
@@ -372,6 +410,7 @@ def cmd_prepare(args, runner=run) -> int:
             runner(["git", "commit", "-m", batch_title(prs), "-m", message], root),
             "git commit",
         )
+        _set_owned_tip(branch, root, runner)
     except RuntimeError as exc:
         print(f"dependabot-batch: {exc}", file=sys.stderr)
         return 2
@@ -396,7 +435,11 @@ def cmd_prepare(args, runner=run) -> int:
                 print(tail(output, 20), file=sys.stderr)
                 return 1
 
-    body_file = root / ".git" / "DEPENDABOT_BATCH_BODY.md"
+    try:
+        body_file = _git_path(root, "DEPENDABOT_BATCH_BODY.md", runner)
+    except RuntimeError as exc:
+        print(f"dependabot-batch: {exc}", file=sys.stderr)
+        return 2
     body_file.write_text(
         batch_body(prs, gates, poteto_touched, args.skip_gates), encoding="utf-8"
     )
@@ -438,9 +481,17 @@ def cmd_prepare(args, runner=run) -> int:
     return 0
 
 
+def _identity_ok(data: dict, repo: str) -> bool:
+    author = str((data.get("author") or {}).get("login") or "")
+    head_repo = str((data.get("headRepository") or {}).get("nameWithOwner") or "")
+    return author in DEPENDABOT_AUTHORS and head_repo == repo
+
+
 def cmd_close(args, runner=run) -> int:
     """Close superseded Dependabot PRs only after the batch PR merged."""
     root = args.root
+    expected: dict[int, str | None] = {}
+
     if args.batch_pr:
         view = runner(
             ["gh", "pr", "view", str(args.batch_pr), "--repo", args.repo,
@@ -458,9 +509,30 @@ def cmd_close(args, runner=run) -> int:
                 file=sys.stderr,
             )
             return 1
-        numbers = superseded_from_body(data.get("body") or "")
+        pairs = superseded_from_body(data.get("body") or "")
+        if not pairs:
+            print("dependabot-batch: no supersedes marker in the batch PR body", file=sys.stderr)
+            return 1
+        expected = dict(pairs)
         target = f"#{args.batch_pr}"
+        if args.prs:
+            extra = [number for number in args.prs if number not in expected]
+            if extra:
+                print(
+                    f"dependabot-batch: {extra} not listed by batch PR #{args.batch_pr}; refusing",
+                    file=sys.stderr,
+                )
+                return 1
+            numbers = list(args.prs)
+        else:
+            numbers = [number for number, _ in pairs]
     else:
+        if args.apply:
+            print(
+                "dependabot-batch: --apply requires --batch-pr so the merge gate is checked",
+                file=sys.stderr,
+            )
+            return 2
         numbers = list(args.prs)
         target = "the batch PR"
 
@@ -472,7 +544,7 @@ def cmd_close(args, runner=run) -> int:
     for number in numbers:
         view = runner(
             ["gh", "pr", "view", str(number), "--repo", args.repo,
-             "--json", "headRefName,state"],
+             "--json", "headRefName,state,author,headRepository,headRefOid"],
             root,
         )
         if view.returncode != 0:
@@ -482,9 +554,19 @@ def cmd_close(args, runner=run) -> int:
             continue
         data = json.loads(view.stdout)
         head = str(data.get("headRefName") or "")
-        if not head.startswith(DEPENDABOT_PREFIX):
-            print(f"dependabot-batch: skip #{number}: not a dependabot branch ({head!r})",
+        if not head.startswith(DEPENDABOT_PREFIX) or not _identity_ok(data, args.repo):
+            print(f"dependabot-batch: skip #{number}: not an origin-hosted dependabot PR",
                   file=sys.stderr)
+            failures += 1
+            continue
+        want = expected.get(number)
+        got = str(data.get("headRefOid") or "")
+        if want and got != want:
+            print(
+                f"dependabot-batch: skip #{number}: head moved to {got[:7] or '?'} "
+                f"(batch merged {want[:7]}); left open",
+                file=sys.stderr,
+            )
             failures += 1
             continue
         if not args.apply:
@@ -542,11 +624,15 @@ def main(argv: list[str] | None = None) -> int:
     prepare.add_argument("--skip-gates", action="store_true", help="skip the local gate run")
 
     close = sub.add_parser("close", parents=[common], help="close superseded Dependabot PRs")
-    close.add_argument("--batch-pr", type=int, default=0, help="batch PR whose body lists originals")
-    close.add_argument("--prs", type=int, nargs="+", default=[], help="explicit PR numbers")
+    close.add_argument("--batch-pr", type=int, default=0, help="merged batch PR listing originals")
+    close.add_argument(
+        "--prs", type=int, nargs="+", default=[],
+        help="restrict to these originals (requires --batch-pr for --apply)",
+    )
     close.add_argument("--apply", action="store_true", help="actually close/delete (default: dry run)")
 
     args = ap.parse_args(argv)
+    args.root = args.root.resolve()
     if args.cmd == "plan":
         return cmd_plan(args)
     if args.cmd == "prepare":
