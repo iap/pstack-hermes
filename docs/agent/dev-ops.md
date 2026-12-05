@@ -58,7 +58,9 @@ Stop spawning when the remaining work is one file or one command.
   (`git worktree add <dir> <branch>`) instead of switching its branch; each
   worktree owns its `.venv`/`node_modules`, and leave `git fetch --prune`,
   `git gc`, and `worktree prune` alone while another worktree is active.
-  Inspect with `skills/poteto-mode/scripts/worktree-audit.sh` (read-only).
+  Inspect with `git worktree list`. The `worktree-audit.sh` helper never
+  deletes, but it fetches and rewrites shared remote-tracking refs, so do not
+  run it to inspect a foreign worktree.
 - **Shared refs are not yours.** Do not force-push, delete, or retag a branch
   or tag you did not create, and never move an existing tag.
 - **Parallel machines.** Each machine or worktree owns its checkout and
