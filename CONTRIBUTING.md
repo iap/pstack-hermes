@@ -286,6 +286,7 @@ adaptation ledgers in `docs/`.
 4. **Merge only when CodeRabbit is clean on the current head commit**, every Qodo finding is triaged (fixed or answered with evidence), every review thread is resolved, and CI + local gates pass. Green CI alone is insufficient. Treat "skipping"/"pending" as not clean.
 5. Reply to findings with comments explaining what/why (not just resolving). Cross-check for false positives before applying fixes.
 6. **Bot-authored PRs** (e.g. dependabot) cannot get a CodeRabbit verdict without a bot review seat; the check stays `skipping`. Do not waive the gate, and do not retry while the seat is missing: either have an org admin assign the bot a seat and request a fresh review, or land the identical change in an ordinary PR, pass the full gate, and close the bot PR as superseded. See `docs/agent/bot-reviews.md`.
+7. **Weekly Dependabot batch** — run `python tools/dependabot_batch.py prepare` locally (authenticated as you, so the batch PR is human-authored and CodeRabbit reviews it) to land all open bumps in one gated PR; once it merges, `python tools/dependabot_batch.py close --batch-pr <n> --apply` closes the originals and deletes their branches. The tool is intentionally local, not a workflow: a `GITHUB_TOKEN` PR is `github-actions[bot]`, which CodeRabbit skips. See `tools/dependabot_batch.py`.
 
 Qodo config: optional repo-level Qodo/PR-Agent config may live at `.pr_agent.toml` or `.qodo/pr-agent.toml`; this repo ships none. If added, keep it to a one-line pointer here and in `AGENTS.md`. See `docs/agent/bot-reviews.md`.
 

@@ -4,6 +4,14 @@ All notable changes to the pstack-hermes port tooling will be documented in this
 
 ## [Unreleased]
 
+### Added
+- `tools/dependabot_batch.py` automates the no-waiver remedy for Dependabot
+  PRs: `plan` lists open bumps, `prepare` merges them into one gated
+  human-authored branch/PR, and `close` supersedes the originals and deletes
+  their branches after the batch merges. It runs locally so the PR author is a
+  person and CodeRabbit can review it; a `GITHUB_TOKEN` PR would be
+  `github-actions[bot]` and skipped again.
+
 ### Fixed
 - Harness consolidation revised after review: the removed `hermes-vocabulary` and
   `hermes-troubleshooting` skills are replaced by one packaged
