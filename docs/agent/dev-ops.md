@@ -55,9 +55,11 @@ Stop spawning when the remaining work is one file or one command.
 - **One branch per worktree.** A branch checked out in another worktree cannot
   be checked out here; do not switch, remove, or prune a worktree you do not
   own. When another agent is active in the main checkout, create a worktree on
-  a new branch from the trunk ref you just fetched
-  (`git worktree add -b <new-branch> <dir> origin/master`) instead of switching
-  its branch. Each worktree owns its `.venv`/`node_modules`, and leave
+  a new branch from the freshly fetched trunk ref
+  (`git worktree add -b <new-branch> <dir> refs/remotes/<trunk-remote>/<branch>`)
+  instead of switching its branch; resolve the trunk per
+  [portable-defaults.md](portable-defaults.md), never assuming `master` or
+  `main`. Each worktree owns its `.venv`/`node_modules`, and leave
   `git fetch --prune`, `git gc`, and `worktree prune` alone while another
   worktree is active.
   Inspect with `git worktree list`. The `worktree-audit.sh` helper never
