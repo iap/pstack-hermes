@@ -43,6 +43,26 @@ Do **not** parallelize:
 
 Stop spawning when the remaining work is one file or one command.
 
+## Foreign work and shared trees
+
+- **Don't touch other work unless the user asks.** That includes dirty,
+  staged, or untracked files, other local branches, other worktrees, and
+  another agent's or person's in-progress session. Leave it as it is, name what
+  you found (`git status --short`, `git worktree list`), and work around it.
+- **No cleanup commands to unblock yourself.** Do not run `git add -A`/`-a`,
+  `git stash`, `git clean`, `git reset --hard`, `git checkout -- .`, or
+  `git restore` on paths you did not edit. Stage explicit paths only.
+- **One branch per worktree.** A branch checked out in another worktree cannot
+  be checked out here; do not switch, remove, or prune a worktree you do not
+  own. Inspect with `skills/poteto-mode/scripts/worktree-audit.sh` (read-only).
+- **Shared refs are not yours.** Do not force-push, delete, or retag a branch
+  or tag you did not create, and never move an existing tag.
+- **Parallel machines.** Each machine or worktree owns its checkout and
+  `HERMES_HOME`; fetch the trunk before reads and never treat a stale local
+  checkout as current ([portable-defaults.md](portable-defaults.md)).
+  Out-of-scope or foreign findings become an issue or a separate PR, not an
+  edit in this diff.
+
 ## Verify
 
 ```sh
