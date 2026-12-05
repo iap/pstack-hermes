@@ -32,7 +32,8 @@ for the rest of the turn:
 - Bot control surface: `hermesbot`.
 - Skill creation: `skill_manage` on local/tap skills only; never point it at
   stock plugin skills.
-- Model panel: from `tools/assets/model-panel.json` via `setup-pstack`.
+- Model panel: `setup-pstack` writes it to `pstack-models.json` beside hermes'
+  `config.yaml` (outside the package); the shipped default is `config/models.json`.
 
 Tool names: `search_files` for glob/grep-style searches, `read_file` for reads.
 

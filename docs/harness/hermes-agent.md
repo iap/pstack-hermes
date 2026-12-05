@@ -21,7 +21,8 @@ Summary of the redirect (canonical wording wins):
 - Goals: `goal.md` in the agent store, or the `/goals` command.
 - Bot control surface: `hermesbot`.
 - Skill creation: `skill_manage` on local/tap skills only.
-- Model panel: from `tools/assets/model-panel.json` via `setup-pstack`.
+- Model panel: `setup-pstack` writes it to `pstack-models.json` beside hermes'
+  `config.yaml` (outside the package); the shipped default is `config/models.json`.
 
 Tool names: `search_files` for glob/grep-style searches, `read_file` for reads.
 
@@ -37,7 +38,8 @@ Vocabulary bans are reverted: `DELEGATION_VOCAB_BANS` and `TRANSCRIPT_VOCAB_BANS
 in `tools/bans.py` are empty. The `--vocab-only` scanner flag therefore checks an
 empty list (permanent no-op for vocabulary); the full scanner gate still enforces
 the security bans. `tools/validate.py` `HERMES_ADAPTATION_BANS` (adaptation
-contract) remains in force.
+contract) and the Phase-1 T9 token checks (short Cursor-token list in shipped
+skill Markdown) remain in force.
 
 ### How to use
 

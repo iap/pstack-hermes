@@ -8,9 +8,10 @@ Single mapping home for every Cursor-to-hermes vocabulary pair this package enfo
 > [!NOTE]
 > The hermes-vocabulary and hermes-troubleshooting skills have been consolidated into
 > the packaged `skills/hermes-agent/SKILL.md` skill, with long-form reference in
-> `docs/harness/hermes-agent.md`. The vocabulary bans have been reverted; Cursor
-> terms are no longer gate-blocked (see Enforcement). This file remains the single
-> mapping home.
+> `docs/harness/hermes-agent.md`. The vocabulary bans in `tools/bans.py` have been
+> reverted (empty lists); separate Phase-1 T9 checks in `tools/validate.py` still
+> reject a short Cursor-token list in shipped skill Markdown (see Enforcement).
+> This file remains the single mapping home.
 
 ## Canonical mapping
 
@@ -35,7 +36,7 @@ Bare `subagent` and `agent swarm` are user ways of asking for delegation, not ba
 
 ## Enforcement
 
-- `tools/bans.py` `DELEGATION_VOCAB_BANS` / `TRANSCRIPT_VOCAB_BANS` — **reverted (empty)**. The Cursor delegation/transcript words below are documented redirects, not gate-blocked tokens. The security bans in the same file still apply package-wide.
+- `tools/bans.py` `DELEGATION_VOCAB_BANS` / `TRANSCRIPT_VOCAB_BANS` — **reverted (empty)**. The Cursor delegation/transcript words below are documented redirects, not gate-blocked tokens via these lists. The security bans in the same file still apply package-wide. Separately, Phase-1 T9 checks in `tools/validate.py` still reject `~/.cursor/projects`, `available-tools map`, `agent-transcripts`, `ls -t <`, and `create-skill` in shipped skill Markdown (`skills/**/*.md`).
 - `tools/validate.py` `HERMES_ADAPTATION_BANS` — the broader contract (persona blocks, stale runtime claims, transcript paths, cloud-worker wording, auto selectors). Still in force.
 - Vocabulary gate: `uv run --frozen tools/scanner_gate.py --package . --vocab-only` (0 = clean, 2 = path error). With the vocab lists empty it is a permanent no-op for vocabulary; the full scanner gate still enforces the security bans. Bare `subagent` / `agent swarm` remain user aliases to redirect (see above).
 - Drift gate: `uv run --frozen python tools/check_docs.py` checks the machine-readable block below against every gate list. It covers aliases the `--vocab-only` flag does not (for example `create-skill`, enforced by `tools/validate.py`), and names the file to update when any of them drifts. No checker writes package files.
@@ -68,4 +69,4 @@ This block is the canonical list of enforced tokens. Change it here first; the d
 
 Security bans (`tailscale.com/install.sh`, `FOR_AGENTS.md`, `http://127.0.0.1:4173`) are defined in `tools/bans.py` and are not vocabulary; they are not listed here.
 
-Skill prose that mentions a superseded slug as fallback documentation is intentional and not a violation; the mapping above is guidance for hermes usage, and only the security bans plus `HERMES_ADAPTATION_BANS` are gate-enforced.
+Skill prose that mentions a superseded slug as fallback documentation is intentional and not a violation; the mapping above is guidance for hermes usage, and the gate-enforced parts are the security bans, `HERMES_ADAPTATION_BANS`, and the Phase-1 T9 token checks.
