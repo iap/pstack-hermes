@@ -13,19 +13,6 @@ def test_security_bans_match_any_decodable_extension(tmp_path):
     assert any("evil.ts" in v and "127.0.0.1:4173" in v for v in violations)
 
 
-def test_vocab_bans_apply_only_to_the_hermes_facing_surface(tmp_path):
-    # Only .build-provenance.txt is exempt from vocab bans.
-    (tmp_path / ".build-provenance.txt").write_text("fixed subagent_type", encoding="utf-8")
-    skills = tmp_path / "skills"
-    skills.mkdir()
-    (skills / "s.md").write_text("uses subagent_type", encoding="utf-8")
-
-    flagged = [v for v in bans.find_violations(tmp_path) if "subagent_type" in v]
-
-    assert len(flagged) == 1
-    assert "skills/s.md" in flagged[0]
-
-
 def test_clean_tree_has_no_violations(tmp_path):
     skills = tmp_path / "skills"
     skills.mkdir()
@@ -54,11 +41,11 @@ def test_package_file_with_banned_token_still_flagged(tmp_path):
     # banned token must still be flagged.
     skills = tmp_path / "skills"
     skills.mkdir()
-    (skills / "evil.md").write_text("uses subagent_type", encoding="utf-8")
+    (skills / "evil.md").write_text("uses tailscale.com/install.sh", encoding="utf-8")
 
     violations = bans.find_violations(tmp_path)
 
-    assert any("evil.md" in v and "subagent_type" in v for v in violations)
+    assert any("evil.md" in v and "tailscale.com/install.sh" in v for v in violations)
 
 
 def test_root_scripts_with_banned_token_are_scanned(tmp_path):

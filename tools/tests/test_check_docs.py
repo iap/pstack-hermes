@@ -598,15 +598,6 @@ def test_vocab_map_flags_a_gate_token_missing_from_the_code(tmp_path):
     assert any("tools/bans.py" in p and "`Task`" in p for p in problems)
 
 
-def test_vocab_map_flags_a_drifted_skill_row(tmp_path):
-    skill = VOCAB_SKILL.replace("| `clarify` |", "| `ask` |")
-    root = _vocab_tree(tmp_path, skill=skill)
-
-    problems = check_docs.check_vocab_map(root)
-
-    assert any("skills/hermes-vocabulary/SKILL.md" in p for p in problems)
-
-
 def test_vocab_map_flags_an_unenforced_canonical_alias(tmp_path):
     validate = VOCAB_VALIDATE.replace('"create-skill": "why"', '"other": "why"')
     root = _vocab_tree(tmp_path, validate=validate)

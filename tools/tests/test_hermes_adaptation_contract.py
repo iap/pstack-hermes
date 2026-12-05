@@ -73,7 +73,7 @@ def test_hermes_vocabulary_skill_teaches_user_typed_redirect():
     skill = (
         Path(__file__).resolve().parents[2]
         / "skills"
-        / "hermes-vocabulary"
+        / "hermes-agent"
         / "SKILL.md"
     ).read_text(encoding="utf-8")
     frontmatter, body = skill.split("---", 2)[1:3]
@@ -82,7 +82,7 @@ def test_hermes_vocabulary_skill_teaches_user_typed_redirect():
         for line in body.splitlines()
         if "subagent" in line.lower() and "agent swarm" in line.lower()
     ]
-    assert redirects, "hermes-vocabulary must teach the user-typed delegation redirect"
+    assert redirects, "hermes-agent skill must teach the user-typed delegation redirect"
     assert "delegate_task" in redirects[0]
     assert "`subagent`" in frontmatter
     assert "`agent swarm`" in frontmatter

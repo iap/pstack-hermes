@@ -75,7 +75,7 @@ incomplete when `gt` is unavailable rather than inventing a substitute.
 ## Hermes troubleshooting
 
 If Hermes itself misbehaves (gateway down, TUI slow, MCP not loading, or a
-diagnostic points at the host, not at this plugin), load `hermes-troubleshooting`.
+diagnostic points at the host, not at this plugin), load `hermes-agent`.
 When `hermes-guide` is installed it routes — via `hermes-guide:start` and
 `hermes guide` — to the matching `diagnosing-*` skill (`diagnosing-path`,
 `diagnosing-gateway`, `diagnosing-runtime`, …). When `hermes-guide` is not

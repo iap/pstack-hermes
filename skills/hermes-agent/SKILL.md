@@ -1,18 +1,57 @@
 ---
-name: hermes-troubleshooting
+name: hermes-agent
 description: >-
-  Use when the Hermes host itself looks broken (gateway down, TUI slow, MCP not
-  loading, commands not firing) and poteto-mode should hand off to the
-  `hermes-guide` diagnosing skills when they are installed.
+  Use when the user types `subagent` or `agent swarm`, a message uses Cursor
+  terms (delegate via delegate_task, clarify, hermes cron, goal.md, /goals,
+  skill_manage), or the Hermes host looks broken (gateway down, TUI slow, MCP
+  not loading, commands not firing). Consolidated harness skill: vocabulary
+  redirect plus troubleshooting hand-off to hermes-guide.
 ---
 
-# Hermes troubleshooting
+# Hermes agent harness
+
+Consolidated runtime entry point, merged from the former `hermes-vocabulary`
+and `hermes-troubleshooting` skills. This skill is self-contained for
+installed use; repo-only long-form docs are not required at runtime.
+
+## Vocabulary redirect
+
+Answer in hermes terms; correct a Cursor term once and use the hermes term
+for the rest of the turn:
+
+- Delegation: `delegate_task` (background delegation stays `delegate_task`),
+  never the Cursor task-tool, subagent selector, general-purpose subagent,
+  background-run flag, or cloud environment selector.
+- Questions to the user: `clarify`.
+- History: `session_search`.
+- Recurring wake: `hermes cron`.
+- Goals: `goal.md` in the agent store, or the `/goals` command — never an
+  armed Cursor goal.
+- Bot control surface: `hermesbot`.
+- Skill creation: `skill_manage` on local/tap skills only; never point it at
+  stock plugin skills.
+- Model panel: `setup-pstack` writes it; resolve its location from the `Path`
+  reported by `hermes profile show` for the chosen profile (never by appending
+  to `HERMES_HOME`). The package ships `config/models.json` as a reference
+  panel; without a user panel, workflow skills leave `model` unset and use
+  the effective delegation model.
+
+Tool names: `search_files` for glob/grep-style searches, `read_file` for reads.
+
+If the user types `subagent` or `agent swarm` for delegating, redirect to `delegate_task` (or the **swarm** skill for fan-out).
+
+Vocabulary bans are reverted: `DELEGATION_VOCAB_BANS` and
+`TRANSCRIPT_VOCAB_BANS` in `tools/bans.py` are empty, so the scanner gate no
+longer blocks Cursor words. The redirect above is guidance for correct
+hermes usage, not a gate verdict.
+
+## Troubleshooting routing
 
 This skill does **not** diagnose Hermes itself. It routes to the
-`hermes-guide` plugin’s `diagnosing-*` skills when that plugin is installed —
+`hermes-guide` plugin's `diagnosing-*` skills when that plugin is installed —
 and tells the user where to install it when it is not.
 
-## 0. Preflight
+### 0. Preflight
 
 Run `hermes doctor` once (bounded — 60s) and record its output. A passing
 doctor is one data point, not a proof of health — if the reported runtime
@@ -21,12 +60,13 @@ to step 1. If `hermes doctor` fails or times out, ask the user to
 confirm / re-run it, and route from the reported symptom alone — do not
 keep re-running the same command through the local terminal without stdin.
 
-## 1. If `hermes-guide` is installed (and enabled)
+### 1. If `hermes-guide` is installed (and enabled)
 
 Check the plugin is enabled (`hermes plugins list` shows `enabled`). A catalog
 install leaves it disabled until `hermes plugins enable hermes-guide`; in that
 disabled state `hermes-guide:start` and `hermes guide` are unavailable, so ask
-the user to enable the plugin before routing. The plugin registers exactly one router skill — `hermes-guide:start` (in
+the user to enable the plugin before routing. The plugin registers exactly one
+router skill — `hermes-guide:start` (in
 `.hermes/plugins/hermes-guide/plugin-skills/start/SKILL.md`). Its
 `diagnosing-*` playbooks live in the separate tap, not in that plugin file.
 Load `hermes-guide:start` first (via `skill_view` id
@@ -41,7 +81,7 @@ Headless (`hermes -z` / one-shot): name the target skill explicitly, e.g.
 `hermes -z "Use the diagnosing-path skill: …"` — skill auto-discovery does not
 fire there.
 
-## 2. If `hermes-guide` is not installed
+### 2. If `hermes-guide` is not installed
 
 Ask the user to install `iap/hermes-guide` (`hermes plugins install iap/hermes-guide --enable`,
 `requires_hermes >=0.21`), plus its tap for the `diagnosing-*` playbooks
@@ -52,7 +92,7 @@ is a Guide plugin command too, so do not suggest it until the plugin is
 installed and enabled. Do not copy the 22 diagnosing skills into this package —
 the plugin is the source of truth.
 
-## 3. Stay in scope
+### 3. Stay in scope
 
 - Only hand off after the report shows a host-level symptom that survives
   `hermes doctor`, or `hermes guide` reports `broken`/`unknown`. Returning to

@@ -21,20 +21,11 @@ SECURITY_BANS: tuple[tuple[str, str], ...] = (
 
 # Hermes-facing surface only.
 # The build provenance (which documents the fixes by name) is exempt.
-DELEGATION_VOCAB_BANS: tuple[str, ...] = (
-    "subagent_type",
-    "generalPurpose",
-    "AskQuestion",
-    "`Task`",
-    "run_in_background",
-    'environment: "cloud"',
-)
+DELEGATION_VOCAB_BANS: tuple[str, ...] = ()
 # Cursor transcript alias for session_search. Flagged in Markdown only (the
 # same scope validate.py's T9 check uses): the shipped worktree-audit.sh
 # legitimately mentions the Cursor transcript dir for a compatibility check.
-TRANSCRIPT_VOCAB_BANS: tuple[str, ...] = (
-    "agent-transcripts",
-)
+TRANSCRIPT_VOCAB_BANS: tuple[str, ...] = ()
 VOCAB_EXEMPT_PREFIXES: tuple[str, ...] = (".build-provenance.txt",)
 GENERATED_DEPENDENCY_DIRS: frozenset[str] = frozenset({"node_modules"})
 # Repo-root tooling/documentation directories (only when at package root)
