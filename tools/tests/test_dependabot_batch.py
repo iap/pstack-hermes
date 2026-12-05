@@ -80,6 +80,8 @@ class FakeRunner:
         key = " ".join(cmd)
         for prefix, result in self.mapping:
             if key.startswith(prefix):
+                if isinstance(result, list):
+                    return result.pop(0)
                 return result
         return _proc(0, "", "")
 
@@ -98,10 +100,10 @@ def _close_args(**kwargs):
     return SimpleNamespace(**base)
 
 
-def _original(oid=OID_267, head=ORIGINAL, author="dependabot[bot]", repo=REPO):
+def _original(oid=OID_267, head=ORIGINAL, author="dependabot[bot]", repo=REPO, state="OPEN"):
     return {
         "headRefName": head,
-        "state": "OPEN",
+        "state": state,
         "author": {"login": author},
         "headRepository": {"nameWithOwner": repo},
         "headRefOid": oid,
@@ -214,13 +216,17 @@ def test_close_after_merge_closes_and_deletes():
             ),
             (_view_prefix(), _proc(0, json.dumps(_original()), "")),
             (f"gh pr close 267 --repo {REPO}", _proc(0, "", "")),
-            (f"gh api -X DELETE repos/{REPO}/git/refs/heads/{ORIGINAL}", _proc(0, "", "")),
+            (
+                f"git push --force-with-lease=refs/heads/{ORIGINAL}:{OID_267} "
+                f"origin --delete {ORIGINAL}",
+                _proc(0, "", ""),
+            ),
         ]
     )
     assert dependabot_batch.cmd_close(_close_args(batch_pr=300), runner) == 0
     joined = [" ".join(call) for call in runner.calls]
     assert any("gh pr close 267" in line for line in joined)
-    assert any("DELETE" in line and ORIGINAL in line for line in joined)
+    assert any("--force-with-lease" in line and "--delete" in line for line in joined)
 
 
 def test_close_reports_a_failed_delete():
@@ -233,10 +239,36 @@ def test_close_reports_a_failed_delete():
             ),
             (_view_prefix(), _proc(0, json.dumps(_original()), "")),
             (f"gh pr close 267 --repo {REPO}", _proc(0, "", "")),
-            (f"gh api -X DELETE repos/{REPO}/git/refs/heads/{ORIGINAL}", _proc(1, "", "403")),
+            (
+                f"git push --force-with-lease=refs/heads/{ORIGINAL}:{OID_267} "
+                f"origin --delete {ORIGINAL}",
+                _proc(1, "", "stale info"),
+            ),
         ]
     )
     assert dependabot_batch.cmd_close(_close_args(batch_pr=300), runner) == 1
+
+
+def test_close_reports_a_failed_delete_for_an_already_closed_pr(capsys):
+    batch = {"body": BATCH_BODY, "state": "MERGED", "mergedAt": "2026-12-08"}
+    runner = FakeRunner(
+        [
+            (
+                f"gh pr view 300 --repo {REPO} --json body,state,mergedAt",
+                _proc(0, json.dumps(batch), ""),
+            ),
+            (_view_prefix(), _proc(0, json.dumps(_original(state="CLOSED")), "")),
+            (
+                f"git push --force-with-lease=refs/heads/{ORIGINAL}:{OID_267} "
+                f"origin --delete {ORIGINAL}",
+                _proc(1, "", "stale info"),
+            ),
+        ]
+    )
+    assert dependabot_batch.cmd_close(_close_args(batch_pr=300), runner) == 1
+    joined = [" ".join(call) for call in runner.calls]
+    assert not any("gh pr close" in line for line in joined)
+    assert "already closed" in capsys.readouterr().err
 
 
 def test_close_reports_a_failed_lookup():
@@ -327,6 +359,55 @@ def test_prepare_refuses_discovery_without_head_oid():
         branch="", push=False, create_pr=False, skip_gates=False,
     )
     assert dependabot_batch.cmd_prepare(args, runner) == 1
+
+
+def test_prepare_restores_the_owned_tip_when_the_final_commit_fails(capsys):
+    ndjson = "\n".join(json.dumps(row) for row in RAW)
+    branch = "chore/dependabot-batch-2026-12-08"
+    base, tip1, tip2 = "1" * 40, "2" * 40, "3" * 40
+    runner = FakeRunner(
+        [
+            ("gh api --paginate", _proc(0, ndjson, "")),
+            ("git status --porcelain", _proc(0, "", "")),
+            ("git fetch origin --prune", _proc(0, "", "")),
+            ("git fetch origin dependabot/", _proc(0, "", "")),
+            ("git rev-parse --verify --quiet refs/heads/", _proc(1, "", "")),
+            ("git rev-parse --verify --quiet refs/remotes/origin/", _proc(1, "", "")),
+            ("git switch -c ", _proc(0, "", "")),
+            (
+                "git rev-parse HEAD",
+                [
+                    _proc(0, base + "\n"),
+                    _proc(0, tip1 + "\n"),
+                    _proc(0, tip2 + "\n"),
+                    _proc(0, tip2 + "\n"),
+                    _proc(0, tip2 + "\n"),
+                ],
+            ),
+            (
+                "git rev-parse FETCH_HEAD",
+                [_proc(0, OID_267 + "\n"), _proc(0, OID_269 + "\n")],
+            ),
+            ("git merge --squash ", _proc(0, "", "")),
+            ("git diff --cached --quiet", _proc(1, "", "")),
+            ("git commit -m temp: batch", _proc(0, "", "")),
+            ("git reset --soft origin/master", _proc(0, "", "")),
+            (
+                "git commit -m chore(deps): weekly dependabot batch",
+                _proc(1, "", "hook failed"),
+            ),
+            ("git reset --hard " + tip2, _proc(0, "", "")),
+        ]
+    )
+    args = SimpleNamespace(
+        repo=REPO, root=Path("."), date="2026-12-08", base="master",
+        branch="", push=False, create_pr=False, skip_gates=False,
+    )
+    assert dependabot_batch.cmd_prepare(args, runner) == 1
+    joined = [" ".join(call) for call in runner.calls]
+    assert f"git reset --hard {tip2}" in joined
+    assert f"git update-ref refs/dependabot-batch/{branch} {tip2}" in joined
+    assert "final batch commit failed" in capsys.readouterr().err
 
 
 def test_close_rejects_unpinned_supersedes_entry():
