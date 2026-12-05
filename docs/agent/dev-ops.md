@@ -61,10 +61,11 @@ Stop spawning when the remaining work is one file or one command.
   [portable-defaults.md](portable-defaults.md), never assuming `master` or
   `main`. Each worktree owns its `.venv`/`node_modules`, and leave
   `git fetch --prune`, `git gc`, and `worktree prune` alone while another
-  worktree is active.
-  Inspect with `git worktree list`. The `worktree-audit.sh` helper never
-  deletes, but it fetches and rewrites shared remote-tracking refs, so do not
-  run it to inspect a foreign worktree.
+  worktree is active. For a user-requested cleanup, run `worktree-audit.sh`
+  only on worktrees you own: it never deletes, but it fetches and rewrites
+  shared remote-tracking refs. List a foreign worktree with
+  `git worktree list`, and do not audit, modify, or delete it even if the
+  cleanup playbook says to audit every linked worktree.
 - **Shared refs are not yours.** Do not force-push, delete, or retag a branch
   or tag you did not create, and never move an existing tag.
 - **Parallel machines.** Each machine or worktree owns its checkout and
