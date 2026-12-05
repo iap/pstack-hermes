@@ -111,7 +111,7 @@ export type GitHubMergeAllowed =
       readonly kind: "allowed";
       readonly basis: "rollup";
       readonly mergeStateStatus: "BLOCKED";
-      readonly headRollupState: Exclude<RollupState, "ERROR" | "FAILURE" | null>;
+      readonly headRollupState: Exclude<RollupState, "ERROR" | "FAILURE">;
     };
 export type GitHubMergeAssessment = GitHubMergeAllowed | GitHubMergeRefusal;
 interface CiBase {
@@ -131,6 +131,12 @@ export type CiGithubRejected = CiBase & {
   readonly pending: readonly PendingCheck[];
   readonly github: GitHubMergeRefusal;
 };
+export type CiGithubBlocked = CiBase & {
+  readonly kind: "ci-github-blocked";
+  readonly failed: readonly [];
+  readonly pending: readonly [];
+  readonly github: GitHubMergeAllowed;
+};
 export type CiPending = CiBase & {
   readonly kind: "ci-pending";
   readonly failed: readonly [];
@@ -142,7 +148,12 @@ export type CiClean = CiBase & {
   readonly pending: readonly [];
   readonly github: GitHubMergeAllowed;
 };
-export type CiState = CiFailing | CiGithubRejected | CiPending | CiClean;
+export type CiState =
+  | CiFailing
+  | CiGithubRejected
+  | CiGithubBlocked
+  | CiPending
+  | CiClean;
 export type PrSnapshot =
   | {
       readonly kind: "merged" | "closed";
@@ -196,6 +207,11 @@ export type MergeBlocker =
       readonly kind: "failing-checks";
       readonly pr: PrContext;
       readonly ci: CiFailing | CiGithubRejected;
+    }
+  | {
+      readonly kind: "blocked-unknown";
+      readonly pr: PrContext;
+      readonly ci: CiGithubBlocked;
     }
   | {
       readonly kind: "merge-gate";
@@ -333,6 +349,12 @@ export type BlockerVerdict =
       readonly blocker: Extract<
         MergeBlocker,
         { readonly kind: "failing-checks" }
+      >;
+    })
+  | (Terminal<"BLOCKER", 4> & {
+      readonly blocker: Extract<
+        MergeBlocker,
+        { readonly kind: "blocked-unknown" }
       >;
     })
   | (Terminal<"BLOCKER", 6> & {
