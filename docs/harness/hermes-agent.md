@@ -21,8 +21,9 @@ Summary of the redirect (canonical wording wins):
 - Goals: `goal.md` in the agent store, or the `/goals` command.
 - Bot control surface: `hermesbot`.
 - Skill creation: `skill_manage` on local/tap skills only.
-- Model panel: `setup-pstack` writes it to `pstack-models.json` beside hermes'
-  `config.yaml` (outside the package); the shipped default is `config/models.json`.
+- Model panel: `setup-pstack` writes it; resolve its location from the `Path`
+  reported by `hermes profile show` for the chosen profile (never by appending
+  to `HERMES_HOME`). The shipped default is `config/models.json`.
 
 Tool names: `search_files` for glob/grep-style searches, `read_file` for reads.
 

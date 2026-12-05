@@ -11,10 +11,8 @@ description: >-
 # Hermes agent harness
 
 Consolidated runtime entry point, merged from the former `hermes-vocabulary`
-and `hermes-troubleshooting` skills. Long-form repo reference:
-`docs/harness/hermes-agent.md`. Canonical vocabulary mapping:
-`docs/hermes-vocabulary.md` (single home; this skill summarises the redirect
-in prose, not a second table copy).
+and `hermes-troubleshooting` skills. This skill is self-contained for
+installed use; repo-only long-form docs are not required at runtime.
 
 ## Vocabulary redirect
 
@@ -32,8 +30,9 @@ for the rest of the turn:
 - Bot control surface: `hermesbot`.
 - Skill creation: `skill_manage` on local/tap skills only; never point it at
   stock plugin skills.
-- Model panel: `setup-pstack` writes it to `pstack-models.json` beside hermes'
-  `config.yaml` (outside the package); the shipped default is `config/models.json`.
+- Model panel: `setup-pstack` writes it; resolve its location from the `Path`
+  reported by `hermes profile show` for the chosen profile (never by appending
+  to `HERMES_HOME`). The shipped default is `config/models.json`.
 
 Tool names: `search_files` for glob/grep-style searches, `read_file` for reads.
 
