@@ -4,7 +4,10 @@ The release zip excludes ``tools/`` and ``.github/``, so the build action must
 not consume the tagged tree's copies of ``tools/validate.py``,
 ``tools/scanner_gate.py`` or ``tools/check_dual_lock.py``. The release workflow
 must restore the trusted action and its gate tools from ``origin/master`` before
-the build step, while leaving the tagged package payload untouched.
+the build step, while leaving the tagged package payload untouched. The model
+panel is the one baseline restored from the verified tag instead: validate.py
+Stage-D compares it against the tagged ``config/models.json``, so the pair must
+stay on the same revision.
 """
 
 import re
@@ -57,9 +60,27 @@ def test_release_build_action_and_tools_come_from_master():
     assert steps[build_idx].get("name") == BUILD_STEP
 
     restore = _restore_script(steps, build_idx)
-    assert ".github/actions/build-package" in restore
-    assert re.search(r"\btools\b", restore)
-    restore_paths = restore.split("--", 1)[1]
-    assert not any(path in restore_paths for path in PAYLOAD_PATHS), (
+    lines = restore.splitlines()
+    master_idx = next(
+        i for i, line in enumerate(lines) if "git checkout origin/master" in line
+    )
+    master_paths = lines[master_idx].split("--", 1)[1].split()
+    assert set(master_paths) == {".github/actions/build-package", "tools"}, (
+        "the master-side restore must name exactly the build action and tools/; "
+        "an added path such as '.' would overwrite the tagged payload"
+    )
+    assert not any(path in master_paths for path in PAYLOAD_PATHS), (
         "the master-side restore must not overwrite the tagged package payload"
+    )
+    panel_idx = next(
+        (
+            i
+            for i, line in enumerate(lines)
+            if "PEELED_SHA" in line and "tools/assets/model-panel.json" in line
+        ),
+        None,
+    )
+    assert panel_idx is not None and panel_idx > master_idx, (
+        "the model panel baseline must be restored from the verified tag after "
+        "the master-side restore"
     )
