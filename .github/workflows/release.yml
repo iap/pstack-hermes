@@ -122,12 +122,15 @@ jobs:
       # revision, not from the tagged tree that may predate them. `./` resolves
       # against the checked-out workspace, so restore master's action definition
       # and tools/ before the step below runs; the tagged tree still supplies
-      # every package payload file.
+      # every package payload file. The model panel is exempt: it is the
+      # consistency baseline for the tagged config/models.json (validate.py
+      # Stage-D), not gate code, so the verified tag's copy wins.
       - name: Restore master-side build action and gate tools
         shell: bash
         run: |
           set -euo pipefail
           git checkout origin/master -- .github/actions/build-package tools
+          git checkout "$PEELED_SHA" -- tools/assets/model-panel.json
 
       # Bun-lock consistency gate from the trusted master revision (#276):
       # run the master-side checker against the tagged tree's package.json and
