@@ -54,18 +54,23 @@ Stop spawning when the remaining work is one file or one command.
   `git restore` on paths you did not edit. Stage explicit paths only.
 - **One branch per worktree.** A branch checked out in another worktree cannot
   be checked out here; do not switch, remove, or prune a worktree you do not
-  own. When another agent is active in the main checkout, create a worktree on
-  a new branch from the freshly fetched trunk ref
-  (`git worktree add -b <new-branch> <dir> refs/remotes/<trunk-remote>/<branch>`)
-  instead of switching its branch; resolve the trunk per
-  [portable-defaults.md](portable-defaults.md), never assuming `master` or
-  `main`. Each worktree owns its `.venv`/`node_modules`, and leave
+  own. Each worktree owns its `.venv`/`node_modules`, and leave
   `git fetch --prune`, `git gc`, and `worktree prune` alone while another
-  worktree is active. For a user-requested cleanup, run `worktree-audit.sh`
-  only on worktrees you own: it never deletes, but it fetches and rewrites
-  shared remote-tracking refs. List a foreign worktree with
-  `git worktree list`, and do not audit, modify, or delete it even if the
-  cleanup playbook says to audit every linked worktree.
+  worktree is active.
+- **Another agent active: add a worktree on the right branch.** Do not switch
+  the main checkout's branch. For a new task, create a branch from the freshly
+  fetched trunk ref
+  (`git worktree add -b <new-branch> <dir> refs/remotes/<trunk-remote>/<branch>`)
+  and resolve the trunk per [portable-defaults.md](portable-defaults.md),
+  never assuming `master` or `main`. For a fix to an open PR, add a worktree on
+  that PR's owning branch (`git worktree add <dir> <owning-branch>`) when no
+  other worktree has it checked out; if it does, stop and report rather than
+  fork a replacement branch.
+- **Cleanup audit is not read-only.** `worktree-audit.sh` walks every linked
+  worktree and fetches shared remote-tracking refs. Do not run it while a
+  foreign linked worktree exists unless the user explicitly asks; list that
+  worktree with `git worktree list` and defer cleanup instead. The helper
+  never deletes.
 - **Shared refs are not yours.** Do not force-push, delete, or retag a branch
   or tag you did not create, and never move an existing tag.
 - **Parallel machines.** Each machine or worktree owns its checkout and
