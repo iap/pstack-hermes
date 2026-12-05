@@ -380,7 +380,22 @@ def cmd_prepare(args, runner=run) -> int:
         applied = 0
         for pr in prs:
             head = pr["headRefName"]
+            recorded = str(pr.get("headRefOid") or "")
+            if not recorded:
+                print(
+                    f"dependabot-batch: #{pr['number']} has no head OID from discovery; refusing",
+                    file=sys.stderr,
+                )
+                return 1
             _expect(runner(["git", "fetch", "origin", head], root), f"git fetch {head}")
+            fetched = runner(["git", "rev-parse", "FETCH_HEAD"], root).stdout.strip()
+            if fetched != recorded:
+                print(
+                    f"dependabot-batch: #{pr['number']} moved during prepare "
+                    f"({fetched[:7] or '?'} != {recorded[:7]}); rerun",
+                    file=sys.stderr,
+                )
+                return 1
             merged = runner(["git", "merge", "--squash", "FETCH_HEAD"], root)
             if merged.returncode != 0:
                 runner(["git", "reset", "--hard", "HEAD"], root)
@@ -512,6 +527,13 @@ def cmd_close(args, runner=run) -> int:
         pairs = superseded_from_body(data.get("body") or "")
         if not pairs:
             print("dependabot-batch: no supersedes marker in the batch PR body", file=sys.stderr)
+            return 1
+        unpinned = [number for number, oid in pairs if not oid]
+        if unpinned:
+            print(
+                f"dependabot-batch: supersedes entries {unpinned} have no head OID; refusing",
+                file=sys.stderr,
+            )
             return 1
         expected = dict(pairs)
         target = f"#{args.batch_pr}"
