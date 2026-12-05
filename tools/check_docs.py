@@ -533,18 +533,6 @@ def _vocab_literals(
     return found
 
 
-def _vocab_table_rows(text: str) -> list[str]:
-    rows: list[str] = []
-    for line in text.splitlines():
-        if not line.startswith("|"):
-            continue
-        cells = [cell.strip() for cell in line.strip("|").split("|")]
-        if not cells or cells[0] in {"---", ""} or cells[0].startswith("Use this"):
-            continue
-        rows.append(cells[0])
-    return rows
-
-
 def check_vocab_map(root: Path = ROOT) -> list[str]:
     """docs/hermes-vocabulary.md owns the mapping; gate lists must agree with it."""
     problems: list[str] = []
@@ -601,7 +589,6 @@ def check_vocab_map(root: Path = ROOT) -> list[str]:
                     f"{VOCAB_DOC.as_posix()}: gates.{key} missing enforced token {token!r} (update {VOCAB_DOC.as_posix()})"
                 )
 
-    doc_rows = _vocab_table_rows(doc_text.split("## Canonical mapping", 1)[-1].split("## ", 1)[0])
     return problems
 
 
