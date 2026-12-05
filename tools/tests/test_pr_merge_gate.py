@@ -160,3 +160,52 @@ def test_unexplained_combined_state_is_surfaced():
     pages = [{"state": "failure", "statuses": [{"context": "ci", "state": "success"}]}]
     entries = gate.status_entries(pages)
     assert any(e["context"] == "combined status" and e["state"] == "FAILURE" for e in entries)
+
+
+def test_superseded_skipped_run_does_not_block_latest_success():
+    old = CR_CLEAN | {"conclusion": "skipped", "started_at": "2026-01-01T00:00:00Z", "id": 1}
+    new = CR_CLEAN | {"started_at": "2026-01-01T01:00:00Z", "id": 2}
+    assert gate.evaluate([old, new], BODY_CLEAN) == []
+
+
+def test_later_skipped_run_supersedes_earlier_success_and_blocks():
+    old = CR_CLEAN | {"started_at": "2026-01-01T00:00:00Z", "id": 1}
+    new = CR_CLEAN | {"conclusion": "skipped", "started_at": "2026-01-01T01:00:00Z", "id": 2}
+    problems = gate.evaluate([old, new], BODY_CLEAN)
+    assert any("not clean" in p for p in problems)
+
+
+def test_forged_success_does_not_supersede_real_skipped():
+    forged = run("CodeRabbit", "success", app="evil-workflow") | {
+        "started_at": "2026-01-01T02:00:00Z",
+        "id": 3,
+    }
+    real_skipped = CR_CLEAN | {
+        "conclusion": "skipped",
+        "started_at": "2026-01-01T00:00:00Z",
+        "id": 1,
+    }
+    problems = gate.evaluate([forged, real_skipped], BODY_CLEAN)
+    assert any("not 'coderabbitai'" in p for p in problems)
+    assert any("not clean" in p for p in problems)
+
+
+def test_asterisk_unchecked_box_blocks():
+    body = BODY_CLEAN.replace("- [x] Qodo [bot] findings triaged", "* [ ] Qodo [bot] findings triaged")
+    problems = gate.evaluate([CR_CLEAN], body)
+    assert any("bot-review box unchecked" in p for p in problems)
+
+
+def test_unresolved_threads_block_when_reported():
+    problems = gate.evaluate([CR_CLEAN], BODY_CLEAN, unresolved_threads=2)
+    assert any("unresolved review threads: 2" in p for p in problems)
+    assert gate.evaluate([CR_CLEAN], BODY_CLEAN, unresolved_threads=0) == []
+
+
+def test_ledger_head_mismatch_blocks_and_match_passes():
+    head = "a" * 40
+    assert gate.evaluate([CR_CLEAN], BODY_CLEAN, ledger_head=head, head_sha=head) == []
+    problems = gate.evaluate([CR_CLEAN], BODY_CLEAN, ledger_head="b" * 40, head_sha=head)
+    assert any("round-ledger head" in p for p in problems)
+    problems = gate.evaluate([CR_CLEAN], BODY_CLEAN, ledger_head=None, head_sha=head)
+    assert any("no round-ledger comment" in p for p in problems)

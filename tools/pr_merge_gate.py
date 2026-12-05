@@ -9,10 +9,11 @@ Green CI is not the merge gate. The repository requires all of:
 - every review thread resolved;
 - CI green, local gates passing.
 
-This tool checks the machine-readable half: the check runs, and the unchecked
-boxes in the PR body's ``## Bot review (gate)`` section. Thread resolution and
-Qodo triage stay human Ã¢â‚¬â€ the tool never claims they are done, only that nothing
-machine-visible blocks the merge.
+This tool checks the machine-readable half: the check runs, the unchecked
+boxes in the PR body's ``## Bot review (gate)`` section, unresolved review
+threads, and that the round-ledger comment names the current head. Qodo
+triage and local gates stay human Ã¢â‚¬â€ the tool never claims they are done,
+only that nothing machine-visible blocks the merge.
 
 Provenance matters: a check *named* CodeRabbit proves nothing, because a
 PR-controlled workflow can publish a job with that name. The verdict is only
@@ -58,8 +59,8 @@ NOT_CLEAN = {"", "SKIPPED", "NEUTRAL"}
 
 BOT_SECTION_RE = re.compile(r"^##\s+Bot review \(gate\).*?$", re.MULTILINE)
 NEXT_SECTION_RE = re.compile(r"^##\s+", re.MULTILINE)
-UNCHECKED_RE = re.compile(r"^\s*-\s*\[ \]\s*(.+?)\s*$", re.MULTILINE)
-CHECKED_RE = re.compile(r"^\s*-\s*\[[xX]\]\s*(.+?)\s*$", re.MULTILINE)
+UNCHECKED_RE = re.compile(r"^\s*[-*]\s*\[ \]\s*(.+?)\s*$", re.MULTILINE)
+CHECKED_RE = re.compile(r"^\s*[-*]\s*\[[xX]\]\s*(.+?)\s*$", re.MULTILINE)
 
 # Every attestation the template asks for, keyed by a distinctive fragment.
 # Deleting a box must fail the gate, so presence is checked separately from
@@ -107,12 +108,42 @@ def bot_section(body: str) -> tuple[list[str], list[str]] | None:
     return checked, unchecked
 
 
-def evaluate(check_runs: list[dict], body: str) -> list[str]:
-    """Return the blocking problems; empty means the machine-checkable gate is clean."""
+def evaluate(
+    check_runs: list[dict],
+    body: str,
+    *,
+    unresolved_threads: int | None = None,
+    ledger_head: str | None = None,
+    head_sha: str | None = None,
+) -> list[str]:
+    """Return the blocking problems; empty means the machine-checkable gate is clean.
+
+    Duplicate runs for one check identity (same name + app) occur when an
+    initial auto-run is superseded by a triggered review on the same head.
+    Only the latest run per identity decides, mirroring the round-ledger
+    workflow; a superseded SKIPPED beside a later SUCCESS must not block
+    forever, and a later SKIPPED still supersedes an earlier SUCCESS.
+    """
     problems: list[str] = []
     coderabbit_seen = False
 
+    def _latest_key(entry: dict) -> tuple[str, int]:
+        stamp = (
+            entry.get("completed_at")
+            or entry.get("started_at")
+            or entry.get("updated_at")
+            or entry.get("created_at")
+            or ""
+        )
+        return (str(stamp), int(entry.get("id") or 0))
+
+    latest: dict[tuple[str, str], dict] = {}
     for entry in check_runs or []:
+        key = (_name(entry), _app(entry))
+        if key not in latest or _latest_key(entry) >= _latest_key(latest[key]):
+            latest[key] = entry
+
+    for entry in latest.values():
         name = _name(entry)
         status = _status(entry)
         conclusion = _conclusion(entry)
@@ -169,6 +200,19 @@ def evaluate(check_runs: list[dict], body: str) -> list[str]:
                 problems.append(f"bot-review attestation missing: {label}")
         for box in unchecked:
             problems.append(f"bot-review box unchecked: {box}")
+    if unresolved_threads is not None and unresolved_threads > 0:
+        problems.append(f"unresolved review threads: {unresolved_threads}")
+    if head_sha is not None:
+        if not ledger_head:
+            problems.append(
+                "no round-ledger comment names this head; refresh it "
+                "(gh workflow run round-ledger.yml -f pr=<n>)"
+            )
+        elif ledger_head != head_sha:
+            problems.append(
+                f"round-ledger head {ledger_head[:8]} != PR head {head_sha[:8]}; "
+                "refresh the ledger"
+            )
     return problems
 
 
@@ -198,7 +242,7 @@ def status_entries(pages: list[dict]) -> list[dict]:
     return statuses
 
 
-def fetch(pr: int, repo: str) -> tuple[list[dict], str]:
+def fetch(pr: int, repo: str) -> tuple[list[dict], str, int, str | None, str]:
     """Read the head's check runs and the PR body through `gh`."""
     view = subprocess.run(
         ["gh", "pr", "view", str(pr), "--repo", repo, "--json", "headRefOid,body"],
@@ -241,13 +285,54 @@ def fetch(pr: int, repo: str) -> tuple[list[dict], str]:
     for page in pages:
         runs.extend(page.get("check_runs") or [])
 
-    status_pages = gh_json(
+    status_obj = gh_json(
         ["gh", "api", "--paginate", "--slurp", f"repos/{repo}/commits/{sha}/status?per_page=100"]
     )
-    if isinstance(status_pages, dict):
-        status_pages = [status_pages]
+    status_pages: list[dict] = status_obj if isinstance(status_obj, list) else [status_obj]  # type: ignore[assignment]
 
-    return runs + status_entries(status_pages), meta.get("body") or ""
+    owner, _, repo_name = repo.partition("/")
+    unresolved = 0
+    cursor = ""
+    threads_query = (
+        "query($owner:String!,$repo:String!,$pr:Int!,$cursor:String){"
+        "repository(owner:$owner,name:$repo){pullRequest(number:$pr){"
+        "reviewThreads(first:100,after:$cursor){"
+        "pageInfo{hasNextPage endCursor}nodes{isResolved}}}}}"
+    )
+    while True:
+        args = [
+            "gh", "api", "graphql", "-f", f"query={threads_query}",
+            "-F", f"owner={owner}", "-F", f"repo={repo_name}", "-F", f"pr={pr}",
+        ]
+        if cursor:
+            args += ["-F", f"cursor={cursor}"]
+        page = gh_json(args)
+        try:
+            conn = page["data"]["repository"]["pullRequest"]["reviewThreads"]  # type: ignore[index]
+        except (KeyError, TypeError) as exc:
+            raise RuntimeError(f"unexpected reviewThreads response: {exc}") from exc
+        unresolved += sum(1 for n in conn["nodes"] if not n["isResolved"])
+        if not conn["pageInfo"]["hasNextPage"]:
+            break
+        cursor = conn["pageInfo"]["endCursor"]
+
+    comments_obj = gh_json(
+        ["gh", "api", "--paginate", "--slurp", f"repos/{repo}/issues/{pr}/comments?per_page=100"]
+    )
+    comment_pages: list[list[dict]] = comments_obj if isinstance(comments_obj, list) else [comments_obj]  # type: ignore[assignment]
+    ledger_head = None
+    for page in comment_pages:
+        for comment in page or []:
+            author = str((comment.get("user") or {}).get("login") or "")
+            body_text = str(comment.get("body") or "")
+            if author == "github-actions[bot]" and "<!-- round-ledger -->" in body_text:
+                match = re.search(r"- head: `([0-9a-f]{40})`", body_text)
+                ledger_head = match.group(1) if match else None
+                break
+        if ledger_head:
+            break
+
+    return runs + status_entries(status_pages), meta.get("body") or "", unresolved, ledger_head, sha
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -264,16 +349,25 @@ def main(argv: list[str] | None = None) -> int:
         if args.runs_file and args.body_file:
             runs = json.loads(Path(args.runs_file).read_text(encoding="utf-8"))
             body = Path(args.body_file).read_text(encoding="utf-8")
+            unresolved_threads = None
+            ledger_head = None
+            head_sha = None
         else:
-            runs, body = fetch(args.pr, args.repo)
+            runs, body, unresolved_threads, ledger_head, head_sha = fetch(args.pr, args.repo)
     except (OSError, RuntimeError, json.JSONDecodeError) as exc:
         print(f"merge-gate: cannot read PR #{args.pr}: {exc}", file=sys.stderr)
         return 2
 
-    problems = evaluate(runs, body)
+    problems = evaluate(
+        runs,
+        body,
+        unresolved_threads=unresolved_threads,
+        ledger_head=ledger_head,
+        head_sha=head_sha,
+    )
     if not problems:
         print(f"PR #{args.pr}: machine-checkable merge gate is clean")
-        print("  still human: Qodo triage, thread resolution, local gates")
+        print("  still human: Qodo triage, local gates")
         return 0
 
     print(f"PR #{args.pr}: MERGE BLOCKED", file=sys.stderr)
