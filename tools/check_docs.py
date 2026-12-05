@@ -548,7 +548,7 @@ def _vocab_table_rows(text: str) -> list[str]:
 def check_vocab_map(root: Path = ROOT) -> list[str]:
     """docs/hermes-vocabulary.md owns the mapping; gate lists must agree with it."""
     problems: list[str] = []
-    for path in (VOCAB_DOC, VOCAB_SKILL, VOCAB_BANS, VOCAB_VALIDATE):
+    for path in (VOCAB_DOC, VOCAB_BANS, VOCAB_VALIDATE):
         if not (root / path).is_file():
             problems.append(f"{path.as_posix()}: missing")
     if problems:
@@ -602,15 +602,6 @@ def check_vocab_map(root: Path = ROOT) -> list[str]:
                 )
 
     doc_rows = _vocab_table_rows(doc_text.split("## Canonical mapping", 1)[-1].split("## ", 1)[0])
-    skill_rows = _vocab_table_rows(_read(root / VOCAB_SKILL))
-    for index in range(max(len(doc_rows), len(skill_rows))):
-        expected = doc_rows[index] if index < len(doc_rows) else "<missing>"
-        actual = skill_rows[index] if index < len(skill_rows) else "<missing>"
-        if expected != actual:
-            problems.append(
-                f"{VOCAB_SKILL.as_posix()}: row {index + 1} is {actual!r}, canonical is {expected!r} "
-                f"(update {VOCAB_SKILL.as_posix()})"
-            )
     return problems
 
 

@@ -36,24 +36,6 @@ def test_vocab_only_clean_package_exits_zero(tmp_path):
     assert scanner_gate.run(tmp_path, vocab_only=True) == 0
 
 
-def test_vocab_only_flags_delegation_vocab(tmp_path, capsys):
-    skills = tmp_path / "skills"
-    skills.mkdir()
-    (skills / "bad.md").write_text("run with subagent_type", encoding="utf-8")
-
-    assert scanner_gate.run(tmp_path, vocab_only=True) == 1
-    assert "subagent_type" in capsys.readouterr().out
-
-
-def test_vocab_only_flags_transcript_alias_in_markdown(tmp_path, capsys):
-    skills = tmp_path / "skills"
-    skills.mkdir()
-    (skills / "bad.md").write_text("see agent-transcripts/*.jsonl", encoding="utf-8")
-
-    assert scanner_gate.run(tmp_path, vocab_only=True) == 1
-    assert "agent-transcripts" in capsys.readouterr().out
-
-
 def test_vocab_only_allows_transcript_mention_in_shell_script(tmp_path):
     skills = tmp_path / "skills"
     skills.mkdir()

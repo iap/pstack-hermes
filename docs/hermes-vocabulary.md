@@ -5,6 +5,11 @@ Single mapping home for every Cursor-to-hermes vocabulary pair this package enfo
 > [!WARNING]
 > Update this file first, then propagate to the enforcement points below. A mapping that exists only in a skill, or a banned word that exists only in a doc, is not a contract.
 
+> [!NOTE]
+> The hermes-vocabulary and hermes-troubleshooting skills have been consolidated into
+> `docs/harness/hermes-agent.md`. The vocabulary bans have been reverted; Cursor terms
+> are no longer banned. See `docs/harness/hermes-agent.md` for the consolidated reference.
+
 ## Canonical mapping
 
 | Use this (hermes) | Banned alias (Cursor) |
@@ -42,15 +47,8 @@ This block is the canonical list of enforced tokens. Change it here first; the d
 {
   "version": 1,
   "gates": {
-    "tools/bans.py:DELEGATION_VOCAB_BANS": [
-      "subagent_type",
-      "generalPurpose",
-      "AskQuestion",
-      "`Task`",
-      "run_in_background",
-      "environment: \"cloud\""
-    ],
-    "tools/bans.py:TRANSCRIPT_VOCAB_BANS": ["agent-transcripts"],
+    "tools/bans.py:DELEGATION_VOCAB_BANS": [],
+    "tools/bans.py:TRANSCRIPT_VOCAB_BANS": [],
     "tools/validate.py:HERMES_ADAPTATION_BANS": [
       "persona:",
       "read-only delegates lose MCP access",
