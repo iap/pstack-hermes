@@ -118,15 +118,16 @@ jobs:
           set -euo pipefail
           git checkout -f "$PEELED_SHA"
 
-      # The build action must come from the trusted master revision, not from
-      # the tagged tree that may predate its gates. `./` resolves against the
-      # checked-out workspace, so restore master's action.yml before the step
-      # below runs; the tagged tree still supplies every package file it reads.
-      - name: Restore master-side build action definition
+      # The build action and its gate tools must come from the trusted master
+      # revision, not from the tagged tree that may predate them. `./` resolves
+      # against the checked-out workspace, so restore master's action definition
+      # and tools/ before the step below runs; the tagged tree still supplies
+      # every package payload file.
+      - name: Restore master-side build action and gate tools
         shell: bash
         run: |
           set -euo pipefail
-          git show origin/master:.github/actions/build-package/action.yml > .github/actions/build-package/action.yml
+          git checkout origin/master -- .github/actions/build-package tools
 
       # Bun-lock consistency gate from the trusted master revision (#276):
       # run the master-side checker against the tagged tree's package.json and
