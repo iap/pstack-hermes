@@ -124,6 +124,14 @@ export async function readSnapshot(args: {
         pending: pending ?? [],
         github: merge.github,
       };
+    else if (merge.github.kind === "refused")
+      ci = {
+        ...base,
+        kind: "ci-github-rejected",
+        failed: [],
+        pending: pending ?? [],
+        github: merge.github,
+      };
     else if (pending !== null)
       ci = { ...base, kind: "ci-pending", failed: [], pending };
     else if (
@@ -138,14 +146,6 @@ export async function readSnapshot(args: {
         kind: "ci-github-blocked",
         failed: [],
         pending: [],
-        github: merge.github,
-      };
-    else if (merge.github.kind === "refused")
-      ci = {
-        ...base,
-        kind: "ci-github-rejected",
-        failed: [],
-        pending: pending ?? [],
         github: merge.github,
       };
     else
