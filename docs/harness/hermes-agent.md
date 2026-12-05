@@ -23,7 +23,9 @@ Summary of the redirect (canonical wording wins):
 - Skill creation: `skill_manage` on local/tap skills only.
 - Model panel: `setup-pstack` writes it; resolve its location from the `Path`
   reported by `hermes profile show` for the chosen profile (never by appending
-  to `HERMES_HOME`). The shipped default is `config/models.json`.
+  to `HERMES_HOME`). The package ships `config/models.json` as a reference
+  panel; without a user panel, workflow skills leave `model` unset and use
+  the effective delegation model.
 
 Tool names: `search_files` for glob/grep-style searches, `read_file` for reads.
 
