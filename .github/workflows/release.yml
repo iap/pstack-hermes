@@ -170,10 +170,8 @@ jobs:
             seen { print }
           ' CHANGELOG.md > RELEASE_NOTES.md
           if [ ! -s RELEASE_NOTES.md ]; then
-            echo "No CHANGELOG section found for $VERSION" >&2
-            echo "## $VERSION" > RELEASE_NOTES.md
-            echo "" >> RELEASE_NOTES.md
-            echo "See [CHANGELOG.md](CHANGELOG.md) for details." >> RELEASE_NOTES.md
+            echo "::error::No CHANGELOG section found for $VERSION — a release requires a changelog entry (see CONTRIBUTING.md §Release step 1)" >&2
+            exit 1
           fi
           {
             echo ""
