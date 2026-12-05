@@ -54,10 +54,12 @@ Stop spawning when the remaining work is one file or one command.
   `git restore` on paths you did not edit. Stage explicit paths only.
 - **One branch per worktree.** A branch checked out in another worktree cannot
   be checked out here; do not switch, remove, or prune a worktree you do not
-  own. When another agent is active in the main checkout, add a worktree
-  (`git worktree add <dir> <branch>`) instead of switching its branch; each
-  worktree owns its `.venv`/`node_modules`, and leave `git fetch --prune`,
-  `git gc`, and `worktree prune` alone while another worktree is active.
+  own. When another agent is active in the main checkout, create a worktree on
+  a new branch from the trunk ref you just fetched
+  (`git worktree add -b <new-branch> <dir> origin/master`) instead of switching
+  its branch. Each worktree owns its `.venv`/`node_modules`, and leave
+  `git fetch --prune`, `git gc`, and `worktree prune` alone while another
+  worktree is active.
   Inspect with `git worktree list`. The `worktree-audit.sh` helper never
   deletes, but it fetches and rewrites shared remote-tracking refs, so do not
   run it to inspect a foreign worktree.
