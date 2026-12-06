@@ -77,19 +77,22 @@ commit and is never treated as a current-head verdict.
 
 ## "No verdict" states (CodeRabbit)
 
-- `skipping` — no verdict. If a request is posted and then skipped, first
-  verify the cause from the request response and check-run lifecycle: a skip after
-  a request does not by itself prove rate limiting (seat or installation problems
-  also skip). Then recover once: for rate limiting, retry the appropriate review
-  command after about one hour — then it is a fresh request on the same head, not
-  a loop; for seat or installation problems, retry once the cause is fixed.
-  Exactly one retry per head SHA; a second skip escalates to the maintainer.
-- `neutral` — rate-limited or reviewed nothing. CodeRabbit returns `NEUTRAL` when
-  its included-review limit is exhausted (cooldown minutes to ~one hour) or when
-  there is nothing new to review. Treat it as "pending cooldown," not "blocked
-  forever": record the cooldown expiry, wait, then trigger once. Do not
+- `skipping` - **no verdict, never clean.** Causes include: never requested, no
+  reviewable files, a paused review, a missing bot seat, too many files, or an
+  incremental review skipped. A request followed by `skipping` does not by
+  itself prove rate limiting; read the request response and the check-run
+  lifecycle. Recover once according to the cause: rate limiting -> check
+  capacity, wait for the reported ETA, retry the appropriate command once;
+  seat/installation -> retry once after the cause is fixed; no reviewable
+  files -> do not retry (see the tree guard below). Exactly one retry per head
+  SHA; a second skip escalates to the maintainer.
+- `neutral` - rate-limited or reviewed nothing. Run `@coderabbitai rate limit`
+  (free, does not consume a review) and use the ETA it reports; there is no
+  fixed cooldown to assume. Record the ETA, wait, then trigger once. Do not
   re-trigger on the same head SHA without new commits. A second `NEUTRAL` on the
-  same head SHA escalates to the maintainer.
+  same head SHA escalates to the maintainer. The `gh` check bucket may still
+  read `skipping`/`pending` while CodeRabbit is rate-limited; trust the request
+  response over the bucket.
 - `in_progress` that never moves — **paused**, not slow. After a run of new commits
   CodeRabbit posts a "Reviews paused" note and stops. Send `@coderabbitai resume`,
   then `@coderabbitai review`. A paused review never times out. Prefer fewer, larger
@@ -107,34 +110,43 @@ re-send because a verdict is slow — that is noise, not pressure.
 
 ## Trigger discipline (anti-spam)
 
-Requesting a review is not free: CodeRabbit enforces an included-review limit and
-an auto-pause threshold, and a trigger on an unchanged head produces a `NEUTRAL`
-verdict that blocks the merge gate. Follow these rules so a round does not
-spam the trigger:
+Requesting a review is not free: every `@coderabbitai review` / `full review`
+counts as one review event against CodeRabbit's included-review limit. Follow
+this order:
 
 1. **Batch before trigger.** Fix all findings (or as many as possible) in one
-   push, then request CodeRabbit once. Prefer fewer, larger fix pushes over one
-   commit per finding. Do not trigger after every individual commit.
-2. **Pre-trigger guard.** Before posting `@coderabbitai`, fetch the last
-   CodeRabbit review's `commit.oid` from `latestReviews`. If it equals
-   `headRefOid`, **do not trigger** — there is no new code to review. The
-   single cooldown retry in the `neutral` policy is the exception. Trigger
-   only when new commits exist since the last reviewed commit, the first
-   review, or that cooldown retry applies.
-3. **Rate-limit handling.** On a rate-limit response, record the cooldown expiry
-   in the round ledger. Do not re-trigger until the cooldown expires. After
-   expiry, trigger exactly once. A second rate-limit on the same head SHA
-   escalates to the maintainer.
-4. **No re-trigger on unchanged `NEUTRAL`.** A `NEUTRAL` verdict with no new
-   commits is not a new review; do not re-trigger, except for the single
-   cooldown retry in the `neutral` policy. Otherwise, only re-trigger after
-   new commits plus cooldown.
-5. **Trigger budget.** At most one `full review` plus one `review` retry per
-   head SHA; further triggers escalate. (Mirrors Qodo's "at most two re-review
-   cycles per head SHA.")
-6. **Merge-gate clarification.** A rate-limited `NEUTRAL` is "pending cooldown,"
-   not "blocked forever." The gate should note the cooldown and the single
-   retry; if the retry still yields `NEUTRAL`, escalate.
+   push. Do not trigger after each commit.
+2. **Content guard, not just SHA.** Fetch the last CodeRabbit review's
+   `commit.oid` from `latestReviews`. If it equals `headRefOid`, do not trigger.
+   If the SHA differs but `git diff --quiet <reviewed-oid> HEAD` is clean (the
+   tree is unchanged), do not trigger either: a signature-only amend or a
+   merge-only head can return "No files to review" and leave the check
+   `skipping`. Record that and escalate if a SHA-bound verdict is required.
+3. **Capacity check.** Post `@coderabbitai rate limit` (free, no review consumed)
+   before requesting. If no included review is available, record the ETA in the
+   round ledger and wait. There is no fixed cooldown; use the reported ETA.
+4. **Choose one command.** `full review` overrides configuration skips (draft,
+   disabled auto-review) but not a rate limit, a missing seat, or no reviewable
+   files.
+
+   | Situation | Command |
+   |---|---|
+   | First pass on a new PR | `@coderabbitai full review` |
+   | After rebase, force-push, or large accumulated diff | `@coderabbitai full review` |
+   | Small fix push in the same round | `@coderabbitai review` |
+   | No new content since the last reviewed commit/tree | none |
+   | Rate-limited, reported ETA elapsed | retry the same command once |
+   | `in_progress` paused | `@coderabbitai resume` then `@coderabbitai review` once |
+
+5. **Wait for the verdict.** Never trigger while the check is `pending` or
+   `in_progress`, or merely because it is slow. Confirm the review's
+   `commit.oid == headRefOid` before trusting it.
+6. **Budget and escalation.** At most one `full review` plus one `review` retry
+   per head SHA; the retry covers a small fix push, pause recovery, or one
+   rate-limit retry. A second rate-limit or pause on the same head SHA escalates
+   to the maintainer. A `NEUTRAL` with no new commits is not a new review. A
+   rate-limited `NEUTRAL` is "pending cooldown," not blocked forever; if the
+   single retry is still `NEUTRAL`, escalate.
 
 ## Round loop
 
@@ -147,8 +159,9 @@ spam the trigger:
    (same as step 1); dismissal replies never do. Wait for a re-review that was
    asked for, triage whatever it raises before step 3. At most two re-review
    cycles per head SHA; a further re-review request on that head escalates.
-3. Request CodeRabbit on the current head (`full review` first pass / rebase /
-   force-push / large diff; `review` for small fix push). Confirm `commit.oid == headRefOid`.
+3. Request CodeRabbit on the current head after the capacity check
+   (`full review` first pass / rebase / force-push / large diff; `review` for
+   small fix push). Confirm `commit.oid == headRefOid`.
 4. Triage CodeRabbit. Every round that fixes findings requires one CodeRabbit
    request after all fixes are pushed. Qodo does not re-run automatically (only
    on `@qodo`-addressed replies). Return to step 2 to triage any new Qodo

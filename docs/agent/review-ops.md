@@ -37,8 +37,8 @@ clean state before merge. The port contract outranks every bot.
   `auto_review.enabled: false`, so a push never starts it. Request
   `@coderabbitai full review` for the first pass and again after any rebase,
   force-push, or large diff; use `@coderabbitai review` only for a small fix
-  push within the same round. A CodeRabbit check of `skipping` means **not
-  requested**, never clean. If it does not respond, check CodeRabbit's
+  push within the same round. A CodeRabbit check of `skipping` means **no
+  verdict**, never clean. If it does not respond, check CodeRabbit's
    documented commands rather than assuming it is clean.
    A bot-authored PR (e.g. dependabot) has no review seat, so a request returns
    "Review skipped" and the check stays `skipping`; while the seat is missing,
@@ -59,7 +59,7 @@ clean state before merge. The port contract outranks every bot.
     the maintainer instead of another trigger. A skipped check after a posted
     request does not by itself prove rate limiting (verify the cause from the
     request response and check-run lifecycle — seat or installation problems
-    also skip); retry once after about one hour for rate limiting or once the
+    also skip); retry once after the `@coderabbitai rate limit` ETA for rate limiting or once the
     cause is fixed — exactly one retry per head SHA; a second skip escalates
     to the maintainer. The threshold is CodeRabbit's
     `auto_pause_after_reviewed_commits`; this repo does not set it, so the vendor
@@ -69,25 +69,12 @@ clean state before merge. The port contract outranks every bot.
     schema before setting it. Hitting the threshold is a signal that the round is
     churning: prefer fewer, larger fix pushes over one commit per finding.
 
-**Trigger discipline (anti-spam).** Before posting `@coderabbitai`, fetch the last
-CodeRabbit review's `commit.oid` from `latestReviews`. If it equals
-`headRefOid`, do not trigger — there is no new code to review. Batch all fixes
-into one push, then trigger once per round. On a rate-limit response, record
-the cooldown expiry and trigger exactly once after it expires; a second
-rate-limit on the same head SHA escalates to the maintainer. At most one
-`full review` plus one `review` retry per head SHA.
-
-Per-head request budget: at most one `full review` plus one `review` retry per
-head SHA (the `review` retry covers a small fix push, a paused-check recovery
-pair, or a single rate-limit cooldown retry). The pause recovery pair
-(`@coderabbitai resume` + `@coderabbitai review`) and the rate-limit retry each
-count against this budget. A second pause or a second rate-limit on the same
-head SHA escalates to the maintainer instead of another trigger. Do not re-send
-the review command because a verdict is slow - that is noise, not pressure: a
-paused review does not resume because it was asked twice, and a running one
-gains nothing from a duplicate comment. Diagnose the state first (skipping /
-paused / running), clear it if paused, then wait. Repeating the command also
-buries the evidence the next reader needs under duplicate ask-and-ack comments.
+**Trigger discipline (anti-spam).** The policy lives in
+[bot-reviews.md](bot-reviews.md#trigger-discipline-anti-spam): batch fixes,
+compare the last reviewed commit **and tree**, check `@coderabbitai rate limit`
+capacity, then request `full review` only for a first pass, rebase, force-push,
+or large diff and `review` for a small fix push. Never trigger on an unchanged
+head or while a review is pending/in_progress. `skipping` is never clean.
 
 Round loop:
 1. Open the PR and wait for Qodo's initial automatic review. Bounded only: poll
