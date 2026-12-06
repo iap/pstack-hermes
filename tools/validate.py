@@ -135,8 +135,8 @@ def tracked_files(root: Path) -> set[str] | None:
     """Repo-relative POSIX paths Git tracks, or None outside a Git checkout.
 
     The widened encoding/conflict checks must judge the repository, not whatever
-    an editor or an agent left on disk: an ignored session plan under
-    docs/superpowers/ or an untracked scratch file must not fail CI.
+    an editor or an agent left on disk: an ignored session plan or an
+    untracked scratch file must not fail CI.
     """
     try:
         proc = subprocess.run(

@@ -11,7 +11,7 @@
   checks you skipped. Do not claim they passed.
 - Keep diffs scoped to the task. Put out-of-scope findings in an issue
   rather than fixing them in the same change.
-- Never push, force-push, retag, or touch the `dist` branch unless asked.
+- Never push, force-push, or retag unless asked.
 - Don't paste webhook secrets, signatures, or tokens into commits, issues or PR text.
 - If AGENTS.md and README.md disagree, trust AGENTS.md and flag the discrepancy
   in your summary rather than silently picking one.

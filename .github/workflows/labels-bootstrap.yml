@@ -1,13 +1,20 @@
-# Bootstrap the labels .github/labeler.yml expects.
-# Run from Actions -> "labels-bootstrap" -> Run workflow (or re-run any time
-# the palette changes): it is a create-or-update ensure — missing labels are
-# created, existing ones are recolored/re-described to match the declared
-# palette. Safe to run repeatedly.
+# Bootstrap the label palette: path labels used by .github/labeler.yml plus
+# the manual issue-triage labels (bug, enhancement, port, os:*, assist:*).
+# Run from Actions -> "labels-bootstrap" -> Run workflow after creating the
+# repository or changing the palette. It is a create-or-update ensure: missing
+# labels are created, existing ones are recolored/re-described to match the
+# declared palette. Set `prune` only when retiring labels; it deletes the names
+# in the step's retired-label list from every issue and pull request.
 
 name: labels-bootstrap
 
 on:
   workflow_dispatch:
+    inputs:
+      prune:
+        description: "Delete retired labels (destructive; removes them from every issue/PR)"
+        type: boolean
+        default: false
 
 permissions:
   issues: write
@@ -18,20 +25,24 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Create labels (idempotent)
+      - name: Create or update labels
         env:
           GH_TOKEN: ${{ github.token }}
           # `gh` needs a repo context; this job has no checkout, so pass it explicitly.
           GH_REPO: ${{ github.repository }}
+          PRUNE: ${{ inputs.prune }}
         run: |
           set -euo pipefail
+          # Colour intent: saturated hues for path/type labels (white text),
+          # light pastels for manual verdict/assist labels (black text), and
+          # platform brand colours for os:*.
+          # --limit 1000: gh default is 30, which would hide existing labels
+          # past the window. Fetch once so a failed lookup stops the step
+          # instead of being mistaken for an absent label.
+          existing="$(gh label list --limit 1000 --json name --jq '.[].name')"
           ensure() {
             local name="$1" color="$2" desc="$3"
-            # --limit 1000: gh default is 30, which would hide existing labels
-            # past the window and abort the run on `create` under set -e.
-            # grep consumes all input (> /dev/null) so the producer cannot
-            # SIGPIPE under pipefail when the match exits early.
-            if gh label list --limit 1000 --json name --jq '.[].name' | grep -xF "$name" >/dev/null; then
+            if grep -qxF "$name" <<<"$existing"; then
               gh label edit "$name" --color "$color" --description "$desc" >/dev/null
               echo "updated: $name"
             else
@@ -39,19 +50,33 @@ jobs:
               echo "created: $name"
             fi
           }
-          ensure "pstack-core"        "0E8A16" "Core manifest/config changes"
-          ensure "skills"             "1D76DB" "Workflow/mode skill changes"
+          ensure "pstack-core"        "0E8A16" "Manifest, config, and asset changes"
+          ensure "skills"             "1D76DB" "Any skill change, including principles"
           ensure "principles"         "5319E7" "Principle skill changes"
-          ensure "tooling"            "D93F0B" "Converter, validator, CI tooling"
-          ensure "documentation"      "0075CA" "Documentation"
+          ensure "tooling"            "D93F0B" "Tools, CI, release, and bot config"
+          ensure "documentation"      "006B75" "Docs, templates, and repo prose"
           ensure "scanner-clean"      "BFD4F2" "Verified: install-scanner safe verdict"
           ensure "hermes-compat"      "F9D0C4" "Hermes compatibility fix"
-          ensure "port"               "E4E669" "Cursor -> hermes port work"
           ensure "bug"                "D73A4A" "Something is broken"
           ensure "enhancement"        "A2EEEF" "New feature or request"
+          ensure "port"               "E4E669" "Cursor -> hermes port work (manual)"
           ensure "os:windows"         "0078D4" "Windows identity: only the Windows agent/app works this issue"
           ensure "os:linux"           "E95420" "Linux identity: only the Linux agent/app works this issue"
           ensure "os:macos"           "6E40C9" "macOS identity: only the macOS agent/app works this issue"
           ensure "assist:windows-confirm" "93C5FD" "Request Windows-agent confirmation on another Windows device"
           ensure "assist:linux-confirm"   "FDBA74" "Request Linux-agent confirmation on another Linux device"
           ensure "assist:macos-confirm"   "C4B5FD" "Request macOS-agent confirmation on another macOS device"
+
+          # Create/update only by default. Retired labels are deleted only with
+          # the explicit `prune` input; `gh label delete` also strips the label
+          # from existing issues and pull requests.
+          if [ "${PRUNE:-false}" = "true" ]; then
+            for name in cursor-dual-load; do
+              if grep -qxF "$name" <<<"$existing"; then
+                gh label delete "$name" --yes >/dev/null
+                echo "deleted: $name"
+              else
+                echo "absent: $name"
+              fi
+            done
+          fi

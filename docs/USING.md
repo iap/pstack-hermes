@@ -143,7 +143,6 @@ that reproduces without this port → `cursor/plugins`.
 
 - [standalone-decisions.md](standalone-decisions.md) — standalone decisions
 - [agent/README.md](agent/README.md) — agent deep ops
-- [PATCHES.md](PATCHES.md) — historical hermes-fork patches
 - [AGENTS.md](../AGENTS.md) — always-on repo contract for contributors
 
 
