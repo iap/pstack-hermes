@@ -124,12 +124,12 @@ welcome as PRs there.
 
 > [!WARNING]
 > Keep the hermes vocabulary when editing skills — `delegate_task`,
-> `clarify`, `session_search`, `hermes cron`, `hermesbot`. The security and
-> hermes adaptation bans still run in `tools/validate.py` and
-> `tools/scanner_gate.py`, but the delegation/transcript vocabulary lists are
-> intentionally empty (`--vocab-only` is a no-op), so this rule is not
-> gate-enforced; a skill that instructs Cursor-style `Task` subagents or
-> `AskQuestion` will silently mislead the agent on hermes.
+> `clarify`, `session_search`, `hermes cron`, `hermesbot`. The security
+> scanner and the narrower `HERMES_ADAPTATION_BANS` check still run, but the
+> delegation/transcript vocabulary lists are intentionally empty
+> (`--vocab-only` is a no-op). The mapping is guidance, not gate-enforced:
+> a skill that instructs Cursor-style `Task` subagents or `AskQuestion`
+> will silently mislead the agent on hermes.
 
 ## Reporting problems
 
