@@ -64,8 +64,11 @@ Stop spawning when the remaining work is one file or one command.
   fetched trunk ref
   (`git worktree add -b <new-branch> <dir> refs/remotes/<trunk-remote>/<branch>`)
   and resolve the trunk per [portable-defaults.md](portable-defaults.md),
-  never assuming `master` or `main`. For a fix to an open PR, add a worktree on
-  that PR's owning branch (`git worktree add <dir> <owning-branch>`) when no
+  never assuming `master` or `main`. For a fix to an open PR, fetch the PR's
+  remote branch and fast-forward the local owning branch to that remote head
+  before adding the worktree; if the update is not a clean fast-forward, stop
+  and report the branch state instead of starting the fix. Then add a worktree
+  on that PR's owning branch (`git worktree add <dir> <owning-branch>`) when no
   other worktree has it checked out; if it does, stop and report rather than
   fork a replacement branch.
 - **Cleanup audit is not read-only.** `worktree-audit.sh` walks every linked
