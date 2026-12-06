@@ -134,6 +134,20 @@ export async function readSnapshot(args: {
       };
     else if (pending !== null)
       ci = { ...base, kind: "ci-pending", failed: [], pending };
+    else if (
+      facts.mergeStateStatus === "BLOCKED" &&
+      facts.reviewDecision !== "REVIEW_REQUIRED" &&
+      facts.reviewDecision !== "CHANGES_REQUESTED" &&
+      merge.github.kind === "allowed" &&
+      merge.github.headRollupState === null
+    )
+      ci = {
+        ...base,
+        kind: "ci-github-blocked",
+        failed: [],
+        pending: [],
+        github: merge.github,
+      };
     else
       ci = {
         ...base,
@@ -172,11 +186,14 @@ function threadBlocker(row: T.PrSnapshot): T.MergeBlocker | null {
     ? null
     : { kind: "review-threads", pr: row.context, threads };
 }
-const ciBlocker = (row: T.PrSnapshot): T.MergeBlocker | null =>
-  row.kind === "open" &&
-  (row.ci.kind === "ci-failing" || row.ci.kind === "ci-github-rejected")
-    ? { kind: "failing-checks", pr: row.context, ci: row.ci }
-    : null;
+const ciBlocker = (row: T.PrSnapshot): T.MergeBlocker | null => {
+  if (row.kind !== "open") return null;
+  if (row.ci.kind === "ci-failing" || row.ci.kind === "ci-github-rejected")
+    return { kind: "failing-checks", pr: row.context, ci: row.ci };
+  if (row.ci.kind === "ci-github-blocked")
+    return { kind: "blocked-unknown", pr: row.context, ci: row.ci };
+  return null;
+};
 function gateReason(
   row: T.PrSnapshot,
   allowDraft: boolean
@@ -345,6 +362,8 @@ function blockerVerdict(
     case "review-threads":
       return stamp({ kind: "BLOCKER", terminal: true, exitCode: 3, blocker });
     case "failing-checks":
+      return stamp({ kind: "BLOCKER", terminal: true, exitCode: 4, blocker });
+    case "blocked-unknown":
       return stamp({ kind: "BLOCKER", terminal: true, exitCode: 4, blocker });
     case "merge-gate":
       return stamp({ kind: "BLOCKER", terminal: true, exitCode: 6, blocker });

@@ -75,6 +75,11 @@ def main(argv: list[str] | None = None) -> int:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     ap.add_argument("body", type=Path, help="PR description file ('-' for stdin)")
+    ap.add_argument(
+        "--all-boxes",
+        action="store_true",
+        help="check every checked box, not just the Verification section",
+    )
     args = ap.parse_args(argv)
 
     if str(args.body) == "-":
@@ -90,7 +95,7 @@ def main(argv: list[str] | None = None) -> int:
     # Evidence is only meaningful for the Verification section. Boxes elsewhere
     # (e.g. "Affected surface") are scope declarations, not claims backed by
     # pasted output, so requiring evidence for them would be noise.
-    verification_only = "--all-boxes" not in argv
+    verification_only = not args.all_boxes
 
 
     body_wo_comments = strip_html_comments(body)

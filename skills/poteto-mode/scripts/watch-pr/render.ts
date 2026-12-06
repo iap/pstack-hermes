@@ -13,6 +13,8 @@ function ciCell(row: T.PrSnapshot): string {
       return `❌ ${row.ci.failed.length} failed${row.ci.pending.length ? `, ${row.ci.pending.length} pending` : ""}${was}`;
     case "ci-github-rejected":
       return `❌ GitHub reports failing checks${was}`;
+    case "ci-github-blocked":
+      return `⛔ blocked (reason unknown)${was}`;
     default: {
       const exhaustive: never = row.ci;
       return exhaustive;
@@ -105,6 +107,14 @@ function renderBlocker(blocker: T.MergeBlocker | StatusQueryBlocker): string {
         ...details,
       ].join("\n");
     }
+    case "blocked-unknown":
+      return [
+        "BLOCKER: blocked-unknown",
+        `pr=${blocker.pr.number}`,
+        `mergeStateStatus=${blocker.ci.github.mergeStateStatus}`,
+        `headRollupState=${blocker.ci.github.headRollupState}`,
+        "action=check the GitHub merge block reason; this is not a failing check",
+      ].join("\n");
     case "merge-gate": {
       const action =
         blocker.reason === "closed-without-merge"

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CI scanner gate: assert the converted package holds its scanner-clean invariants.
+"""CI scanner gate: assert the package holds its scanner-clean invariants.
 
 Replaces the inline heredoc that used to live in ci.yml. Ban definitions live
 in bans.py — the single source of truth shared with tools/validate.py — and
@@ -36,7 +36,7 @@ def run(pkg: Path, vocab_only: bool = False) -> int:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--package", required=True, help="converted package dir (e.g. the repo root)")
+    ap.add_argument("--package", required=True, help="package dir (e.g. the repo root)")
     ap.add_argument(
         "--vocab-only",
         action="store_true",

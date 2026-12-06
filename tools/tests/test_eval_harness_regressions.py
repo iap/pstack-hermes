@@ -5,8 +5,13 @@ outcome a correct harness must produce. Run before the fixes to prove binding.
 """
 
 import importlib.util
+import os
+import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools" / "evals"))
@@ -23,6 +28,56 @@ def _load(name: str, rel: str):
 install_smoke = _load("install_smoke", "tools/evals/install_smoke.py")
 trajectory = _load("trajectory", "tools/evals/trajectory.py")
 run = _load("eval_run", "tools/evals/run.py")
+
+
+def _stub_runner():
+    proc = subprocess.CompletedProcess(args=[], returncode=0, stdout="ok", stderr="")
+    return SimpleNamespace(
+        run=lambda *args, **kwargs: proc,
+        TimeoutExpired=subprocess.TimeoutExpired,
+    )
+
+
+def test_malformed_process_gates_are_an_error_not_a_crash(monkeypatch):
+    """A malformed golden case must fail closed, never abort the sweep."""
+    monkeypatch.setattr(run, "subprocess", _stub_runner())
+    monkeypatch.setattr(run, "load_tool_calls", lambda *a, **k: [])
+    monkeypatch.setattr(run, "load_all_tool_calls", lambda *a, **k: [])
+    status, failures, _ = run.run_case(
+        {"id": "bad", "prompt": "x", "expect": {}, "process": {"gates": None}}
+    )
+    assert status == "error"
+    assert failures and "grade error" in failures[0]
+
+
+def test_invalid_must_not_match_regex_is_an_error_not_a_crash(monkeypatch):
+    monkeypatch.setattr(run, "subprocess", _stub_runner())
+    status, failures, _ = run.run_case(
+        {"id": "bad", "prompt": "x", "expect": {"must_not_match": ["("]}}
+    )
+    assert status == "error"
+    assert failures and "score error" in failures[0]
+
+
+def test_installed_commit_forwards_timeout(monkeypatch):
+    calls = []
+
+    class Proc:
+        returncode = 0
+        stdout = "abc\n"
+
+    monkeypatch.setattr(
+        install_smoke.subprocess,
+        "run",
+        lambda *args, **kwargs: (calls.append(kwargs), Proc())[1],
+    )
+    assert install_smoke.installed_commit(Path("x"), 7) == "abc"
+    assert calls[0]["timeout"] == 7
+
+
+@pytest.mark.skipif(os.name != "nt", reason="case folding is Windows-only")
+def test_norm_case_folds_paths_on_windows(tmp_path):
+    assert trajectory._norm("A.py", tmp_path) == trajectory._norm("a.py", tmp_path)
 
 
 def test_pin_refusal_does_not_match_unrelated_pin_words():

@@ -52,6 +52,13 @@ def test_boxes_outside_verification_need_no_evidence(tmp_path: Path) -> None:
     assert pr_checklist.main([str(body)]) == 0
 
 
+def test_all_boxes_checks_boxes_outside_verification(tmp_path: Path) -> None:
+    """--all-boxes extends evidence checks to scope-declaration boxes."""
+    body = _write(tmp_path, "## Affected surface\n- [x] tooling\n")
+    assert pr_checklist.main([str(body)]) == 0
+    assert pr_checklist.main(["--all-boxes", str(body)]) == 1
+
+
 def test_html_comment_placeholders_are_ignored(tmp_path: Path) -> None:
     body = _write(
         tmp_path,

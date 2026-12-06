@@ -245,6 +245,8 @@ def live_delegate(root: Path, active: Path, hermes: str, model: str) -> dict:
                             meta = json.loads(config or "{}")
                         except (TypeError, ValueError):
                             continue
+                        if not isinstance(meta, dict):
+                            continue
                         if meta.get("_delegate_from") == parent[0] and child_name:
                             child_model = child_name
                             break

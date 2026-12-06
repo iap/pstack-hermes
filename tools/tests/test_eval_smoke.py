@@ -55,6 +55,42 @@ def test_record_carries_tiers_host_and_model():
     assert record["summary"] == {"pass": 1, "fail": 0, "error": 0}
 
 
+class _Rows:
+    def __init__(self, rows):
+        self.rows = rows
+
+    def fetchone(self):
+        return self.rows[0] if self.rows else None
+
+    def fetchall(self):
+        return self.rows
+
+
+class _SessionDb:
+    def execute(self, sql):
+        if "source='oneshot'" in sql:
+            return _Rows([("parent-1",)])
+        return _Rows([("child-model", "[]")])
+
+    def close(self):
+        pass
+
+
+def test_live_delegate_tolerates_non_object_session_config(monkeypatch):
+    """A JSON list/str in model_config is valid JSON but not metadata; skip it."""
+    proc = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
+    monkeypatch.setattr(smoke.subprocess, "run", lambda *a, **k: proc)
+    monkeypatch.setattr(
+        smoke.run,
+        "seed_home",
+        lambda home, active, **kwargs: (home / "state.db").write_text(""),
+    )
+    monkeypatch.setattr(smoke.sqlite3, "connect", lambda *a, **k: _SessionDb())
+    check = smoke.live_delegate(Path("root"), Path("active"), "hermes", "model")
+    assert check["name"] == "delegate"
+    assert check["status"] == "fail"
+
+
 def test_seed_home_check_detects_baseline_contamination(tmp_path):
     active = tmp_path / "active"
     active.mkdir()

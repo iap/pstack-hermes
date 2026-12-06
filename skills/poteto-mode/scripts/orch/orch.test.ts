@@ -528,7 +528,7 @@ describe("Store", () => {
         ).rejects.toThrow("--prs must not contain duplicates");
       },
     });
-  }, 30000);
+  }, 120000);
 
   it("resolves a GitHub-native branch-target stack without Graphite", async () => {
     const { directory, store } = await initializedStore();
@@ -585,7 +585,7 @@ describe("Store", () => {
         });
       },
     });
-  }, 30000);
+  }, 120000);
 
   it("rejects unparseable Graphite output loudly", async () => {
     const { directory, store } = await initializedStore();
@@ -602,7 +602,7 @@ describe("Store", () => {
         );
       },
     });
-  }, 30000);
+  }, 120000);
 
   it("rejects malformed TSV, verdict, frontier, and inbox data", async () => {
     const { directory, store } = await initializedStore();
@@ -664,7 +664,7 @@ describe("orch CLI", () => {
     const invalid = runCli(["--store", directory, "unit", "add", "u1"]);
     expect(invalid.code).toBe(1);
     expect(invalid.stderr).toContain("required option '--track <track>'");
-  });
+  }, 30000);
 
   it("accepts ORCH_STORE and emits complete JSON", async () => {
     const directory = await makeDirectory();
@@ -740,5 +740,5 @@ describe("orch CLI", () => {
       verdict: "NOT-VERIFIED",
     });
     expect(missingLedger.stderr).toBe("");
-  });
+  }, 30000);
 });

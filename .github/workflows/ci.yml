@@ -142,6 +142,12 @@ jobs:
         with:
           enable-cache: true
 
+      # --frozen neither updates nor checks the lock, so a manifest edit
+      # without a regenerated lock would pass CI but fail the documented
+      # local gate (AGENTS.md Verify block). Check it explicitly.
+      - name: uv.lock matches pyproject.toml
+        run: uv lock --check
+
       # Cheapest first: a grep over four files, then the workflow linter,
       # then the composite-action shell gate (actionlint does not descend
       # into .github/actions - see tools/check_action_shell.py).
@@ -201,7 +207,7 @@ jobs:
 
       - name: Typecheck (poteto-mode scripts)
         working-directory: skills/poteto-mode/scripts
-        run: bunx tsc --project watch-pr/tsconfig.json --noEmit --strict
+        run: bun run typecheck
 
   pr-checklist:
     # Advisory: reports whether the PR's machine-checkable claims hold. It never

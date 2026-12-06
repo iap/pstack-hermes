@@ -307,7 +307,7 @@ def check(
         if cache_key not in resolved:
             try:
                 resolved[cache_key] = declared_inputs(root, uses, fetch)
-            except (ValueError, urllib.error.URLError, OSError) as exc:
+            except (ValueError, yaml.YAMLError, urllib.error.URLError, OSError) as exc:
                 report.append(f"error: {rel} step[{index}]: cannot resolve {uses}: {exc}")
                 resolved[cache_key] = False  # sentinel: unresolved
                 tool_errors += 1

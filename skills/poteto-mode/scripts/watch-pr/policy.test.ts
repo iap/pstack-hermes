@@ -12,6 +12,7 @@ import {
   runQueued,
   selectTierMajorStackDecision,
 } from "./policy.ts";
+import { renderStatusTable } from "./render.ts";
 import {
   fakeReader,
   failedCheck,
@@ -53,6 +54,7 @@ describe("readiness truth table", () => {
       ["BLOCKED", "FAILURE", "refused"],
       ["BLOCKED", "ERROR", "refused"],
       ["BLOCKED", "PENDING", "allowed"],
+      ["BLOCKED", null, "allowed"],
       ["UNSTABLE", "FAILURE", "allowed"],
       ["UNKNOWN", "ERROR", "allowed"],
       ["UNKNOWN", "EXPECTED", "allowed"],
@@ -69,10 +71,82 @@ describe("readiness truth table", () => {
     }
   });
 
+  it("waits for approval on a blocked PR with a null rollup and a passing check", async () => {
+    const reader = fakeReader({
+      facts: {
+        mergeStateStatus: "BLOCKED",
+        reviewDecision: "REVIEW_REQUIRED",
+      },
+      fastPath: { kind: "checks", checks: [passingCheck()] },
+      commitRollups: [{ oid: "other", state: "SUCCESS" }],
+    });
+    const snapshot = await readSnapshot({
+      reader,
+      context: context(1),
+      pendingHistory: "include",
+      allowDraft: false,
+    });
+    expect(snapshot.kind).toBe("open");
+    if (snapshot.kind !== "open") throw new Error("expected open snapshot");
+    expect(snapshot.ci.kind).toBe("ci-clean");
+    expect(classifyPr(snapshot)).toMatchObject({
+      kind: "waiting",
+      reason: { kind: "approval-required" },
+    });
+    expect(renderStatusTable([snapshot] as const)).toContain(
+      "⏳ approval required"
+    );
+  });
+
+  it("blocks with a distinct non-failing outcome when BLOCKED has no check or review data", async () => {
+    const reader = fakeReader({
+      facts: { mergeStateStatus: "BLOCKED" },
+      fastPath: { kind: "checks", checks: [passingCheck()] },
+      commitRollups: [{ oid: "other", state: "SUCCESS" }],
+    });
+    const snapshot = await readSnapshot({
+      reader,
+      context: context(1),
+      pendingHistory: "include",
+      allowDraft: false,
+    });
+    expect(snapshot.kind).toBe("open");
+    if (snapshot.kind !== "open") throw new Error("expected open snapshot");
+    expect(snapshot.ci.kind).toBe("ci-github-blocked");
+    expect(classifyPr(snapshot)).toMatchObject({
+      kind: "blocker",
+      blocker: { kind: "blocked-unknown" },
+    });
+    expect(renderStatusTable([snapshot] as const)).toContain(
+      "blocked (reason unknown)"
+    );
+  });
+
   it("turns a clean visible list plus GitHub refusal into an explicit CI blocker", async () => {
     const reader = fakeReader({
       facts: { mergeStateStatus: "BLOCKED" },
       fastPath: { kind: "checks", checks: [passingCheck()] },
+      commitRollups: [{ oid: "head", state: "FAILURE" }],
+    });
+    const snapshot = await readSnapshot({
+      reader,
+      context: context(1),
+      pendingHistory: "include",
+      allowDraft: false,
+    });
+    expect(snapshot.kind).toBe("open");
+    if (snapshot.kind !== "open") throw new Error("expected open snapshot");
+    expect(snapshot.ci.kind).toBe("ci-github-rejected");
+    expect(classifyPr(snapshot)).toMatchObject({
+      kind: "blocker",
+      blocker: { kind: "failing-checks" },
+    });
+  });
+
+  it("reports a failed head rollup even when a visible check is pending", async () => {
+    const reader = fakeReader({
+      facts: { mergeStateStatus: "BLOCKED" },
+      fastPath: { kind: "checks", checks: [pendingCheck()] },
       commitRollups: [{ oid: "head", state: "FAILURE" }],
     });
     const snapshot = await readSnapshot({

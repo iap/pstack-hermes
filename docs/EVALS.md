@@ -148,6 +148,12 @@ working. The case now seeds a `fixtures` map into the temp project and uses a
 (`files_changed`, `file_contains`) instead of demanding `poteto-mode`,
 `delegate`, `plan`, or `verify` in the final reply.
 
+The runner's `--timeout` (default 1200 s) is the per-case runner budget;
+`--preflight-timeout` (60 s) and `--session-probe-timeout` (180 s) bound the two
+host checks that run before it. Sweep records carry `child_model`,
+`child_provider` and `child_route` evidence from the session DB as reporting
+metadata, not as a gate verdict.
+
 With the fixture, the skill arm needs more than 420 s; at `--timeout 1200` one
 run passed `no_banned_tool` with a real `delegate_task` call, but it claimed
 tests passed without running one and left `payments.ts` unchanged. A later
