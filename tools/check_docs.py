@@ -60,9 +60,8 @@ PATH_CELL_RE = re.compile(r"^\|\s*(?P<paths>(?:`[^`]+`[,\s]*)+)\|\s*(?P<kind>[^|
 BACKTICK_PATH_RE = re.compile(r"`([^`]+)`")
 WORKFLOW_TOKEN_RE = re.compile(r"`([A-Za-z0-9_.-]+\.ya?ml)`")
 STALE_PATH_RE = re.compile(
-    r"(?<![\w./-])pstack/(?:skills|config|assets|agents|docs|patches)/"
+    r"(?<![\w./-])pstack/(?:skills|config|assets|agents|docs)/"
     r"|pstack/(?:plugin\.json|README\.md|\.gitattributes)"
-    r"|pstack/\.build-provenance"
     r"|\$PWD/pstack"
     r"|pwd\)/pstack"
 )
@@ -92,7 +91,6 @@ LEGACY_NAME_CONTINUATIONS = frozenset(
 )
 BARE_PACKAGE_RE = re.compile(r"(?<![\w./-])pstack/(?=\s|$|`)")
 CONTRACT_DOCS = frozenset({"AGENTS.md", "CONTRIBUTING.md"})
-LAYOUT_GENERATED_EXEMPT = frozenset({"plugin.yaml"})
 ZIP_SOURCE_RE = re.compile(r'zip -r pstack-"\$\{TAG_NAME\}"\.zip (?P<paths>[^;]+)')
 STAGE_DOC = "docs/agent/convert-adapt.md"
 PR_TEMPLATE = ".github/PULL_REQUEST_TEMPLATE.md"
@@ -248,9 +246,7 @@ def check_layout_manifest(root: Path = ROOT) -> list[str]:
                 problems.append(
                     f"docs/agent/layout.md: {path} listed hand-written but .gitattributes marks it generated"
                 )
-    for marker in sorted(
-        m for m in markers if m.rstrip("/") not in LAYOUT_GENERATED_EXEMPT
-    ):
+    for marker in sorted(markers):
         bare = marker.rstrip("/")
         if not any(
             path.rstrip("/") == bare or path.rstrip("/").startswith(f"{bare}/")

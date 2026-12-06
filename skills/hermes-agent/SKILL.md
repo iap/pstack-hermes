@@ -2,7 +2,7 @@
 name: hermes-agent
 description: >-
   Use when the user types `subagent` or `agent swarm`, a message uses Cursor
-  terms (delegate via delegate_task, clarify, hermes cron, goal.md, /goals,
+  terms (delegate via delegate_task, clarify, hermes cron, goal.md, /goal,
   skill_manage), or the Hermes host looks broken (gateway down, TUI slow, MCP
   not loading, commands not firing). Consolidated harness skill: vocabulary
   redirect plus troubleshooting hand-off to hermes-guide.
@@ -25,8 +25,8 @@ for the rest of the turn:
 - Questions to the user: `clarify`.
 - History: `session_search`.
 - Recurring wake: `hermes cron`.
-- Goals: `goal.md` in the agent store, or the `/goals` command — never an
-  armed Cursor goal.
+- Goals: `goal.md` in the agent store, or the `/goal` command (with
+  `/subgoal` for extra criteria) — never an armed Cursor goal.
 - Bot control surface: `hermesbot`.
 - Skill creation: `skill_manage` on local/tap skills only; never point it at
   stock plugin skills.
@@ -38,7 +38,7 @@ for the rest of the turn:
 
 Tool names: `search_files` for glob/grep-style searches, `read_file` for reads.
 
-If the user types `subagent` or `agent swarm` for delegating, redirect to `delegate_task` (or the **swarm** skill for fan-out).
+If the user types `subagent` or `agent swarm` for delegating, redirect to `delegate_task` (or the **swarm** skill for fan-out: `/swarm` when the skills dir is in `skills.external_dirs`, else `skill_view` id `agent-plugin-pstack-<digest>:swarm`). `<digest>` is the first 8 hex digits of the sha256 of the plugin key; both the `pstack` slug and `<digest>` follow the plugin key (normally the install directory name), so use the registered namespace if the directory is renamed.
 
 Vocabulary bans are reverted: `DELEGATION_VOCAB_BANS` and
 `TRANSCRIPT_VOCAB_BANS` in `tools/bans.py` are empty, so the scanner gate no

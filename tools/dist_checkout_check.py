@@ -102,7 +102,6 @@ SOURCE_TREE_PATHS = (
     "assets",
     "README.md",
     "LICENSE",
-    ".build-provenance.txt",
 )
 
 

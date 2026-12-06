@@ -26,12 +26,17 @@ import sys
 from pathlib import Path
 
 CHECKED_BOX_RE = re.compile(r"^\s*[-*]\s*\[x\]\s*(.+?)\s*$", re.MULTILINE | re.IGNORECASE)
+ANY_BOX_RE = re.compile(r"^\s*[-*]\s*\[[ xX]\]")
 # Evidence is either an explicit "Evidence:" label or a fenced code block
 # (which is what .github/PULL_REQUEST_TEMPLATE.md actually asks for).
 EVIDENCE_HINT_RE = re.compile(r"evidence\s*:|^\s*```", re.IGNORECASE | re.MULTILINE)
 
 
-PLACEHOLDER_RE = re.compile(r"<[^>]*>|\b(your|fill|todo|tbd)\b", re.IGNORECASE)
+# Only the template's own evidence placeholders are contradictions; generic
+# angle brackets in pasted output (e.g. `<generics>`) are not.
+TEMPLATE_PLACEHOLDER_RE = re.compile(
+    r"<(?:output|git status --porcelain output)(?:>|,)", re.IGNORECASE
+)
 
 
 def strip_html_comments(body: str) -> str:
@@ -52,17 +57,21 @@ def check_box_evidence(body: str) -> list[str]:
             continue
         # Scan forward until the next checkbox or heading: that window is this
         # box's own evidence slot. If it ends without an evidence marker (or at
-        # the next checkbox/heading immediately), the box is bare.
-        found = False
+        # the next checkbox/heading immediately), the box is bare. A pasted
+        # template placeholder is not evidence either.
+        window: list[str] = []
         for follow in lines[i + 1 :]:
-            if CHECKED_BOX_RE.match(follow) or follow.strip().startswith("#"):
+            if ANY_BOX_RE.match(follow) or follow.strip().startswith("#"):
                 break
-            if EVIDENCE_HINT_RE.search(follow):
-                found = True
-                break
-        if not found:
+            window.append(follow)
+        if not any(EVIDENCE_HINT_RE.search(follow) for follow in window):
             problems.append(
                 f"checked box has no evidence pasted: {m.group(1)[:70]!r}"
+            )
+        elif any(TEMPLATE_PLACEHOLDER_RE.search(follow) for follow in window):
+            problems.append(
+                "checked box still contains the template placeholder: "
+                f"{m.group(1)[:70]!r}"
             )
     return problems
 

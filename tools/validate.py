@@ -37,7 +37,6 @@ DEFAULT_PACKAGE = REPO_ROOT
 
 sys.path.insert(0, str(SCRIPT_DIR))
 from bans import (  # noqa: E402
-    DELEGATION_VOCAB_BANS,
     find_violations,
     is_generated_dependency_path,
     is_package_path,
@@ -112,7 +111,7 @@ def expected_principles(pkg: Path) -> int:
 LOADER_WHITELIST = {"$schema", "name", "version", "description", "author", "homepage",
                     "repository", "license", "keywords", "extensions"}
 # Filenames the encoding check touches even without a text suffix (dotfiles carry none).
-TEXT_NAMES = {".gitignore", ".build-provenance.txt"}
+TEXT_NAMES = {".gitignore"}
 
 # Repo-owned text surfaces that are not installed package content. The package
 # predicate excludes them, which left the AGENTS.md encoding contract unenforced
@@ -136,8 +135,8 @@ def tracked_files(root: Path) -> set[str] | None:
     """Repo-relative POSIX paths Git tracks, or None outside a Git checkout.
 
     The widened encoding/conflict checks must judge the repository, not whatever
-    an editor or an agent left on disk: an ignored session plan under
-    docs/superpowers/ or an untracked scratch file must not fail CI.
+    an editor or an agent left on disk: an ignored session plan or an
+    untracked scratch file must not fail CI.
     """
     try:
         proc = subprocess.run(
@@ -509,18 +508,10 @@ def check_phase1(pkg: Path, rep: Report) -> None:
             rep.ok("F10-F12: worktree-audit.sh portable (stat_mtime/date_epoch, full-path awk)")
 
 
-    # Phase-2A: delegation translation must be complete
-    # (DELEGATION_VOCAB_BANS is the canonical set, imported from bans.py)
-    stragglers = []
-    for p in (pkg / "skills").rglob("*.md"):
-        t = p.read_text(encoding="utf-8", errors="replace")
-        for tok in DELEGATION_VOCAB_BANS:
-            if tok in t:
-                stragglers.append(f"{p.relative_to(pkg)}:{tok}")
-    if stragglers:
-        rep.fail(f"Phase-2A: Cursor delegation tokens remain: {stragglers}")
-    else:
-        rep.ok("Phase-2A: no Cursor delegation tokens in any skill")
+    # Phase-2A: poteto-mode must route delegation through delegate_task.
+    # The DELEGATION_VOCAB_BANS token scan that used to live here is empty
+    # (reverted; see docs/hermes-vocabulary.md), so only the phrasing check
+    # remains.
     pm = pkg / "skills" / "poteto-mode" / "SKILL.md"
     if not pm.is_file():
         rep.fail("Phase-2A: poteto-mode/SKILL.md missing")
@@ -632,8 +623,7 @@ def check_conflict_markers(pkg: Path, rep: Report, tracked: set[str] | None = No
     if bad:
         rep.fail(f"conflict markers present in generated output: {bad}")
     else:
-        rep.ok("no VCS conflict markers in package")
-        rep.ok("conflict markers: none in any package file")
+        rep.ok("conflict markers: none in package or tooling files")
 
 
 def check_hermes_adaptation_contract(pkg: Path, rep: Report) -> None:

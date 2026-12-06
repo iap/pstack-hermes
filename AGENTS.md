@@ -46,10 +46,11 @@ Everything below follows from that rule.
 - Keep hermes primitives as-is — `delegate_task`, `clarify`, `session_search`,
   `hermes cron`, `hermesbot`. Do not substitute Cursor terms for them. Single
   mapping home: [docs/hermes-vocabulary.md](docs/hermes-vocabulary.md) (issue
-  #157). `tools/bans.py` `DELEGATION_VOCAB_BANS` enforces the delegation
-  vocabulary on package surfaces; `HERMES_ADAPTATION_BANS` in `tools/validate.py`
-  covers separate Markdown-only adaptation checks under `skills/`. The rule
-  also covers prose and paths the gates do not scan.
+  #157). The `DELEGATION_VOCAB_BANS` / `TRANSCRIPT_VOCAB_BANS` lists in
+  `tools/bans.py` are intentionally empty (reverted), so
+  `scanner_gate.py --vocab-only` is a no-op; `HERMES_ADAPTATION_BANS` in
+  `tools/validate.py` still covers separate Markdown-only adaptation checks
+  under `skills/`. The rule also covers prose and paths the gates do not scan.
 - Point hermes `skill_manage`, `/learn`, or background learning at **stock**
   plugin skills. Personal procedure → local skills, skill tap, or a fork.
 - Implement GitLab (`glab`).
@@ -123,9 +124,8 @@ bun run typecheck   # deps + tsc for both watch-pr and orch/bootstrap projects
 | `skills/poteto-mode/scripts/package.json`, `skills/poteto-mode/scripts/bun.lock`, `skills/poteto-mode/scripts/` | hand-written tooling (`@iap/poteto-mode-tools`) |
 | `docs/`, `AGENTS.md`, `CONTRIBUTING.md`, `SECURITY.md`, `CHANGELOG.md`, `NOTICE.md` | hand-written docs |
 | `.github/` | hand-written CI; action pins are bumped by dependabot, not by hand |
-| `patches/` | historical reference only ([docs/PATCHES.md](docs/PATCHES.md)) |
 | `plugin.json`, `skills/`, `config/`, `assets/`, `README.md`, `LICENSE` | hand-written package source — edit directly |
-| `.venv/`, `.pytest-tmp/`, `.validate-data/`, `pstack.tmp-build/` | local scratch; never commit |
+| `.venv/`, `.pytest-tmp/`, `.validate-data/` | local scratch; never commit |
 
 <!-- coderabbit-ai-generated:v1 -->
 ## Bot review findings

@@ -14,8 +14,8 @@ description: >-
 
 # PERMISSIONS: a composite action cannot declare `permissions:` - that is a
 # workflow/job-level concept. Callers must grant `issues: write` (the drift
-# watchers already do) and set `GH_TOKEN: ${{ github.token }}` is NOT needed;
-# this action reads `github.token` directly.
+# watchers already do). This action supplies GH_TOKEN from github.token, so
+# callers do not need to set it.
 
 inputs:
   title:

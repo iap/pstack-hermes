@@ -97,10 +97,11 @@ and run after the agent finishes, so edits to the tests cannot weaken the case.
 
 ## Known limitation: oneshot cwd
 
-`hermes -z` does not seed a working directory (the fix is archived in
-`patches/archive/README.md`, not applied). Prompts that create or edit files
-must pass **absolute paths**; relative paths may resolve against the wrong
-directory. The runner sets the process cwd, which is not the same thing.
+`hermes -z` does not seed a working directory (the fix was archived and
+retired with the standalone refactor, not applied). Prompts that create or
+edit files must pass **absolute paths**; relative paths may resolve against
+the wrong directory. The runner sets the process cwd, which is not the same
+thing.
 
 ## Optional process gates
 

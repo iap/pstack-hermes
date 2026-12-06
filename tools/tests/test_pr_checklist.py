@@ -81,3 +81,56 @@ def test_shipped_template_passes_its_own_validator() -> None:
     if not template.is_file():  # pragma: no cover - template always ships
         pytest.skip("template not present")
     assert pr_checklist.main([str(template)]) == 0
+
+
+def test_template_placeholder_is_not_evidence(tmp_path: Path) -> None:
+    body = _write(
+        tmp_path,
+        "## Verification\n- [x] `pytest -q`\n      ```\n      <output>\n      ```\n",
+    )
+    assert pr_checklist.main([str(body)]) == 1
+
+
+def test_git_status_placeholder_is_not_evidence(tmp_path: Path) -> None:
+    body = _write(
+        tmp_path,
+        "## Verification\n- [x] package validated\n      ```\n"
+        '      <git status --porcelain output, or "n/a - no package change">\n'
+        "      ```\n",
+    )
+    assert pr_checklist.main([str(body)]) == 1
+
+
+def test_unrelated_angle_brackets_are_evidence(tmp_path: Path) -> None:
+    body = _write(
+        tmp_path,
+        "## Verification\n- [x] `pytest -q`\n      ```\n      <generics> passed\n      ```\n",
+    )
+    assert pr_checklist.main([str(body)]) == 0
+
+
+def test_output_file_is_not_a_template_placeholder(tmp_path: Path) -> None:
+    body = _write(
+        tmp_path,
+        "## Verification\n- [x] `pytest -q`\n      ```\n"
+        "      Validation of <output-file> passed\n      ```\n",
+    )
+    assert pr_checklist.main([str(body)]) == 0
+
+
+def test_unchecked_box_placeholder_does_not_taint_previous_checked_box(
+    tmp_path: Path,
+) -> None:
+    body = _write(
+        tmp_path,
+        "## Verification\n"
+        "- [x] `ruff`\n"
+        "      ```\n"
+        "      All checks passed!\n"
+        "      ```\n"
+        "- [ ] `pytest`\n"
+        "      ```\n"
+        "      <output>\n"
+        "      ```\n",
+    )
+    assert pr_checklist.main([str(body)]) == 0
