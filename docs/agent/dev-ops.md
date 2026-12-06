@@ -95,6 +95,32 @@ Stop spawning when the remaining work is one file or one command.
   Out-of-scope or foreign findings become an issue or a separate PR, not an
   edit in this diff.
 
+### Multiple agents on one repository
+
+Two agents can work this repository at once from different devices, OSes, or
+worktrees, and both run as the same GitHub account. Coordinate through the
+issue, not through refs.
+
+- **Claim first.** Before starting, check the issue's assignees, open PRs and
+  recent comments. Post one claim comment naming the branch/PR and the machine
+  or agent, then start. If it is already claimed, take another issue or ask the
+  user.
+- **One owner per branch and PR.** Only the owner pushes (force or not), edits
+  the PR body, replies to review threads, or merges. Hand off with an explicit
+  comment plus user confirmation.
+- **One bot-review PR at a time.** Qodo/CodeRabbit capacity is repository-wide:
+  before requesting a review, check every open PR's bot check, and never
+  request one on a PR you do not own. When a check is `skipping` for quota,
+  park and record the window ([bot-reviews.md](bot-reviews.md)).
+- **Shared trunk.** Fetch before you branch or rebase, and never merge or
+  rebase trunk into another agent's PR. Leave `master` fast-forwardable for the
+  next `git pull --ff-only`.
+- **One owner per stack.** `gt` restacks rewrite shared branches: only the
+  stack owner runs `gt` restack/submit, and independent issues do not stack at
+  all - a single branch is the default.
+- **Different environments.** Agents may run different OSes: never assume
+  paths, `bash`, or line endings ([portable-defaults.md](portable-defaults.md)).
+
 ## Verify
 
 ```sh

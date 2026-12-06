@@ -32,6 +32,9 @@ Everything below follows from that rule.
   clean, reset, or discard dirty/staged/untracked files, other branches, or
   other worktrees you did not create. Report what you found and work around it.
   Details: [docs/agent/dev-ops.md](docs/agent/dev-ops.md).
+- **Claim before you start; one owner per PR.** Post a claim on the issue, keep
+  one bot-review PR in flight across devices, and never push to, retarget, or
+  merge another agent's PR. Details: [docs/agent/dev-ops.md](docs/agent/dev-ops.md).
 
 ## Do not
 
