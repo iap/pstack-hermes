@@ -85,6 +85,8 @@ class FakeRunner:
                 if isinstance(result, list):
                     return result.pop(0)
                 return result
+        if key.startswith("git remote get-url"):
+            return _proc(0, f"https://github.com/{REPO}.git\n", "")
         return _proc(0, "", "")
 
 
@@ -288,6 +290,43 @@ def test_identity_accepts_rest_and_gh_bot_logins():
     assert not dependabot_batch._identity_ok(_original(author="app/human"), REPO)
 
 
+def test_repo_from_remote_parses_github_urls():
+    assert dependabot_batch._repo_from_remote(f"https://github.com/{REPO}.git") == REPO
+    assert dependabot_batch._repo_from_remote(f"git@github.com:{REPO}.git") == REPO
+    assert dependabot_batch._repo_from_remote(f"ssh://git@github.com/{REPO}") == REPO
+    assert dependabot_batch._repo_from_remote("https://example.com/x/y.git") == ""
+
+
+def test_prepare_refuses_a_mismatched_origin_remote(capsys):
+    ndjson = "\n".join(json.dumps(row) for row in RAW)
+    runner = FakeRunner(
+        [
+            ("gh api --paginate", _proc(0, ndjson, "")),
+            ("git status --porcelain", _proc(0, "", "")),
+            (
+                "git remote get-url origin",
+                _proc(0, "https://github.com/other/repo.git\n", ""),
+            ),
+        ]
+    )
+    args = SimpleNamespace(
+        repo=REPO, root=Path("."), date="2026-12-08", base="master",
+        branch="", push=False, create_pr=False, skip_gates=False,
+    )
+    assert dependabot_batch.cmd_prepare(args, runner) == 2
+    assert "origin does not match" in capsys.readouterr().err
+    assert not any("git fetch origin --prune" in " ".join(c) for c in runner.calls)
+
+
+def test_main_reports_a_missing_executable(monkeypatch, capsys):
+    def boom(args):
+        raise FileNotFoundError("gh")
+
+    monkeypatch.setattr(dependabot_batch, "cmd_plan", boom)
+    assert dependabot_batch.main(["plan"]) == 2
+    assert "cannot run" in capsys.readouterr().err
+
+
 def test_close_reopens_when_the_head_moves_during_close(capsys):
     batch = {"body": BATCH_BODY, "state": "MERGED", "mergedAt": "2026-12-08"}
     moved = "f" * 40
@@ -308,6 +347,25 @@ def test_close_reopens_when_the_head_moves_during_close(capsys):
     assert any("gh pr reopen 267" in line for line in joined)
     assert not any("--delete" in line for line in joined)
     assert "reopened" in capsys.readouterr().err
+
+
+def test_close_reports_an_unverifiable_head_after_close(capsys):
+    batch = {"body": BATCH_BODY, "state": "MERGED", "mergedAt": "2026-12-08"}
+    runner = FakeRunner(
+        [
+            (
+                f"gh pr view 300 --repo {REPO} --json body,state,mergedAt",
+                _proc(0, json.dumps(batch), ""),
+            ),
+            (_view_prefix(), _proc(0, json.dumps(_original()), "")),
+            (f"gh pr close 267 --repo {REPO}", _proc(0, "", "")),
+            (_head_prefix(), _proc(1, "", "boom")),
+        ]
+    )
+    assert dependabot_batch.cmd_close(_close_args(batch_pr=300), runner) == 1
+    joined = [" ".join(call) for call in runner.calls]
+    assert not any("--delete" in line for line in joined)
+    assert "could not verify" in capsys.readouterr().err
 
 
 def test_close_reports_a_failed_delete_for_an_already_closed_pr(capsys):

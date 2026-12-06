@@ -258,6 +258,41 @@ def _expect(proc: subprocess.CompletedProcess, what: str) -> None:
         raise RuntimeError(f"{what} failed: {detail[:500]}")
 
 
+GITHUB_REMOTE_RE = re.compile(
+    r"github\.com[:/](?P<repo>[^/]+/[^/]+?)(?:\.git)?/?$", re.IGNORECASE
+)
+
+
+def _repo_from_remote(url: str) -> str:
+    """Extract owner/name from a GitHub HTTPS or SSH remote URL."""
+    match = GITHUB_REMOTE_RE.search(url.strip())
+    return match.group("repo") if match else ""
+
+
+def _require_origin_repo(root: Path, repo: str, runner) -> None:
+    """Refuse to mutate a checkout whose `origin` is not `--repo`.
+
+    `--root` can point at a fork while `--repo` names upstream; deleting the
+    branch from the fork's origin would report success and leave upstream's
+    branch in place.
+    """
+    urls = {}
+    for extra in ([], ["--push"]):
+        proc = runner(["git", "remote", "get-url", *extra, "origin"], root)
+        if proc.returncode != 0:
+            raise RuntimeError(f"cannot read origin remote: {(proc.stderr or '').strip()[:300]}")
+        urls["push" if extra else "fetch"] = proc.stdout.strip()
+    expected = repo.casefold()
+    if (
+        _repo_from_remote(urls["fetch"]).casefold() != expected
+        or _repo_from_remote(urls["push"]).casefold() != expected
+    ):
+        raise RuntimeError(
+            f"origin does not match --repo {repo} "
+            f"(fetch={urls['fetch'] or '?'}, push={urls['push'] or '?'})"
+        )
+
+
 def fetch_open_prs(repo: str, runner=run, base: str = "") -> list[dict]:
     """Page through open PRs, keeping origin-hosted Dependabot ones.
 
@@ -392,6 +427,12 @@ def cmd_prepare(args, runner=run) -> int:
     if dirty.stdout.strip():
         print("dependabot-batch: working tree is dirty; commit or stash first", file=sys.stderr)
         return 1
+
+    try:
+        _require_origin_repo(root, args.repo, runner)
+    except RuntimeError as exc:
+        print(f"dependabot-batch: {exc}", file=sys.stderr)
+        return 2
 
     branch = args.branch or batch_branch(args.date)
     try:
@@ -608,6 +649,12 @@ def cmd_close(args, runner=run) -> int:
         print("dependabot-batch: no superseded PR numbers found", file=sys.stderr)
         return 1
 
+    try:
+        _require_origin_repo(root, args.repo, runner)
+    except RuntimeError as exc:
+        print(f"dependabot-batch: {exc}", file=sys.stderr)
+        return 2
+
     failures = 0
     for number in numbers:
         view = runner(
@@ -666,7 +713,15 @@ def cmd_close(args, runner=run) -> int:
                     after_oid = str(json.loads(after.stdout).get("headRefOid") or "")
                 except json.JSONDecodeError:
                     after_oid = ""
-            if want and after_oid and after_oid != want:
+            if not after_oid:
+                print(
+                    f"dependabot-batch: closed #{number} but could not verify its head; "
+                    "branch left in place - reopen or retry manually",
+                    file=sys.stderr,
+                )
+                failures += 1
+                continue
+            if want and after_oid != want:
                 reopened = runner(
                     ["gh", "pr", "reopen", str(number), "--repo", args.repo], root
                 )
@@ -734,11 +789,15 @@ def main(argv: list[str] | None = None) -> int:
 
     args = ap.parse_args(argv)
     args.root = args.root.resolve()
-    if args.cmd == "plan":
-        return cmd_plan(args)
-    if args.cmd == "prepare":
-        return cmd_prepare(args)
-    return cmd_close(args)
+    try:
+        if args.cmd == "plan":
+            return cmd_plan(args)
+        if args.cmd == "prepare":
+            return cmd_prepare(args)
+        return cmd_close(args)
+    except OSError as exc:
+        print(f"dependabot-batch: cannot run: {exc}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":
