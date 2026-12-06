@@ -84,9 +84,6 @@ jobs:
             skills/
             config/
             assets/
-            skills/poteto-mode/scripts/package.json
-            skills/poteto-mode/scripts/bun.lock
-            skills/poteto-mode/scripts/
           include-hidden-files: true
           # Short retention: verify-determinism consumes these within minutes;
           # the artifact is a debugging aid, not a release artifact.

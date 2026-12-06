@@ -81,3 +81,29 @@ def test_shipped_template_passes_its_own_validator() -> None:
     if not template.is_file():  # pragma: no cover - template always ships
         pytest.skip("template not present")
     assert pr_checklist.main([str(template)]) == 0
+
+
+def test_template_placeholder_is_not_evidence(tmp_path: Path) -> None:
+    body = _write(
+        tmp_path,
+        "## Verification\n- [x] `pytest -q`\n      ```\n      <output>\n      ```\n",
+    )
+    assert pr_checklist.main([str(body)]) == 1
+
+
+def test_git_status_placeholder_is_not_evidence(tmp_path: Path) -> None:
+    body = _write(
+        tmp_path,
+        "## Verification\n- [x] package validated\n      ```\n"
+        '      <git status --porcelain output, or "n/a - no package change">\n'
+        "      ```\n",
+    )
+    assert pr_checklist.main([str(body)]) == 1
+
+
+def test_unrelated_angle_brackets_are_evidence(tmp_path: Path) -> None:
+    body = _write(
+        tmp_path,
+        "## Verification\n- [x] `pytest -q`\n      ```\n      <generics> passed\n      ```\n",
+    )
+    assert pr_checklist.main([str(body)]) == 0

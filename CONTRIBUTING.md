@@ -306,8 +306,8 @@ its body like any other source change. A weekly
 [model-drift-watch](.github/workflows/model-drift-watch.yml) re-verifies
 every configured model slug against the provider catalog
 (`tools/slug_drift.py`). PRs are
-auto-labeled by path (labels are created once via the `labels-bootstrap`
-workflow after the repo goes public).
+auto-labeled by path (the palette is create-or-updated via the
+`labels-bootstrap` workflow after creating the repo or changing colors).
 
 ## Issue reports
 
