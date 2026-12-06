@@ -21,20 +21,19 @@ pstack picks a model per role. Three layers, highest precedence first:
 3. **The method text** — skills name a panel role line, not a concrete
    model. With no panel or role line they omit `model` and run on the
    effective delegation model (`delegation.model` from `config.yaml` when set,
-   otherwise the parent chat model). The upstream Cursor-family names (`grok-4.7-xhigh-fast`,
-   `claude-opus-5-5-max`, `gpt-5.6-sol-max`) survive only as effort-tier
+   otherwise the parent chat model). The upstream Cursor-family names (`claude-opus-5-5-xhigh-fast`,
+   `claude-fable-5-2-high`, `gemini-4-neon-xhigh`) survive only as effort-tier
    examples in `setup-pstack`; the mapping below is the shipped panel's provenance.
 
 ## Upstream name → hermes-side default
 
 | Upstream name in the method text | Roles it defaults | Hermes-side default, for now |
 |---|---|---|
-| `grok-4.7-xhigh-fast` | `feature, refactoring`, `bug-fix`, `perf-issue`, `hillclimb` | `z-ai/glm-5.2` |
-| `grok-4.7-xhigh-fast` | `swarm workers`, `how explorer` | `inherit-parent` |
-| `claude-opus-5-5-max` | `judgment and prose`, `how explainer` | `inherit-parent` |
-| `claude-opus-5-5-max` | `why synthesizer`, `reflect judgment, divergent, synthesizer` | `z-ai/glm-5.2` |
-| `gpt-5.6-sol-max` | `interrogate` reviewer slots | the `interrogate reviewers` list below |
-| `inherit-parent` | any role set to it | omit `model`; the effective delegation model (`delegation.model` from `config.yaml` when set, otherwise the parent chat model) |
+| `claude-opus-5-5-xhigh-fast` | `feature, refactoring`, `bug-fix`, `perf-issue`, `hillclimb`, `hardest tasks`, `judgment and prose`, `how explainer`, `why synthesizer`, `reflect judgment, divergent, synthesizer`, `swarm workers`, `arena runners`, `arena cross-judge pool`, `interrogate reviewers` | `anthropic/claude-opus-5.5` |
+| `claude-fable-5-2-high` | `architect runners`, `arena runners`, `interrogate reviewers` | `anthropic/claude-fable-5.2` |
+| `gemini-4-neon-xhigh` | `how critics`, `arena runners`, `arena cross-judge pool`, `interrogate reviewers` | `google/gemini-4-neon` |
+| (no upstream role) | `reflect tooling` | `anthropic/claude-haiku-5.5` (cheap fast worker) |
+| `auto` / `inherit-parent` | `how explorer`, `why investigators`, any role set to it | omit `model`; the effective delegation model (`delegation.model` from `config.yaml` when set, otherwise the parent chat model) |
 
 The `vendor/model` values are ids from the provider catalog the tooling checks
 against (OpenRouter); the weekly `model-drift-watch` workflow re-verifies every
@@ -48,24 +47,24 @@ the panel is refreshed, and `setup-pstack` lets you override every row.
 
 | Role | Default |
 |---|---|
-| feature, refactoring | `z-ai/glm-5.2` |
-| bug-fix | `z-ai/glm-5.2` |
-| perf-issue | `z-ai/glm-5.2` |
-| hillclimb | `z-ai/glm-5.2` |
-| judgment and prose | `inherit-parent` |
-| hardest tasks | `z-ai/glm-5.2` |
+| feature, refactoring | `anthropic/claude-opus-5.5` |
+| bug-fix | `anthropic/claude-opus-5.5` |
+| perf-issue | `anthropic/claude-opus-5.5` |
+| hillclimb | `anthropic/claude-opus-5.5` |
+| judgment and prose | `anthropic/claude-opus-5.5` |
+| hardest tasks | `anthropic/claude-opus-5.5` |
 | how explorer | `inherit-parent` |
-| how explainer | `inherit-parent` |
-| how critics | `inherit-parent`, `meta/muse-spark-1.2-contributor` |
+| how explainer | `anthropic/claude-opus-5.5` |
+| how critics | `anthropic/claude-opus-5.5`, `google/gemini-4-neon` |
 | why investigators | `inherit-parent` |
-| why synthesizer | `z-ai/glm-5.2` |
-| reflect tooling | `qwen/qwen3-30b-a3b-instruct-2507` |
-| reflect judgment, divergent, synthesizer | `z-ai/glm-5.2` |
-| arena runners | `inherit-parent`, `meta/muse-spark-1.2-contributor` |
-| arena cross-judge pool | `z-ai/glm-5.2`, `inherit-parent` |
-| swarm workers | `inherit-parent` |
-| architect runners | `z-ai/glm-5.2`, `meta/muse-spark-1.2-contributor` |
-| interrogate reviewers | `z-ai/glm-5.2`, `inherit-parent`, `meta/muse-spark-1.2-contributor` |
+| why synthesizer | `anthropic/claude-opus-5.5` |
+| reflect tooling | `anthropic/claude-haiku-5.5` |
+| reflect judgment, divergent, synthesizer | `anthropic/claude-opus-5.5` |
+| arena runners | `anthropic/claude-fable-5.2`, `anthropic/claude-opus-5.5`, `google/gemini-4-neon` |
+| arena cross-judge pool | `anthropic/claude-opus-5.5`, `google/gemini-4-neon` |
+| swarm workers | `anthropic/claude-opus-5.5` |
+| architect runners | `anthropic/claude-opus-5.5`, `anthropic/claude-fable-5.2` |
+| interrogate reviewers | `anthropic/claude-fable-5.2`, `anthropic/claude-opus-5.5`, `google/gemini-4-neon` |
 
 ## Example `pstack-models.json`
 
@@ -76,11 +75,11 @@ re-runs, so it stays idempotent. A minimal user panel looks like:
 {
   "budget": "unlimited",
   "roles": {
-    "feature, refactoring": "z-ai/glm-5.2",
-    "bug-fix": "z-ai/glm-5.2",
-    "judgment and prose": "inherit-parent",
+    "feature, refactoring": "anthropic/claude-opus-5.5",
+    "bug-fix": "anthropic/claude-opus-5.5",
+    "judgment and prose": "anthropic/claude-opus-5.5",
     "swarm workers": "inherit-parent",
-    "arena cross-judge pool": ["z-ai/glm-5.2", "inherit-parent"]
+    "arena cross-judge pool": ["anthropic/claude-opus-5.5", "google/gemini-4-neon"]
   }
 }
 ```
