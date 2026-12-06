@@ -67,7 +67,7 @@ Stop spawning when the remaining work is one file or one command.
   never assuming `master` or `main`. For a fix to an open PR, first check
   `git worktree list`: if another worktree already has the PR's owning branch
   checked out, stop and report rather than update or fork it. Otherwise run
-  `git fetch <remote> +refs/heads/<branch>:refs/remotes/<remote>/<branch>`.
+  `git fetch --no-prune --no-prune-tags <remote> +refs/heads/<branch>:refs/remotes/<remote>/<branch>`.
   If the local owning branch exists, fast-forward it to
   the fetched head; if that is not a clean fast-forward, stop and report the
   branch state instead of starting the fix. If it does not exist, create it from
