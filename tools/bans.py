@@ -29,20 +29,17 @@ TRANSCRIPT_VOCAB_BANS: tuple[str, ...] = ()
 VOCAB_EXEMPT_PREFIXES: tuple[str, ...] = ()
 GENERATED_DEPENDENCY_DIRS: frozenset[str] = frozenset({"node_modules"})
 # Repo-root tooling/documentation directories (only when at package root)
-ROOT_TOOLING_DIRS: frozenset[str] = frozenset({"tools", "docs", ".github", ".git", ".venv", "patches", ".pytest-tmp", ".pytest_cache", ".ruff_cache"})
+ROOT_TOOLING_DIRS: frozenset[str] = frozenset({"tools", "docs", ".github", ".git", ".venv", ".pytest-tmp", ".pytest_cache", ".ruff_cache"})
 
 # Top-level entries that constitute the installed Hermes package (issue #128).
 # Scanning is allowlist-based: only files under these entries are package content.
 # Everything else in a checkout (tools/, docs/, .github/, scratch dumps, ...) is
-# repo tooling and must not be scanned as if it were package content. Root
-# tooling (`scripts/`, `package.json`, `bun.lock` for @iap/poteto-mode) stays
-# allowlisted so legacy root tooling is still scanned by the bans gate (see
-# tools/tests/test_bans.py::test_root_scripts_with_banned_token_are_scanned);
-# live tooling now lives under `skills/poteto-mode/scripts/` inside `skills/`.
-# package-lock.json was removed; bun is the sole package manager here.
+# repo tooling and must not be scanned as if it were package content. Poteto-mode
+# tooling lives under `skills/poteto-mode/scripts/` inside `skills/`; bun is the
+# sole package manager here.
 PACKAGE_TOP_LEVEL: frozenset[str] = frozenset({
     "plugin.json", "README.md", "LICENSE",
-    "skills", "config", "assets", "scripts", "package.json", "bun.lock",
+    "skills", "config", "assets",
 })
 
 

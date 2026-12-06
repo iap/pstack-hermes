@@ -29,8 +29,6 @@ the contract is strict — read this once and the CI will never surprise you.
 | [README.md](README.md) | project identity, install, verification summary, naming table |
 | [docs/standalone-decisions.md](docs/standalone-decisions.md) | standalone decisions (identity, versioning, provenance) |
 
-| [docs/PATCHES.md](docs/PATCHES.md) | historical hermes-fork patches (reference only; not required to install) |
-
 One-sentence model of the repo: **the plugin package at the root is
 hand-written source; `tools/validate.py` and CI keep it honest.** The upstream
 converter was retired in #156 — there is no rebuild step.
@@ -103,8 +101,8 @@ The `check-plan` regressions in `pytest` call `node skills/poteto-mode/scripts/c
   drift).
 - Attribution: upstream MIT (© Lauren Tan) is preserved everywhere; new port
   work is © the pstack-hermes-port contributors.
-- Fork patches are archived in `patches/archive/` with documentation in
-  [docs/PATCHES.md](docs/PATCHES.md); the drafted upstream PR text is
+- Historical hermes-fork patches were retired with the standalone refactor;
+  the drafted upstream PR text is
   [historical proposal](https://github.com/iap/pstack-hermes/issues/95).
 
 ## GitHub Actions & workflow policy
@@ -308,8 +306,8 @@ its body like any other source change. A weekly
 [model-drift-watch](.github/workflows/model-drift-watch.yml) re-verifies
 every configured model slug against the provider catalog
 (`tools/slug_drift.py`). PRs are
-auto-labeled by path (labels are created once via the `labels-bootstrap`
-workflow after the repo goes public).
+auto-labeled by path (the palette is create-or-updated via the
+`labels-bootstrap` workflow after creating the repo or changing colors).
 
 ## Issue reports
 

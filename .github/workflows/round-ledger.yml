@@ -12,8 +12,8 @@ name: round-ledger
 # while the `pull_request` workflows stayed green. `workflow_run` executes the
 # base branch's copy of this file with a write token and never checks out or
 # runs PR content, so the trust model is unchanged. The job guard skips pushes
-# and fork PRs. Bots post issue comments rather than reviews, so after bot
-# verdicts land a manual refresh is:
+# and fork PRs. Bot verdicts do not start another `ci` run, so after they land
+# a manual refresh is:
 # `gh workflow run round-ledger.yml -f pr=<N>`.
 
 on:

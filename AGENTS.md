@@ -120,9 +120,8 @@ bun run typecheck   # deps + tsc for both watch-pr and orch/bootstrap projects
 | `skills/poteto-mode/scripts/package.json`, `skills/poteto-mode/scripts/bun.lock`, `skills/poteto-mode/scripts/` | hand-written tooling (`@iap/poteto-mode-tools`) |
 | `docs/`, `AGENTS.md`, `CONTRIBUTING.md`, `SECURITY.md`, `CHANGELOG.md`, `NOTICE.md` | hand-written docs |
 | `.github/` | hand-written CI; action pins are bumped by dependabot, not by hand |
-| `patches/` | historical reference only ([docs/PATCHES.md](docs/PATCHES.md)) |
 | `plugin.json`, `skills/`, `config/`, `assets/`, `README.md`, `LICENSE` | hand-written package source — edit directly |
-| `.venv/`, `.pytest-tmp/`, `.validate-data/`, `pstack.tmp-build/` | local scratch; never commit |
+| `.venv/`, `.pytest-tmp/`, `.validate-data/` | local scratch; never commit |
 
 <!-- coderabbit-ai-generated:v1 -->
 ## Bot review findings

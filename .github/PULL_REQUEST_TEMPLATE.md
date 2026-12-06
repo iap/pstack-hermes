@@ -4,9 +4,10 @@
 
 <!--
 Keep this short: a template nobody finishes is worse than none.
-Every checkbox below is something CI or tools/pr_checklist.py can actually
-verify, EXCEPT the "Bot review (gate)" section, which is human-only
-attestation (Qodo/CodeRabbit state cannot be verified by CI).
+Every Verification checkbox below is something CI or tools/pr_checklist.py
+can actually verify; the "Affected surface" boxes are scope declarations, and
+the "Bot review (gate)" section is human-only attestation (Qodo/CodeRabbit
+state cannot be verified by CI).
 Boxes that cannot be verified were deleted, not softened.
 Instructions live in HTML comments and never render in the PR form.
 Full gate list mirrors the CONTRIBUTING "Pull requests" section.
@@ -67,9 +68,9 @@ Attribution is standing policy in CONTRIBUTING.md - no per-PR checkbox.
 - [ ] No `skipping` / `pending` CodeRabbit check
 - [ ] Round ledger comment updated (round, head SHA, bot, open findings, action, status)
 <!-- Before merge, every review thread must be resolved. Agents must not resolve
-     threads themselves (maintainer or bot resolves), except outdated threads
-     (lines moved) after confirming on the thread that the finding no longer
-     applies to the current head (commit.oid == headRefOid). -->
+     threads themselves (maintainer or bot resolves). Outdated threads are still
+     closed by the maintainer or bot after confirming on the thread that the
+     finding no longer applies to the current head (commit.oid == headRefOid). -->
 <!-- Cross-check: exactly one in-thread reply with evidence per finding; no
      double (standalone + in-thread) replies; no untagged replies left open. -->
 
