@@ -126,6 +126,19 @@ def test_batch_branch():
     assert dependabot_batch.batch_branch("2026-12-08") == "chore/dependabot-batch-2026-12-08"
 
 
+def test_subprocess_env_binds_gh_to_github(monkeypatch):
+    monkeypatch.setenv("GH_HOST", "enterprise.example")
+    assert dependabot_batch._subprocess_env()["GH_HOST"] == "github.com"
+
+
+def test_select_prs_restricts_and_reports_missing():
+    prs = _prs()
+    selected, missing = dependabot_batch._select_prs(prs, [269, 999])
+    assert [pr["number"] for pr in selected] == [269]
+    assert missing == [999]
+    assert dependabot_batch._select_prs(prs, []) == (prs, [])
+
+
 def test_parse_prs_keeps_only_genuine_origin_dependabot_prs():
     out = _prs()
     assert [pr["number"] for pr in out] == [267, 269]
@@ -414,6 +427,44 @@ def test_close_reopens_when_the_delete_lease_sees_a_late_change(capsys):
     assert "PR reopened" in capsys.readouterr().err
 
 
+def test_close_does_not_reopen_a_pr_closed_by_another_actor(capsys):
+    batch = {"body": BATCH_BODY, "state": "MERGED", "mergedAt": "2026-12-08"}
+    runner = FakeRunner(
+        [
+            (
+                f"gh pr view 300 --repo {REPO} --json body,state,mergedAt",
+                _proc(0, json.dumps(batch), ""),
+            ),
+            (_view_prefix(), _proc(0, json.dumps(_original()), "")),
+            (
+                f"gh pr close 267 --repo {REPO}",
+                _proc(0, "Pull request #267 is already closed\n", ""),
+            ),
+        ]
+    )
+    assert dependabot_batch.cmd_close(_close_args(batch_pr=300), runner) == 1
+    joined = [" ".join(call) for call in runner.calls]
+    assert not any("gh pr reopen" in line for line in joined)
+    assert not any("--delete" in line for line in joined)
+    assert "another actor" in capsys.readouterr().err
+
+
+def test_close_completes_an_already_closed_pr_with_an_absent_branch():
+    batch = {"body": BATCH_BODY, "state": "MERGED", "mergedAt": "2026-12-08"}
+    runner = FakeRunner(
+        [
+            (
+                f"gh pr view 300 --repo {REPO} --json body,state,mergedAt",
+                _proc(0, json.dumps(batch), ""),
+            ),
+            (_view_prefix(), _proc(0, json.dumps(_original(state="CLOSED")), "")),
+            ("git ls-remote --heads origin", _proc(0, "", "")),
+        ]
+    )
+    assert dependabot_batch.cmd_close(_close_args(batch_pr=300), runner) == 0
+    assert not any("--delete" in " ".join(call) for call in runner.calls)
+
+
 def test_close_reports_a_failed_delete_for_an_already_closed_pr(capsys):
     batch = {"body": BATCH_BODY, "state": "MERGED", "mergedAt": "2026-12-08"}
     runner = FakeRunner(
@@ -423,6 +474,10 @@ def test_close_reports_a_failed_delete_for_an_already_closed_pr(capsys):
                 _proc(0, json.dumps(batch), ""),
             ),
             (_view_prefix(), _proc(0, json.dumps(_original(state="CLOSED")), "")),
+            (
+                "git ls-remote --heads origin",
+                _proc(0, f"abc\trefs/heads/{ORIGINAL}\n", ""),
+            ),
             (
                 f"git push --force-with-lease=refs/heads/{ORIGINAL}:{OID_267} "
                 f"origin --delete {ORIGINAL}",

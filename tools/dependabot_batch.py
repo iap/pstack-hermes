@@ -30,6 +30,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import os
 import re
 import subprocess
 import sys
@@ -143,6 +144,17 @@ def parse_prs(payload: str | list, base_repo: str = "") -> list[dict]:
     return sorted(out, key=lambda item: item["number"])
 
 
+def _select_prs(prs: list[dict], numbers: list[int]) -> tuple[list[dict], list[int]]:
+    """Restrict to `numbers`; return the selection and any numbers not found."""
+    if not numbers:
+        return prs, []
+    available = {pr["number"] for pr in prs}
+    return (
+        [pr for pr in prs if pr["number"] in set(numbers)],
+        [number for number in numbers if number not in available],
+    )
+
+
 def tail(text: str, lines: int = 15) -> str:
     """Keep the last `lines` of command output for the PR body."""
     rows = (text or "").strip().splitlines()
@@ -247,11 +259,17 @@ Superseded updates:
 """
 
 
+def _subprocess_env() -> dict[str, str]:
+    """Bind `gh` to github.com, matching the only origin URL this tool accepts."""
+    return {**os.environ, "GH_HOST": "github.com"}
+
+
 def run(cmd: list[str], cwd: Path | None = None) -> subprocess.CompletedProcess:
     """Run a command without raising, capturing text output."""
     return subprocess.run(
         cmd,
         cwd=cwd,
+        env=_subprocess_env(),
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -404,7 +422,7 @@ def _prepare_branch(branch: str, base: str, root: Path, runner) -> str:
                 "delete it or pass --branch"
             )
         _expect(runner(["git", "switch", branch], root), "git switch")
-        _expect(runner(["git", "reset", "--hard", f"origin/{base}"], root), "git reset")
+        _expect(runner(["git", "reset", "--keep", f"origin/{base}"], root), "git reset")
     else:
         _expect(runner(["git", "switch", "-c", branch, f"origin/{base}"], root), "git switch")
     return _set_owned_tip(branch, root, runner)
@@ -427,6 +445,10 @@ def cmd_prepare(args, runner=run) -> int:
         return 2
     if not prs:
         print("dependabot-batch: no open Dependabot PRs", file=sys.stderr)
+        return 1
+    prs, missing = _select_prs(prs, getattr(args, "prs", []))
+    if missing:
+        print(f"dependabot-batch: not open/targeting this base: {missing}", file=sys.stderr)
         return 1
 
     dirty = runner(["git", "status", "--porcelain", "--untracked-files=normal"], root)
@@ -475,7 +497,8 @@ def cmd_prepare(args, runner=run) -> int:
                 _set_owned_tip(branch, root, runner)
                 print(
                     f"dependabot-batch: conflict applying #{pr['number']} ({head}); "
-                    f"branch {branch!r} keeps earlier updates for a rerun",
+                    f"branch {branch!r} keeps earlier updates - retry with "
+                    f"--prs excluding #{pr['number']}",
                     file=sys.stderr,
                 )
                 return 1
@@ -565,7 +588,7 @@ def cmd_prepare(args, runner=run) -> int:
     gated_tip = gated.stdout.strip()
 
     try:
-        body_file = _git_path(root, "DEPENDABOT_BATCH_BODY.md", runner)
+        body_file = _git_path(root, f"DEPENDABOT_BATCH_BODY-{gated_tip[:12]}.md", runner)
     except RuntimeError as exc:
         print(f"dependabot-batch: {exc}", file=sys.stderr)
         return 2
@@ -749,6 +772,15 @@ def cmd_close(args, runner=run) -> int:
             print(f"  would close #{number} and delete {head}")
             continue
         already_closed = data.get("state") == "CLOSED"
+        if already_closed:
+            # A retry after a partial run: the PR is closed; the branch is the
+            # only remaining cleanup. If it is already absent, this original
+            # is complete.
+            probe = runner(["git", "ls-remote", "--heads", "origin", head], root)
+            if probe.returncode == 0 and not probe.stdout.strip():
+                print(f"  already closed #{number}, branch {head} absent")
+                continue
+        closed_here = False
         if not already_closed:
             closed = runner(
                 ["gh", "pr", "close", str(number), "--repo", args.repo,
@@ -760,6 +792,17 @@ def cmd_close(args, runner=run) -> int:
                       f"{closed.stderr.strip()[:200]}", file=sys.stderr)
                 failures += 1
                 continue
+            # gh exits 0 for an already-closed PR too. Only a close this
+            # invocation performed is ours to reopen.
+            if "already closed" in (closed.stdout + closed.stderr).lower():
+                print(
+                    f"dependabot-batch: skip #{number}: closed by another actor; "
+                    f"leaving {head} alone",
+                    file=sys.stderr,
+                )
+                failures += 1
+                continue
+            closed_here = True
             # `gh pr close` has no head precondition. If Dependabot pushed
             # between the head read and the close, reopen instead of leaving a
             # PR closed on a commit the batch never contained.
@@ -791,7 +834,7 @@ def cmd_close(args, runner=run) -> int:
         )
         if deleted.returncode != 0:
             outcome = "already closed" if already_closed else "closed"
-            if not already_closed:
+            if closed_here:
                 live = _head_oid(number, args.repo, root, runner)
                 if live and want and live != want:
                     reopened = runner(
@@ -837,6 +880,10 @@ def main(argv: list[str] | None = None) -> int:
     prepare.add_argument("--date", default=_today())
     prepare.add_argument("--base", default="master")
     prepare.add_argument("--branch", default="")
+    prepare.add_argument(
+        "--prs", type=int, nargs="+", default=[],
+        help="restrict the batch to these Dependabot PR numbers",
+    )
     prepare.add_argument("--push", action="store_true", help="push the batch branch")
     prepare.add_argument("--create-pr", action="store_true", help="push and open the batch PR")
     prepare.add_argument("--skip-gates", action="store_true", help="skip the local gate run")
