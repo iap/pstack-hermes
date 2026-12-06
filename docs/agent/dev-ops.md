@@ -60,21 +60,27 @@ Stop spawning when the remaining work is one file or one command.
   `git fetch --prune`, `git gc`, and `worktree prune` alone while another
   worktree is active.
 - **Another agent active: add a worktree on the right branch.** Do not switch
-  the main checkout's branch. For a new task, create a branch from the freshly
-  fetched trunk ref
-  (`git worktree add -b <new-branch> <dir> refs/remotes/<trunk-remote>/<branch>`)
-  and resolve the trunk per [portable-defaults.md](portable-defaults.md),
-  never assuming `master` or `main`. For a fix to an open PR, first check
-  `git worktree list`: if another worktree already has the PR's owning branch
-  checked out, stop and report rather than update or fork it. Otherwise run
-  `git fetch --no-prune --no-prune-tags <remote> +refs/heads/<branch>:refs/remotes/<remote>/<branch>`.
-  If the local owning branch exists, fast-forward it to
-  the fetched head; if that is not a clean fast-forward, stop and report the
-  branch state instead of starting the fix. If it does not exist, create it from
-  the fetched PR head with tracking configured
+  the main checkout's branch. Resolve the trunk per
+  [portable-defaults.md](portable-defaults.md), never assuming `master` or
+  `main`. For a new task, fetch it explicitly
+  (`git fetch --no-prune --no-prune-tags <trunk-remote> +refs/heads/<branch>:refs/remotes/<trunk-remote>/<branch>`)
+  and create the worktree branch from that ref
+  (`git worktree add -b <new-branch> <dir> refs/remotes/<trunk-remote>/<branch>`).
+  For a fix to an open PR, first check `git worktree list`: if another worktree
+  already has the PR's owning branch checked out, stop and report rather than
+  update or fork it. Otherwise fetch the PR head into its tracking ref
+  (`git fetch --no-prune --no-prune-tags <remote> +refs/heads/<branch>:refs/remotes/<remote>/<branch>`),
+  then re-check `git worktree list` immediately before updating: another
+  session can claim the branch during the fetch, and moving a checked-out
+  branch would desync its index. If ownership changed, stop and report.
+  If the local owning branch exists, fast-forward it to the fetched head; if
+  that is not a clean fast-forward, stop and report the branch state instead of
+  starting the fix. If it does not exist, create it from the fetched PR head
+  with tracking configured
   (`git branch --track <owning-branch> refs/remotes/<remote>/<branch>`), so
-  `branch.<name>.remote`/`merge` are set for the PR workflow and pushes. Then add
-  a worktree on that PR's owning branch (`git worktree add <dir> <owning-branch>`).
+  `branch.<name>.remote`/`merge` are set for the PR workflow and pushes. Then
+  add a worktree on that PR's owning branch
+  (`git worktree add <dir> <owning-branch>`).
 - **Cleanup audit is not read-only.** `worktree-audit.sh` walks every linked
   worktree and fetches shared remote-tracking refs. Do not run it while a
   foreign linked worktree exists unless the user explicitly asks; list that
