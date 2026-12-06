@@ -43,6 +43,58 @@ Do **not** parallelize:
 
 Stop spawning when the remaining work is one file or one command.
 
+## Foreign work and shared trees
+
+- **Don't touch other work unless the user asks.** That includes dirty,
+  staged, or untracked files, other local branches, other worktrees, and
+  another agent's or person's in-progress session. Leave it as it is, name what
+  you found (`git status --short`, `git worktree list`), and work around it.
+- **No cleanup commands to unblock yourself.** Do not run `git add -A`/`-a`,
+  `git stash`, `git clean`, `git reset --hard`, `git checkout -- .`, or
+  `git restore` on paths you did not edit. Stage explicit paths only, and never
+  commit while the index holds entries you did not stage: use an isolated
+  worktree, or stop and report.
+- **One branch per worktree.** A branch checked out in another worktree cannot
+  be checked out here; do not switch, remove, or prune a worktree you do not
+  own. Each worktree owns its `.venv`/`node_modules`, and leave
+  `git fetch --prune`, `git gc`, and `worktree prune` alone while another
+  worktree is active.
+- **Another agent active: add a worktree on the right branch.** Do not switch
+  the main checkout's branch. Resolve the trunk per
+  [portable-defaults.md](portable-defaults.md), never assuming `master` or
+  `main`. For a new task, fetch it explicitly
+  (`git fetch --no-prune --no-prune-tags <trunk-remote> +refs/heads/<branch>:refs/remotes/<trunk-remote>/<branch>`)
+  and create the worktree branch from that ref
+  (`git worktree add -b <new-branch> <dir> refs/remotes/<trunk-remote>/<branch>`).
+  For a fix to an open PR, first check `git worktree list`: if another worktree
+  already has the PR's owning branch checked out, stop and report rather than
+  update or fork it. Otherwise fetch the PR head into its tracking ref
+  (`git fetch --no-prune --no-prune-tags <remote> +refs/heads/<branch>:refs/remotes/<remote>/<branch>`),
+  then re-check `git worktree list` immediately before updating: another
+  session can claim the branch during the fetch, and moving a checked-out
+  branch would desync its index. If ownership changed, stop and report.
+  If the local owning branch exists, fast-forward it to the fetched head; if
+  that is not a clean fast-forward, stop and report the branch state instead of
+  starting the fix. If it does not exist, create it from the fetched PR head
+  with tracking configured
+  (`git branch --track <owning-branch> refs/remotes/<remote>/<branch>`), so
+  `branch.<name>.remote`/`merge` are set for the PR workflow and pushes. Then
+  add a worktree on that PR's owning branch
+  (`git worktree add <dir> <owning-branch>`).
+- **Cleanup audit is not read-only.** `worktree-audit.sh` walks every linked
+  worktree and fetches shared remote-tracking refs. Do not run it while a
+  foreign linked worktree exists unless the user explicitly asks; list that
+  worktree with `git worktree list` and defer cleanup instead. The helper
+  never deletes worktrees or refs; its fetches are non-pruning
+  (`--no-prune --no-prune-tags`).
+- **Shared refs are not yours.** Do not force-push, delete, or retag a branch
+  or tag you did not create, and never move an existing tag.
+- **Parallel machines.** Each machine or worktree owns its checkout and
+  `HERMES_HOME`; fetch the trunk before reads and never treat a stale local
+  checkout as current ([portable-defaults.md](portable-defaults.md)).
+  Out-of-scope or foreign findings become an issue or a separate PR, not an
+  edit in this diff.
+
 ## Verify
 
 ```sh

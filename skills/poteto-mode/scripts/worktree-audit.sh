@@ -40,7 +40,7 @@ candidate_merge=$(git -C "$main_wt" config --get "branch.$main_branch.merge" 2>/
 default_remote=""
 discovery_failed=no
 if [ -n "$candidate_remote" ] && [ "$candidate_remote" != "." ]; then
-	git -C "$main_wt" fetch "$candidate_remote" --quiet 2>/dev/null || true
+	git -C "$main_wt" fetch --no-prune --no-prune-tags "$candidate_remote" --quiet 2>/dev/null || true
 	candidate_head=""
 	if git -C "$main_wt" remote set-head "$candidate_remote" --auto >/dev/null 2>&1; then
 		candidate_head=$(git -C "$main_wt" symbolic-ref --quiet "refs/remotes/$candidate_remote/HEAD" 2>/dev/null || true)
@@ -61,7 +61,7 @@ if [ "$discovery_failed" = yes ]; then
 else
 	[ -z "$default_remote" ] && default_remote=$(git -C "$main_wt" remote 2>/dev/null | sed -n '1p')
 	[ -z "$default_remote" ] && default_remote=origin
-	git -C "$main_wt" fetch "$default_remote" --quiet 2>/dev/null || echo "warn: could not fetch $default_remote; merged and pushed columns may be stale" >&2
+	git -C "$main_wt" fetch --no-prune --no-prune-tags "$default_remote" --quiet 2>/dev/null || echo "warn: could not fetch $default_remote; merged and pushed columns may be stale" >&2
 	if git -C "$main_wt" remote set-head "$default_remote" --auto >/dev/null 2>&1; then
 		trunk_ref=$(git -C "$main_wt" symbolic-ref --quiet "refs/remotes/$default_remote/HEAD" 2>/dev/null || true)
 		trunk=${trunk_ref#"refs/remotes/$default_remote/"}
@@ -72,7 +72,7 @@ else
 	if [ -z "$trunk" ]; then
 		echo "warn: remote default branch unknown; merged column unavailable" >&2
 	else
-		if git -C "$main_wt" fetch "$default_remote" "+refs/heads/$trunk:refs/remotes/$default_remote/$trunk" --quiet 2>/dev/null; then
+		if git -C "$main_wt" fetch --no-prune --no-prune-tags "$default_remote" "+refs/heads/$trunk:refs/remotes/$default_remote/$trunk" --quiet 2>/dev/null; then
 			trunk_url=$(git -C "$main_wt" remote get-url "$default_remote" 2>/dev/null || echo "$default_remote")
 			fetched_refs=$(printf '%s	%s	%s' "$default_remote/$trunk" "$trunk_url" "$trunk")
 			# Capture the trunk commit once. A linked worktree's publication fetch
@@ -142,7 +142,7 @@ git worktree list --porcelain | awk '/^worktree /{print substr($0, 10)}' | while
 	push_url=$(git -C "$wt" remote get-url "$push_remote" 2>/dev/null || echo "$push_remote")
 	cache_key=$(printf '%s	%s	%s' "$compare_ref" "$push_url" "$upstream_branch")
 	if [ -n "$branch" ] && ! printf '%s\n' "$fetched_refs" | grep -qxF "$cache_key"; then
-		git -C "$wt" fetch "$push_remote" "+refs/heads/$upstream_branch:refs/remotes/$compare_ref" --quiet 2>/dev/null || echo "warn: could not fetch $compare_ref; pushed column may be stale" >&2
+		git -C "$wt" fetch --no-prune --no-prune-tags "$push_remote" "+refs/heads/$upstream_branch:refs/remotes/$compare_ref" --quiet 2>/dev/null || echo "warn: could not fetch $compare_ref; pushed column may be stale" >&2
 		fetched_refs="$fetched_refs
 $cache_key"
 	fi
