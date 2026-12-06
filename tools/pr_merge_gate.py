@@ -3,7 +3,7 @@
 
 Green CI is not the merge gate. The repository requires all of:
 
-- CodeRabbit **clean on the current head** Ã¢â‚¬â€ a `skipping` check means *never
+- CodeRabbit **clean on the current head** — a `skipping` check means *never
   requested*, which is not clean;
 - every Qodo finding fixed or answered with evidence;
 - every review thread resolved;
@@ -13,7 +13,7 @@ This tool checks the machine-readable half: the check runs, the unchecked
 boxes in the PR body's ``## Bot review (gate)`` section, unresolved review
 threads, and that the round-ledger comment names the current head (same-repo
 PRs only; the ledger workflow does not publish for forks). Qodo
-triage and local gates stay human Ã¢â‚¬â€ the tool never claims they are done,
+triage and local gates stay human — the tool never claims they are done,
 only that nothing machine-visible blocks the merge.
 
 Provenance matters: a check *named* CodeRabbit proves nothing, because a

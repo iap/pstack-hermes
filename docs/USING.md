@@ -15,7 +15,7 @@
 
 ## What you installed
 
-A **method package**: 49 instructions-for-the-agent skills (26 workflow/mode +
+A **method package**: 48 instructions-for-the-agent skills (25 workflow/mode +
 23 `principle-*`) plus the validator tooling that keeps them honest. It is
 not a service, a daemon, or an autopilot — it changes how the agent works
 on a task you give it.
@@ -124,10 +124,12 @@ welcome as PRs there.
 
 > [!WARNING]
 > Keep the hermes vocabulary when editing skills — `delegate_task`,
-> `clarify`, `session_search`, `hermes cron`, `hermesbot`. The local
-> `tools/scanner_gate.py --vocab-only` and `tools/validate.py` gates enforce the
-> package bans; a skill that instructs Cursor-style `Task` subagents or
-> `AskQuestion` will silently mislead the agent on hermes.
+> `clarify`, `session_search`, `hermes cron`, `hermesbot`. The security
+> scanner and the narrower `HERMES_ADAPTATION_BANS` check still run, but the
+> delegation/transcript vocabulary lists are intentionally empty
+> (`--vocab-only` is a no-op). The mapping is guidance, not gate-enforced:
+> a skill that instructs Cursor-style `Task` subagents or `AskQuestion`
+> will silently mislead the agent on hermes.
 
 ## Reporting problems
 

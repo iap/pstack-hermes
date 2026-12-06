@@ -30,8 +30,12 @@ Poteto checkers: see [CONTRIBUTING Setup](../../CONTRIBUTING.md#setup)
 
 ## Hermes vocabulary
 
-Speak **hermes** in package output, docs, and tooling. Enforced by
-`tools/bans.py` + `HERMES_ADAPTATION_BANS` in `validate.py`.
+Speak **hermes** in package output, docs, and tooling. The table below is
+guidance, not a complete gate list: the live adaptation check is
+`HERMES_ADAPTATION_BANS` in `validate.py`, the Phase-1 T9 checks cover
+Cursor discovery tokens, and the delegation/transcript token lists in
+`tools/bans.py` are empty (reverted), so `scanner_gate.py --vocab-only` is
+a no-op. `scanner_gate.py` enforces the security bans, not adaptation.
 Single mapping home: [hermes-vocabulary.md](../hermes-vocabulary.md).
 
 | Use | Banned alias |

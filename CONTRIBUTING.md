@@ -66,8 +66,8 @@ The `check-plan` regressions in `pytest` call `node skills/poteto-mode/scripts/c
    `config/`, `assets/`, `README.md`, `LICENSE`) directly at the repository
    root. The final upstream SHA `c47b1284` survives as historical context in
    `CHANGELOG.md`; git history preserves the retired converter.
-2. **Validate** — `tools/validate.py` runs the four-stage ladder (static →
-   repo YAML → gold manifest → gold load). The static stage includes the
+2. **Validate** — `tools/validate.py` runs the five-stage ladder (static →
+   gold manifest → gold load → doctor → repo YAML). The static stage includes the
    **hermes adaptation contract** (no inert `persona:` blocks, no stale
    runtime claims, no Cursor tool names, no transcript paths, no cloud-worker
    wording, no Cursor-style auto selectors in shipped skills), the
@@ -98,7 +98,7 @@ The `check-plan` regressions in `pytest` call `node skills/poteto-mode/scripts/c
 - `plugin.json`, `skills/`, `config/`, `assets/`, `README.md` and
   `LICENSE` are **hand-written source** at the repository root — edit them
   directly, then validate.
-- **Banned constructs** are defined once in `tools/bans.py` (6 delegation tokens: `subagent_type`, `generalPurpose`, `AskQuestion`, `` `Task` ``, `run_in_background`, `environment: "cloud"`, plus 3 security needles: `tailscale.com/install.sh`, `FOR_AGENTS.md`, `http://127.0.0.1:4173`) and the hermes adaptation bans in `tools/validate.py`. Enforced by `tools/validate.py` and the CI scanner gate (`tools/scanner_gate.py`). Inline legacy model slugs in skill prose (e.g. a superseded default kept as fallback documentation) are intentional fallback documentation, not banned.
+- **Banned constructs** are defined once in `tools/bans.py` (3 security needles: `tailscale.com/install.sh`, `FOR_AGENTS.md`, `http://127.0.0.1:4173`) and the narrower adaptation-pattern list `HERMES_ADAPTATION_BANS` in `tools/validate.py`. The security needles are enforced by `tools/validate.py` and the CI scanner gate (`tools/scanner_gate.py`); `HERMES_ADAPTATION_BANS` and the Phase-1 T9 checks run in `tools/validate.py`. The delegation/transcript vocabulary lists in `tools/bans.py` are intentionally empty (reverted): `scanner_gate.py --vocab-only` is a no-op, so aliases such as `Task` and `AskQuestion` are documented redirects, not gate-blocked tokens. Inline legacy model slugs in skill prose (e.g. a superseded default kept as fallback documentation) are intentional fallback documentation, not banned.
 - Encoding: LF-only, no BOM (`.gitattributes` enforces; validate.py fails on
   drift).
 - Attribution: upstream MIT (© Lauren Tan) is preserved everywhere; new port
