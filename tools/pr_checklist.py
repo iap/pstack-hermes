@@ -26,6 +26,7 @@ import sys
 from pathlib import Path
 
 CHECKED_BOX_RE = re.compile(r"^\s*[-*]\s*\[x\]\s*(.+?)\s*$", re.MULTILINE | re.IGNORECASE)
+ANY_BOX_RE = re.compile(r"^\s*[-*]\s*\[[ xX]\]")
 # Evidence is either an explicit "Evidence:" label or a fenced code block
 # (which is what .github/PULL_REQUEST_TEMPLATE.md actually asks for).
 EVIDENCE_HINT_RE = re.compile(r"evidence\s*:|^\s*```", re.IGNORECASE | re.MULTILINE)
@@ -60,7 +61,7 @@ def check_box_evidence(body: str) -> list[str]:
         # template placeholder is not evidence either.
         window: list[str] = []
         for follow in lines[i + 1 :]:
-            if CHECKED_BOX_RE.match(follow) or follow.strip().startswith("#"):
+            if ANY_BOX_RE.match(follow) or follow.strip().startswith("#"):
                 break
             window.append(follow)
         if not any(EVIDENCE_HINT_RE.search(follow) for follow in window):

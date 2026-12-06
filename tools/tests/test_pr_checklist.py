@@ -107,3 +107,21 @@ def test_unrelated_angle_brackets_are_evidence(tmp_path: Path) -> None:
         "## Verification\n- [x] `pytest -q`\n      ```\n      <generics> passed\n      ```\n",
     )
     assert pr_checklist.main([str(body)]) == 0
+
+
+def test_unchecked_box_placeholder_does_not_taint_previous_checked_box(
+    tmp_path: Path,
+) -> None:
+    body = _write(
+        tmp_path,
+        "## Verification\n"
+        "- [x] `ruff`\n"
+        "      ```\n"
+        "      All checks passed!\n"
+        "      ```\n"
+        "- [ ] `pytest`\n"
+        "      ```\n"
+        "      <output>\n"
+        "      ```\n",
+    )
+    assert pr_checklist.main([str(body)]) == 0
