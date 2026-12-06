@@ -150,7 +150,7 @@ def test_fetch_open_prs_filters_base_branch():
 
 def test_plan_reports_discovery_failure(capsys):
     runner = FakeRunner([("gh api --paginate", _proc(1, "", "boom"))])
-    args = SimpleNamespace(repo=REPO, date="2026-12-08", branch="")
+    args = SimpleNamespace(repo=REPO, date="2026-12-08", branch="", base="master")
     assert dependabot_batch.cmd_plan(args, runner) == 2
     assert "boom" in capsys.readouterr().err
 
@@ -206,6 +206,20 @@ def test_batch_body_checks_only_gates_that_ran():
     assert pr_checklist.check_box_evidence(_verification(body)) == []
 
 
+def test_batch_body_marks_package_surface_and_doctor():
+    body = dependabot_batch.batch_body(
+        _prs(),
+        {"ruff": "ok", "pytest": "ok", "validate": "ok", "scanner": "ok"},
+        poteto_touched=True,
+        skipped=False,
+        package_touched=True,
+        tooling_touched=False,
+    )
+    assert "- [x] package" in body
+    assert "- [ ] tooling" in body
+    assert "not run - package surface changed" in body
+
+
 def test_batch_body_skip_gates_leaves_boxes_unchecked():
     body = dependabot_batch.batch_body(_prs(), {}, poteto_touched=False, skipped=True)
     assert "- [ ] `uv run --frozen ruff check tools`" in body
@@ -236,7 +250,7 @@ def test_close_refuses_unmerged_batch_before_any_action():
     assert dependabot_batch.cmd_close(_close_args(batch_pr=300), runner) == 1
     joined = [" ".join(call) for call in runner.calls]
     assert not any("gh pr close" in line for line in joined)
-    assert not any("DELETE" in line for line in joined)
+    assert not any("--delete" in line for line in joined)
 
 
 def test_close_after_merge_closes_and_deletes():
@@ -368,6 +382,38 @@ def test_close_reports_an_unverifiable_head_after_close(capsys):
     assert "could not verify" in capsys.readouterr().err
 
 
+def test_close_reopens_when_the_delete_lease_sees_a_late_change(capsys):
+    batch = {"body": BATCH_BODY, "state": "MERGED", "mergedAt": "2026-12-08"}
+    moved = "f" * 40
+    runner = FakeRunner(
+        [
+            (
+                f"gh pr view 300 --repo {REPO} --json body,state,mergedAt",
+                _proc(0, json.dumps(batch), ""),
+            ),
+            (_view_prefix(), _proc(0, json.dumps(_original()), "")),
+            (f"gh pr close 267 --repo {REPO}", _proc(0, "", "")),
+            (
+                _head_prefix(),
+                [
+                    _proc(0, json.dumps({"headRefOid": OID_267}), ""),
+                    _proc(0, json.dumps({"headRefOid": moved}), ""),
+                ],
+            ),
+            (
+                f"git push --force-with-lease=refs/heads/{ORIGINAL}:{OID_267} "
+                f"origin --delete {ORIGINAL}",
+                _proc(1, "", "stale info"),
+            ),
+            (f"gh pr reopen 267 --repo {REPO}", _proc(0, "", "")),
+        ]
+    )
+    assert dependabot_batch.cmd_close(_close_args(batch_pr=300), runner) == 1
+    joined = [" ".join(call) for call in runner.calls]
+    assert any("gh pr reopen 267" in line for line in joined)
+    assert "PR reopened" in capsys.readouterr().err
+
+
 def test_close_reports_a_failed_delete_for_an_already_closed_pr(capsys):
     batch = {"body": BATCH_BODY, "state": "MERGED", "mergedAt": "2026-12-08"}
     runner = FakeRunner(
@@ -425,7 +471,7 @@ def test_close_skips_a_non_origin_dependabot_pr():
     assert dependabot_batch.cmd_close(_close_args(batch_pr=300), runner) == 1
     joined = [" ".join(call) for call in runner.calls]
     assert not any("gh pr close" in line for line in joined)
-    assert not any("DELETE" in line for line in joined)
+    assert not any("--delete" in line for line in joined)
 
 
 def test_close_leaves_a_moved_head_open():
@@ -443,7 +489,7 @@ def test_close_leaves_a_moved_head_open():
     assert dependabot_batch.cmd_close(_close_args(batch_pr=300), runner) == 1
     joined = [" ".join(call) for call in runner.calls]
     assert not any("gh pr close" in line for line in joined)
-    assert not any("DELETE" in line for line in joined)
+    assert not any("--delete" in line for line in joined)
 
 
 def test_close_rejects_prs_not_listed_by_the_batch():
@@ -481,6 +527,26 @@ def test_prepare_refuses_discovery_without_head_oid(capsys):
     assert dependabot_batch.cmd_prepare(args, runner) == 1
     assert "has no head OID" in capsys.readouterr().err
     assert not any("git merge --squash" in " ".join(call) for call in runner.calls)
+
+
+def test_prepare_refuses_a_published_branch_without_a_local_counterpart(capsys):
+    ndjson = "\n".join(json.dumps(row) for row in RAW)
+    runner = FakeRunner(
+        [
+            ("gh api --paginate", _proc(0, ndjson, "")),
+            ("git status --porcelain", _proc(0, "", "")),
+            ("git fetch origin --prune", _proc(0, "", "")),
+            ("git rev-parse --verify --quiet refs/heads/", _proc(1, "", "")),
+            ("git rev-parse --verify --quiet refs/remotes/origin/", _proc(0, "abc\n", "")),
+        ]
+    )
+    args = SimpleNamespace(
+        repo=REPO, root=Path("."), date="2026-12-08", base="master",
+        branch="", push=False, create_pr=False, skip_gates=False,
+    )
+    assert dependabot_batch.cmd_prepare(args, runner) == 2
+    assert "already pushed" in capsys.readouterr().err
+    assert not any("git switch" in " ".join(call) for call in runner.calls)
 
 
 def test_prepare_restores_the_owned_tip_when_the_final_commit_fails(capsys):

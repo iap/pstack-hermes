@@ -46,6 +46,7 @@ POTETO_DIR = "skills/poteto-mode/scripts"
 OWNED_REF = "refs/dependabot-batch/"
 
 GATE_COMMANDS = [
+    ("uv_lock", ["uv", "lock", "--check"], None),
     ("validate", ["uv", "run", "--frozen", "tools/validate.py"], None),
     ("pytest", ["uv", "run", "--frozen", "pytest", "-q"], None),
     ("ruff", ["uv", "run", "--frozen", "ruff", "check", "tools"], None),
@@ -159,9 +160,14 @@ def _item(checked: bool, label: str, evidence: str) -> str:
 
 
 def batch_body(
-    prs: list[dict], gates: dict[str, str], poteto_touched: bool, skipped: bool
+    prs: list[dict],
+    gates: dict[str, str],
+    poteto_touched: bool,
+    skipped: bool,
+    package_touched: bool = False,
+    tooling_touched: bool = True,
 ) -> str:
-    """Render a PR body that reflects exactly which gates ran."""
+    """Render a PR body that reflects exactly which gates ran and paths changed."""
     numbers = ", ".join(f"#{pr['number']}" for pr in prs)
     listing = "\n".join(
         f"- #{pr['number']} `{pr['ecosystem']}` {pr['title']}" for pr in prs
@@ -187,7 +193,9 @@ def batch_body(
         _item(
             False,
             "`hermes plugins doctor <pkg> --ci` exit 0, if install-relevant",
-            "n/a - no manifest, skill, or package-layout change",
+            "not run - package surface changed; run doctor before merge if install-relevant"
+            if package_touched
+            else "n/a - no manifest, skill, or package-layout change",
         ),
         _item(
             "scanner" in gates,
@@ -218,8 +226,8 @@ CodeRabbit has no bot seat, so they are superseded here.
 Supersedes {numbers}. Refs #271.
 
 ## Affected surface
-- [x] tooling (`tools/`, CI, docs, scripts)
-- [ ] package (`plugin.json`, `skills/`, `config/`, `assets/`, `README.md`, `LICENSE`)
+- [{'x' if tooling_touched else ' '}] tooling (`tools/`, CI, docs, scripts)
+- [{'x' if package_touched else ' '}] package (`plugin.json`, `skills/`, `config/`, `assets/`, `README.md`, `LICENSE`)
 
 ## Verification
 {verification}
@@ -351,15 +359,16 @@ def _set_owned_tip(branch: str, root: Path, runner) -> str:
     return sha
 
 
-def _path_touched(root: Path, base_rev: str, prefix: str, runner) -> set[str]:
+def _changed_paths(root: Path, base_rev: str, runner) -> set[str]:
     proc = runner(["git", "diff", "--name-only", f"{base_rev}..HEAD"], root)
-    return {line for line in proc.stdout.splitlines() if line.startswith(prefix)}
+    _expect(proc, "git diff --name-only")
+    return set(proc.stdout.splitlines())
 
 
 def cmd_plan(args, runner=run) -> int:
     """Print the open Dependabot PRs and the batch branch they would produce."""
     try:
-        prs = fetch_open_prs(args.repo, runner)
+        prs = fetch_open_prs(args.repo, runner, args.base)
     except RuntimeError as exc:
         print(f"dependabot-batch: {exc}", file=sys.stderr)
         return 2
@@ -384,9 +393,9 @@ def _prepare_branch(branch: str, base: str, root: Path, runner) -> str:
     pushed = runner(
         ["git", "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{branch}"], root
     )
+    if pushed.returncode == 0:
+        raise RuntimeError(f"branch {branch!r} is already pushed; delete it or pass --branch")
     if exists.returncode == 0:
-        if pushed.returncode == 0:
-            raise RuntimeError(f"branch {branch!r} is already pushed; delete it or pass --branch")
         owned = _owned_tip(branch, root, runner)
         current = runner(["git", "rev-parse", ref], root).stdout.strip()
         if not owned or owned != current:
@@ -420,7 +429,7 @@ def cmd_prepare(args, runner=run) -> int:
         print("dependabot-batch: no open Dependabot PRs", file=sys.stderr)
         return 1
 
-    dirty = runner(["git", "status", "--porcelain"], root)
+    dirty = runner(["git", "status", "--porcelain", "--untracked-files=normal"], root)
     if dirty.returncode != 0:
         print(f"dependabot-batch: git status failed: {dirty.stderr.strip()[:300]}", file=sys.stderr)
         return 2
@@ -516,7 +525,21 @@ def cmd_prepare(args, runner=run) -> int:
         return 2
 
     gates: dict[str, str] = {}
-    poteto_touched = bool(_path_touched(root, base_sha, POTETO_DIR + "/", runner))
+    changed = _changed_paths(root, base_sha, runner)
+    poteto_touched = any(path.startswith(POTETO_DIR + "/") for path in changed)
+    package_touched = any(
+        path in {"plugin.json", "README.md", "LICENSE"}
+        or path.startswith(("skills/", "config/", "assets/"))
+        for path in changed
+    )
+    tooling_touched = any(
+        path.startswith(("tools/", ".github/"))
+        or path in {
+            "pyproject.toml", "uv.lock", ".python-version",
+            ".coderabbit.yaml", ".gitattributes", ".gitignore",
+        }
+        for path in changed
+    )
     if not args.skip_gates:
         for name, cmd, cwd_rel in GATE_COMMANDS:
             cwd = root / cwd_rel if cwd_rel else root
@@ -535,18 +558,42 @@ def cmd_prepare(args, runner=run) -> int:
                 print(tail(output, 20), file=sys.stderr)
                 return 1
 
+    gated = runner(["git", "rev-parse", "HEAD"], root)
+    if gated.returncode != 0:
+        print("dependabot-batch: git rev-parse HEAD failed", file=sys.stderr)
+        return 2
+    gated_tip = gated.stdout.strip()
+
     try:
         body_file = _git_path(root, "DEPENDABOT_BATCH_BODY.md", runner)
     except RuntimeError as exc:
         print(f"dependabot-batch: {exc}", file=sys.stderr)
         return 2
     body_file.write_text(
-        batch_body(prs, gates, poteto_touched, args.skip_gates), encoding="utf-8"
+        batch_body(
+            prs, gates, poteto_touched, args.skip_gates,
+            package_touched, tooling_touched,
+        ),
+        encoding="utf-8",
     )
 
     if args.push or args.create_pr:
         try:
-            _expect(runner(["git", "push", "-u", "origin", branch], root), "git push")
+            # Push the exact gated commit; another prepare in this checkout
+            # could otherwise move the branch between gating and pushing. The
+            # empty expected OID means the remote branch must not exist yet.
+            _expect(
+                runner(
+                    ["git", "push", f"--force-with-lease=refs/heads/{branch}:",
+                     "origin", f"{gated_tip}:refs/heads/{branch}"],
+                    root,
+                ),
+                "git push",
+            )
+            _expect(
+                runner(["git", "branch", "--set-upstream-to", f"origin/{branch}", branch], root),
+                "git branch --set-upstream-to",
+            )
         except RuntimeError as exc:
             print(f"dependabot-batch: {exc}", file=sys.stderr)
             return 2
@@ -579,6 +626,20 @@ def cmd_prepare(args, runner=run) -> int:
         f"--title {batch_title(prs)!r} --body-file {body_file}"
     )
     return 0
+
+
+def _head_oid(number: int, repo: str, root: Path, runner) -> str:
+    """Current PR head, or '' when the lookup fails or is unparseable."""
+    proc = runner(
+        ["gh", "pr", "view", str(number), "--repo", repo, "--json", "headRefOid"],
+        root,
+    )
+    if proc.returncode != 0 or not proc.stdout.strip():
+        return ""
+    try:
+        return str(json.loads(proc.stdout).get("headRefOid") or "")
+    except json.JSONDecodeError:
+        return ""
 
 
 def _identity_ok(data: dict, repo: str) -> bool:
@@ -702,17 +763,7 @@ def cmd_close(args, runner=run) -> int:
             # `gh pr close` has no head precondition. If Dependabot pushed
             # between the head read and the close, reopen instead of leaving a
             # PR closed on a commit the batch never contained.
-            after = runner(
-                ["gh", "pr", "view", str(number), "--repo", args.repo,
-                 "--json", "headRefOid"],
-                root,
-            )
-            after_oid = ""
-            if after.returncode == 0 and after.stdout.strip():
-                try:
-                    after_oid = str(json.loads(after.stdout).get("headRefOid") or "")
-                except json.JSONDecodeError:
-                    after_oid = ""
+            after_oid = _head_oid(number, args.repo, root, runner)
             if not after_oid:
                 print(
                     f"dependabot-batch: closed #{number} but could not verify its head; "
@@ -740,6 +791,16 @@ def cmd_close(args, runner=run) -> int:
         )
         if deleted.returncode != 0:
             outcome = "already closed" if already_closed else "closed"
+            if not already_closed:
+                live = _head_oid(number, args.repo, root, runner)
+                if live and want and live != want:
+                    reopened = runner(
+                        ["gh", "pr", "reopen", str(number), "--repo", args.repo], root
+                    )
+                    outcome += (
+                        "; PR reopened" if reopened.returncode == 0
+                        else "; PR reopen FAILED"
+                    )
             print(
                 f"dependabot-batch: #{number} {outcome}, but {head} moved or could not "
                 f"be deleted; left the branch in place: {deleted.stderr.strip()[:200]}",
@@ -770,6 +831,7 @@ def main(argv: list[str] | None = None) -> int:
     plan = sub.add_parser("plan", parents=[common], help="list open Dependabot PRs")
     plan.add_argument("--date", default=_today())
     plan.add_argument("--branch", default="")
+    plan.add_argument("--base", default="master", help="only PRs targeting this base ('' = all)")
 
     prepare = sub.add_parser("prepare", parents=[common], help="build and gate the batch branch")
     prepare.add_argument("--date", default=_today())
