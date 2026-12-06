@@ -10,7 +10,7 @@ All notable changes to the pstack-hermes port tooling will be documented in this
   `skills/hermes-agent` skill (loadable after install) plus
   `docs/harness/hermes-agent.md`; the canonical vocabulary table stays solely in
   `docs/hermes-vocabulary.md` (harness links to it instead of copying it), with a
-  corrected `/goals` row. Vocabulary bans remain reverted (empty lists) and the
+  corrected `/goal` row. Vocabulary bans remain reverted (empty lists) and the
   enforcement docs now say so instead of claiming gate coverage.
 - watch-pr waits for required review approval rather than reporting a PR ready when its checks pass; the status table now reports conflicts ahead of outstanding approval, and queue timeouts retain the approval-required reason.
 - Release: a missing CHANGELOG section for the release version now fails the
@@ -38,6 +38,11 @@ All notable changes to the pstack-hermes port tooling will be documented in this
   60s (#288).
 - Corrected the installed-package README bun-lock path and stale release/path
   wording in hand-written docs (#289, #290).
+- Hermes vocabulary: the goal command is `/goal` (hermes has no `/goals`; it
+  pairs with `/subgoal`), and the user-alias redirect for `subagent` /
+  `agent swarm` now names the `swarm` skill's `/swarm` command for fan-out.
+  The harness skill, harness reference, vocabulary table and their contract
+  test stay aligned.
 
 ## [0.16.7] - 2026-12-03
 

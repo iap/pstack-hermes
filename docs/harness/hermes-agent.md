@@ -18,7 +18,8 @@ Summary of the redirect (canonical wording wins):
 - Questions to the user: `clarify`.
 - History: `session_search`.
 - Recurring wake: `hermes cron`.
-- Goals: `goal.md` in the agent store, or the `/goals` command.
+- Goals: `goal.md` in the agent store, or the `/goal` command (with
+  `/subgoal` for extra criteria).
 - Bot control surface: `hermesbot`.
 - Skill creation: `skill_manage` on local/tap skills only.
 - Model panel: `setup-pstack` writes it; resolve its location from the `Path`
@@ -32,8 +33,8 @@ Tool names: `search_files` for glob/grep-style searches, `read_file` for reads.
 ### User-typed aliases
 
 Bare `subagent` and `agent swarm` are user ways of asking for delegation, not banned
-constructs. Redirect them to `delegate_task` (or the **swarm** skill for fan-out);
-the packaged `hermes-agent` skill teaches this redirect.
+constructs. Redirect them to `delegate_task` (or the **swarm** skill, `/swarm`,
+for fan-out); the packaged `hermes-agent` skill teaches this redirect.
 
 ### Enforcement state
 
