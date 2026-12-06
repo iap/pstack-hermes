@@ -36,13 +36,13 @@ jobs:
           # Colour intent: saturated hues for path/type labels (white text),
           # light pastels for manual verdict/assist labels (black text), and
           # platform brand colours for os:*.
+          # --limit 1000: gh default is 30, which would hide existing labels
+          # past the window. Fetch once so a failed lookup stops the step
+          # instead of being mistaken for an absent label.
+          existing="$(gh label list --limit 1000 --json name --jq '.[].name')"
           ensure() {
             local name="$1" color="$2" desc="$3"
-            # --limit 1000: gh default is 30, which would hide existing labels
-            # past the window and abort the run on `create` under set -e.
-            # grep consumes all input (> /dev/null) so the producer cannot
-            # SIGPIPE under pipefail when the match exits early.
-            if gh label list --limit 1000 --json name --jq '.[].name' | grep -xF "$name" >/dev/null; then
+            if grep -qxF "$name" <<<"$existing"; then
               gh label edit "$name" --color "$color" --description "$desc" >/dev/null
               echo "updated: $name"
             else
@@ -72,7 +72,7 @@ jobs:
           # from existing issues and pull requests.
           if [ "${PRUNE:-false}" = "true" ]; then
             for name in cursor-dual-load; do
-              if gh label list --limit 1000 --json name --jq '.[].name' | grep -xF "$name" >/dev/null; then
+              if grep -qxF "$name" <<<"$existing"; then
                 gh label delete "$name" --yes >/dev/null
                 echo "deleted: $name"
               else

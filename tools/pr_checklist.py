@@ -35,7 +35,7 @@ EVIDENCE_HINT_RE = re.compile(r"evidence\s*:|^\s*```", re.IGNORECASE | re.MULTIL
 # Only the template's own evidence placeholders are contradictions; generic
 # angle brackets in pasted output (e.g. `<generics>`) are not.
 TEMPLATE_PLACEHOLDER_RE = re.compile(
-    r"<(?:output|git status --porcelain output)\b", re.IGNORECASE
+    r"<(?:output|git status --porcelain output)(?:>|,)", re.IGNORECASE
 )
 
 
