@@ -34,9 +34,10 @@ install iap/pstack-hermes --ref <new-package-SHA> --force --enable`.
 
 Skills are opt-in on the portable path: load one with
 `skill_view` id `agent-plugin-pstack-<digest>:<skill-name>` (digest = first
-8 hex of the sha256 of the plugin key, stable while the install dir is named
-`pstack`). For `/<name>` slash commands instead, add this package's `skills`
-dir to `skills.external_dirs` in the hermes `config.yaml` — trade-off: skills
+8 hex of the sha256 of the plugin key; the `pstack` slug and digest both follow
+the plugin key, normally the install directory name, so use the registered
+namespace if the directory is renamed). For `/<name>` slash commands instead,
+add this package's `skills` dir to `skills.external_dirs` in the hermes `config.yaml` — trade-off: skills
 enter the prompt index with 60-char descriptions and lose the namespace.
 
 ## Update
