@@ -70,8 +70,10 @@ Stop spawning when the remaining work is one file or one command.
   the PR's remote branch. If the local owning branch exists, fast-forward it to
   the fetched head; if that is not a clean fast-forward, stop and report the
   branch state instead of starting the fix. If it does not exist, create it from
-  the fetched PR head. Then add a worktree on that PR's owning branch
-  (`git worktree add <dir> <owning-branch>`).
+  the fetched PR head with tracking configured
+  (`git branch --track <owning-branch> refs/remotes/<remote>/<branch>`), so
+  `branch.<name>.remote`/`merge` are set for the PR workflow and pushes. Then add
+  a worktree on that PR's owning branch (`git worktree add <dir> <owning-branch>`).
 - **Cleanup audit is not read-only.** `worktree-audit.sh` walks every linked
   worktree and fetches shared remote-tracking refs. Do not run it while a
   foreign linked worktree exists unless the user explicitly asks; list that
