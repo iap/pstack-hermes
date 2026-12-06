@@ -32,7 +32,7 @@ Tool names: `search_files` for `Glob`/`Grep`, `read_file` for `Read`.
 
 ## User-typed aliases
 
-Bare `subagent` and `agent swarm` are user ways of asking for delegation, not banned constructs. Redirect them to `delegate_task` (or the **swarm** skill for fan-out: `/swarm` when the skills dir is in `skills.external_dirs`, else `skill_view` id `agent-plugin-pstack-<digest>:swarm`, where `<digest>` is the first 8 hex digits of the sha256 of the plugin key, stable while the install dir is named `pstack`); the packaged `skills/hermes-agent` skill teaches this redirect.
+Bare `subagent` and `agent swarm` are user ways of asking for delegation, not banned constructs. Redirect them to `delegate_task` (or the **swarm** skill for fan-out: `/swarm` when the skills dir is in `skills.external_dirs`, else `skill_view` id `agent-plugin-pstack-<digest>:swarm`, where `<digest>` is the first 8 hex digits of the sha256 of the plugin key; both the `pstack` slug and `<digest>` follow the plugin key (normally the install directory name), so use the registered namespace if the directory is renamed); the packaged `skills/hermes-agent` skill teaches this redirect.
 
 ## Enforcement
 
