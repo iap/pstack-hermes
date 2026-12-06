@@ -67,15 +67,17 @@ Stop spawning when the remaining work is one file or one command.
   never assuming `master` or `main`. For a fix to an open PR, first check
   `git worktree list`: if another worktree already has the PR's owning branch
   checked out, stop and report rather than update or fork it. Otherwise fetch
-  the PR's remote branch and fast-forward the local owning branch to that remote
-  head before adding the worktree; if the update is not a clean fast-forward,
-  stop and report the branch state instead of starting the fix. Then add a
-  worktree on that PR's owning branch (`git worktree add <dir> <owning-branch>`).
+  the PR's remote branch. If the local owning branch exists, fast-forward it to
+  the fetched head; if that is not a clean fast-forward, stop and report the
+  branch state instead of starting the fix. If it does not exist, create it from
+  the fetched PR head. Then add a worktree on that PR's owning branch
+  (`git worktree add <dir> <owning-branch>`).
 - **Cleanup audit is not read-only.** `worktree-audit.sh` walks every linked
   worktree and fetches shared remote-tracking refs. Do not run it while a
   foreign linked worktree exists unless the user explicitly asks; list that
   worktree with `git worktree list` and defer cleanup instead. The helper
-  never deletes.
+  never deletes worktrees or refs; its fetches are non-pruning
+  (`--no-prune --no-prune-tags`).
 - **Shared refs are not yours.** Do not force-push, delete, or retag a branch
   or tag you did not create, and never move an existing tag.
 - **Parallel machines.** Each machine or worktree owns its checkout and

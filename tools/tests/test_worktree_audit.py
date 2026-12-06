@@ -382,3 +382,41 @@ def test_audit_reports_unmerged_descendant(tmp_path):
     assert rows, result.stdout
     # The feature commit is not an ancestor of the pinned trunk commit.
     assert "\tno\t" in rows[0], rows[0]
+
+
+def test_audit_fetches_without_pruning(tmp_path):
+    """The audit must not delete refs when the user enables fetch pruning."""
+    upstream = tmp_path / "prune-upstream.git"
+    repo = tmp_path / "prune-repo"
+    subprocess.run(["git", "init", "-q", "--bare", str(upstream)], check=True)
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    subprocess.run(["git", "-C", str(repo), "config", "user.email", "test@example.com"], check=True)
+    subprocess.run(["git", "-C", str(repo), "config", "user.name", "Test"], check=True)
+    (repo / "file.txt").write_text("base", encoding="utf-8")
+    subprocess.run(["git", "-C", str(repo), "add", "file.txt"], check=True)
+    subprocess.run(["git", "-C", str(repo), "commit", "-qm", "base"], check=True)
+    branch = subprocess.check_output(
+        ["git", "-C", str(repo), "symbolic-ref", "--short", "HEAD"], text=True
+    ).strip()
+    subprocess.run(["git", "-C", str(repo), "remote", "add", "origin", str(upstream)], check=True)
+    subprocess.run(["git", "-C", str(repo), "push", "-q", "origin", branch], check=True)
+    subprocess.run(
+        ["git", "--git-dir=" + str(upstream), "symbolic-ref", "HEAD", f"refs/heads/{branch}"],
+        check=True,
+    )
+    subprocess.run(["git", "-C", str(repo), "config", f"branch.{branch}.remote", "origin"], check=True)
+    subprocess.run(
+        ["git", "-C", str(repo), "config", f"branch.{branch}.merge", f"refs/heads/{branch}"],
+        check=True,
+    )
+    subprocess.run(["git", "-C", str(repo), "update-ref", "refs/remotes/origin/stale", "HEAD"], check=True)
+    subprocess.run(["git", "-C", str(repo), "tag", "local-only"], check=True)
+    subprocess.run(["git", "-C", str(repo), "config", "fetch.prune", "true"], check=True)
+    subprocess.run(["git", "-C", str(repo), "config", "fetch.pruneTags", "true"], check=True)
+
+    result = subprocess.run(["bash", str(AUDIT), str(repo)], capture_output=True, text=True, check=False)
+
+    assert result.returncode == 0, result.stderr
+    refs = subprocess.check_output(["git", "-C", str(repo), "show-ref"], text=True)
+    assert "refs/remotes/origin/stale" in refs
+    assert "refs/tags/local-only" in refs
