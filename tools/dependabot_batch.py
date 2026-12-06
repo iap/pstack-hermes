@@ -32,6 +32,7 @@ import datetime as dt
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -123,9 +124,9 @@ def parse_prs(payload: str | list, base_repo: str = "") -> list[dict]:
         if not head.startswith(DEPENDABOT_PREFIX):
             continue
         if base_repo:
-            if str(pr.get("author") or "") not in DEPENDABOT_AUTHORS:
+            if str(pr.get("author") or "").casefold() not in DEPENDABOT_AUTHORS:
                 continue
-            if str(pr.get("headRepo") or "") != base_repo:
+            if str(pr.get("headRepo") or "").casefold() != base_repo.casefold():
                 continue
         parts = head.split("/")
         out.append(
@@ -309,13 +310,14 @@ def _require_origin_repo(root: Path, repo: str, runner) -> None:
             raise RuntimeError(f"cannot read origin remote: {(proc.stderr or '').strip()[:300]}")
         urls["push" if extra else "fetch"] = proc.stdout.strip()
     expected = repo.casefold()
-    if (
-        _repo_from_remote(urls["fetch"]).casefold() != expected
-        or _repo_from_remote(urls["push"]).casefold() != expected
-    ):
+    fetch_repo = _repo_from_remote(urls["fetch"])
+    push_repo = _repo_from_remote(urls["push"])
+    if fetch_repo.casefold() != expected or push_repo.casefold() != expected:
+        # Never echo the URLs: an HTTPS remote can embed a credential.
         raise RuntimeError(
             f"origin does not match --repo {repo} "
-            f"(fetch={urls['fetch'] or '?'}, push={urls['push'] or '?'})"
+            f"(fetch={fetch_repo or 'unsupported remote'}, "
+            f"push={push_repo or 'unsupported remote'})"
         )
 
 
@@ -467,7 +469,10 @@ def cmd_prepare(args, runner=run) -> int:
 
     branch = args.branch or batch_branch(args.date)
     try:
-        _expect(runner(["git", "fetch", "origin", "--prune"], root), "git fetch")
+        _expect(
+            runner(["git", "fetch", "origin", "--prune", "--no-prune-tags"], root),
+            "git fetch",
+        )
         base_sha = _prepare_branch(branch, args.base, root, runner)
         applied = 0
         for pr in prs:
@@ -643,10 +648,17 @@ def cmd_prepare(args, runner=run) -> int:
     state = "gates skipped (--skip-gates)" if args.skip_gates else "gates passed"
     print(f"dependabot-batch: branch {branch!r} prepared; {state}")
     print(f"  body: {body_file}")
-    print(f"  next: git push -u origin {branch}")
+    print(f"  next: cd {shlex.quote(str(root))}")
+    if not args.push:
+        print(
+            f"        git push --force-with-lease=refs/heads/{branch}: "
+            f"origin {gated_tip}:refs/heads/{branch}"
+        )
     print(
-        f"        gh pr create --repo {args.repo} --base {args.base} --head {branch} "
-        f"--title {batch_title(prs)!r} --body-file {body_file}"
+        f"        gh pr create --repo {shlex.quote(args.repo)} "
+        f"--base {shlex.quote(args.base)} --head {shlex.quote(branch)} "
+        f"--title {shlex.quote(batch_title(prs))} "
+        f"--body-file {shlex.quote(str(body_file))}"
     )
     return 0
 
@@ -670,7 +682,7 @@ def _identity_ok(data: dict, repo: str) -> bool:
     # REST discovery path uses `dependabot[bot]`. Normalize the gh prefix.
     author = str((data.get("author") or {}).get("login") or "").removeprefix("app/")
     head_repo = str((data.get("headRepository") or {}).get("nameWithOwner") or "")
-    return author in DEPENDABOT_AUTHORS and head_repo == repo
+    return author.casefold() in DEPENDABOT_AUTHORS and head_repo.casefold() == repo.casefold()
 
 
 def cmd_close(args, runner=run) -> int:
@@ -829,7 +841,7 @@ def cmd_close(args, runner=run) -> int:
                 continue
         deleted = runner(
             ["git", "push", f"--force-with-lease=refs/heads/{head}:{want}",
-             "origin", "--delete", head],
+             "origin", "--delete", f"refs/heads/{head}"],
             root,
         )
         if deleted.returncode != 0:

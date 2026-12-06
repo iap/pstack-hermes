@@ -146,6 +146,11 @@ def test_parse_prs_keeps_only_genuine_origin_dependabot_prs():
     assert out[1]["ecosystem"] == "uv"
 
 
+def test_parse_prs_repo_match_is_case_insensitive():
+    out = dependabot_batch.parse_prs(json.dumps(RAW), "IAP/PStack-Hermes")
+    assert [pr["number"] for pr in out] == [267, 269]
+
+
 def test_fetch_open_prs_parses_paginated_ndjson():
     ndjson = "\n".join(json.dumps(row) for row in RAW)
     runner = FakeRunner([("gh api --paginate", _proc(0, ndjson, ""))])
@@ -279,7 +284,7 @@ def test_close_after_merge_closes_and_deletes():
             (_head_prefix(), _proc(0, json.dumps({"headRefOid": OID_267}), "")),
             (
                 f"git push --force-with-lease=refs/heads/{ORIGINAL}:{OID_267} "
-                f"origin --delete {ORIGINAL}",
+                f"origin --delete refs/heads/{ORIGINAL}",
                 _proc(0, "", ""),
             ),
         ]
@@ -303,7 +308,7 @@ def test_close_reports_a_failed_delete():
             (_head_prefix(), _proc(0, json.dumps({"headRefOid": OID_267}), "")),
             (
                 f"git push --force-with-lease=refs/heads/{ORIGINAL}:{OID_267} "
-                f"origin --delete {ORIGINAL}",
+                f"origin --delete refs/heads/{ORIGINAL}",
                 _proc(1, "", "stale info"),
             ),
         ]
@@ -322,6 +327,24 @@ def test_repo_from_remote_parses_github_urls():
     assert dependabot_batch._repo_from_remote(f"git@github.com:{REPO}.git") == REPO
     assert dependabot_batch._repo_from_remote(f"ssh://git@github.com/{REPO}") == REPO
     assert dependabot_batch._repo_from_remote("https://example.com/x/y.git") == ""
+
+
+def test_origin_mismatch_diagnostic_omits_credentials():
+    runner = FakeRunner(
+        [
+            (
+                "git remote get-url origin",
+                _proc(0, "https://user:secret@github.com/other/repo.git\n", ""),
+            ),
+        ]
+    )
+    message = ""
+    try:
+        dependabot_batch._require_origin_repo(Path("."), REPO, runner)
+    except RuntimeError as exc:
+        message = str(exc)
+    assert "secret" not in message
+    assert "other/repo" in message
 
 
 def test_prepare_refuses_a_mismatched_origin_remote(capsys):
@@ -415,7 +438,7 @@ def test_close_reopens_when_the_delete_lease_sees_a_late_change(capsys):
             ),
             (
                 f"git push --force-with-lease=refs/heads/{ORIGINAL}:{OID_267} "
-                f"origin --delete {ORIGINAL}",
+                f"origin --delete refs/heads/{ORIGINAL}",
                 _proc(1, "", "stale info"),
             ),
             (f"gh pr reopen 267 --repo {REPO}", _proc(0, "", "")),
@@ -438,7 +461,7 @@ def test_close_does_not_reopen_a_pr_closed_by_another_actor(capsys):
             (_view_prefix(), _proc(0, json.dumps(_original()), "")),
             (
                 f"gh pr close 267 --repo {REPO}",
-                _proc(0, "Pull request #267 is already closed\n", ""),
+                _proc(0, "", "Pull request #267 is already closed\n"),
             ),
         ]
     )
@@ -458,7 +481,7 @@ def test_close_completes_an_already_closed_pr_with_an_absent_branch():
                 _proc(0, json.dumps(batch), ""),
             ),
             (_view_prefix(), _proc(0, json.dumps(_original(state="CLOSED")), "")),
-            ("git ls-remote --heads origin", _proc(0, "", "")),
+            (f"git ls-remote --heads origin {ORIGINAL}", _proc(0, "", "")),
         ]
     )
     assert dependabot_batch.cmd_close(_close_args(batch_pr=300), runner) == 0
@@ -475,12 +498,12 @@ def test_close_reports_a_failed_delete_for_an_already_closed_pr(capsys):
             ),
             (_view_prefix(), _proc(0, json.dumps(_original(state="CLOSED")), "")),
             (
-                "git ls-remote --heads origin",
+                f"git ls-remote --heads origin {ORIGINAL}",
                 _proc(0, f"abc\trefs/heads/{ORIGINAL}\n", ""),
             ),
             (
                 f"git push --force-with-lease=refs/heads/{ORIGINAL}:{OID_267} "
-                f"origin --delete {ORIGINAL}",
+                f"origin --delete refs/heads/{ORIGINAL}",
                 _proc(1, "", "stale info"),
             ),
         ]
