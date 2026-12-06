@@ -1,7 +1,7 @@
 [project]
 name = "pstack-hermes"
 version = "0.5.0"
-description = "Converter and validator tooling for the pstack Cursor->hermes port (the shipped package itself is content-only and needs no Python)."
+description = "Validation and CI tooling for the pstack Hermes package (the shipped package itself is content-only and needs no Python)."
 requires-python = ">=3.11"
 dependencies = []
 
@@ -33,7 +33,7 @@ extend-exclude = [".venv"]
 
 [tool.ruff.lint]
 # pycodestyle errors (default classes) + pyflakes + isort + pyupgrade + bugbear.
-# E501 is excluded: the converter's anchor literals are long data strings by nature.
+# E501 is excluded: some anchor and fixture literals are long data strings.
 select = ["E4", "E7", "E9", "F", "I", "UP", "B"]
 
 [tool.pytest.ini_options]

@@ -34,11 +34,6 @@ def bun_versions(root: Path) -> dict[str, str]:
     return dict(BUN_ENTRY_RE.findall(text))
 
 
-def npm_versions(root: Path) -> dict[str, str]:
-    # package-lock.json was removed; the npm side no longer exists.
-    return {}
-
-
 def _is_exact_version(value: str) -> bool:
     # Only enforce version equality for pinned (exact) declarations. Ranges
     # and "latest" resolve to a concrete version in bun.lock, so equality

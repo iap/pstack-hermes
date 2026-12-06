@@ -31,7 +31,9 @@ Poteto checkers: see [CONTRIBUTING Setup](../../CONTRIBUTING.md#setup)
 ## Hermes vocabulary
 
 Speak **hermes** in package output, docs, and tooling. Enforced by
-`tools/bans.py` + `HERMES_ADAPTATION_BANS` in `validate.py`.
+`HERMES_ADAPTATION_BANS` in `validate.py`; the delegation/transcript token
+lists in `tools/bans.py` are empty (reverted), so `scanner_gate.py
+--vocab-only` is a no-op.
 Single mapping home: [hermes-vocabulary.md](../hermes-vocabulary.md).
 
 | Use | Banned alias |

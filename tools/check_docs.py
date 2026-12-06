@@ -62,7 +62,6 @@ WORKFLOW_TOKEN_RE = re.compile(r"`([A-Za-z0-9_.-]+\.ya?ml)`")
 STALE_PATH_RE = re.compile(
     r"(?<![\w./-])pstack/(?:skills|config|assets|agents|docs|patches)/"
     r"|pstack/(?:plugin\.json|README\.md|\.gitattributes)"
-    r"|pstack/\.build-provenance"
     r"|\$PWD/pstack"
     r"|pwd\)/pstack"
 )
