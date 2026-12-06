@@ -38,7 +38,7 @@ for the rest of the turn:
 
 Tool names: `search_files` for glob/grep-style searches, `read_file` for reads.
 
-If the user types `subagent` or `agent swarm` for delegating, redirect to `delegate_task` (or the **swarm** skill, `/swarm`, for fan-out).
+If the user types `subagent` or `agent swarm` for delegating, redirect to `delegate_task` (or the **swarm** skill for fan-out: `/swarm` when the skills dir is in `skills.external_dirs`, else `skill_view` id `agent-plugin-pstack-<digest>:swarm`).
 
 Vocabulary bans are reverted: `DELEGATION_VOCAB_BANS` and
 `TRANSCRIPT_VOCAB_BANS` in `tools/bans.py` are empty, so the scanner gate no

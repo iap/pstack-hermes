@@ -40,9 +40,10 @@ All notable changes to the pstack-hermes port tooling will be documented in this
   wording in hand-written docs (#289, #290).
 - Hermes vocabulary: the goal command is `/goal` (hermes has no `/goals`; it
   pairs with `/subgoal`), and the user-alias redirect for `subagent` /
-  `agent swarm` now names the `swarm` skill's `/swarm` command for fan-out.
-  The harness skill, harness reference, vocabulary table and their contract
-  test stay aligned.
+  `agent swarm` now names the `swarm` skill for fan-out, qualifying `/swarm` as
+  the slash form under `skills.external_dirs` and the namespaced `skill_view`
+  id otherwise. The harness skill, harness reference, vocabulary table and
+  their contract test stay aligned.
 
 ## [0.16.7] - 2026-12-03
 
