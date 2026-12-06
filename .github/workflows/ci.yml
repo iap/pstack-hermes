@@ -51,8 +51,8 @@ jobs:
         run: uv run --frozen tools/dist_checkout_check.py --package . --source-tree
 
       # A build must never modify tracked files; if one changes, the tree
-      # is not clean and the gate above is suspect. A leftover
-      # pstack.tmp-build / pstack.prev-build scratch dir still fails here.
+      # is not clean and the gate above is suspect. A leftover scratch
+      # tree or generated file still fails here.
       - name: Assert no tracked file changed by the build
         shell: bash
         run: |
