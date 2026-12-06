@@ -306,16 +306,18 @@ def _owned_tip(branch: str, root: Path, runner) -> str:
     return proc.stdout.strip() if proc.returncode == 0 else ""
 
 
-def _set_owned_tip(branch: str, root: Path, runner) -> None:
+def _set_owned_tip(branch: str, root: Path, runner) -> str:
     tip = runner(["git", "rev-parse", "HEAD"], root)
     if tip.returncode != 0:
         raise RuntimeError("git rev-parse HEAD failed")
-    _expect(runner(["git", "update-ref", OWNED_REF + branch, tip.stdout.strip()], root),
+    sha = tip.stdout.strip()
+    _expect(runner(["git", "update-ref", OWNED_REF + branch, sha], root),
             "git update-ref")
+    return sha
 
 
-def _path_touched(root: Path, base: str, prefix: str, runner) -> set[str]:
-    proc = runner(["git", "diff", "--name-only", f"origin/{base}..HEAD"], root)
+def _path_touched(root: Path, base_rev: str, prefix: str, runner) -> set[str]:
+    proc = runner(["git", "diff", "--name-only", f"{base_rev}..HEAD"], root)
     return {line for line in proc.stdout.splitlines() if line.startswith(prefix)}
 
 
@@ -336,8 +338,12 @@ def cmd_plan(args, runner=run) -> int:
     return 0
 
 
-def _prepare_branch(branch: str, base: str, root: Path, runner) -> None:
-    """Create the batch branch, or reset a branch this tool provably wrote."""
+def _prepare_branch(branch: str, base: str, root: Path, runner) -> str:
+    """Create the batch branch, or reset a branch this tool provably wrote.
+
+    Returns the base commit the branch started from. Callers must squash
+    against this immutable OID: `origin/{base}` can advance during the run.
+    """
     ref = f"refs/heads/{branch}"
     exists = runner(["git", "rev-parse", "--verify", "--quiet", ref], root)
     pushed = runner(
@@ -357,7 +363,7 @@ def _prepare_branch(branch: str, base: str, root: Path, runner) -> None:
         _expect(runner(["git", "reset", "--hard", f"origin/{base}"], root), "git reset")
     else:
         _expect(runner(["git", "switch", "-c", branch, f"origin/{base}"], root), "git switch")
-    _set_owned_tip(branch, root, runner)
+    return _set_owned_tip(branch, root, runner)
 
 
 def cmd_prepare(args, runner=run) -> int:
@@ -388,10 +394,9 @@ def cmd_prepare(args, runner=run) -> int:
         return 1
 
     branch = args.branch or batch_branch(args.date)
-    base_ref = f"origin/{args.base}"
     try:
         _expect(runner(["git", "fetch", "origin", "--prune"], root), "git fetch")
-        _prepare_branch(branch, args.base, root, runner)
+        base_sha = _prepare_branch(branch, args.base, root, runner)
         applied = 0
         for pr in prs:
             head = pr["headRefName"]
@@ -426,10 +431,17 @@ def cmd_prepare(args, runner=run) -> int:
                 return 1
             if runner(["git", "diff", "--cached", "--quiet"], root).returncode == 0:
                 continue
-            _expect(
-                runner(["git", "commit", "-m", f"temp: batch #{pr['number']}"], root),
-                "git commit",
-            )
+            committed = runner(["git", "commit", "-m", f"temp: batch #{pr['number']}"], root)
+            if committed.returncode != 0:
+                runner(["git", "reset", "--hard", "HEAD"], root)
+                _set_owned_tip(branch, root, runner)
+                detail = (committed.stderr or committed.stdout).strip()[:300]
+                print(
+                    f"dependabot-batch: temp commit failed for #{pr['number']} ({detail}); "
+                    f"branch {branch!r} keeps earlier updates",
+                    file=sys.stderr,
+                )
+                return 1
             _set_owned_tip(branch, root, runner)
             applied += 1
         if applied == 0:
@@ -440,7 +452,7 @@ def cmd_prepare(args, runner=run) -> int:
             raise RuntimeError("git rev-parse HEAD failed")
         prev_tip_sha = prev_tip.stdout.strip()
         try:
-            _expect(runner(["git", "reset", "--soft", base_ref], root), "git reset --soft")
+            _expect(runner(["git", "reset", "--soft", base_sha], root), "git reset --soft")
             message = "\n".join(
                 f"- #{pr['number']} {pr['ecosystem']}: {pr['title']}" for pr in prs
             )
@@ -463,7 +475,7 @@ def cmd_prepare(args, runner=run) -> int:
         return 2
 
     gates: dict[str, str] = {}
-    poteto_touched = bool(_path_touched(root, args.base, POTETO_DIR + "/", runner))
+    poteto_touched = bool(_path_touched(root, base_sha, POTETO_DIR + "/", runner))
     if not args.skip_gates:
         for name, cmd, cwd_rel in GATE_COMMANDS:
             cwd = root / cwd_rel if cwd_rel else root
@@ -529,7 +541,9 @@ def cmd_prepare(args, runner=run) -> int:
 
 
 def _identity_ok(data: dict, repo: str) -> bool:
-    author = str((data.get("author") or {}).get("login") or "")
+    # `gh pr view --json author` exports bot logins as `app/dependabot`; the
+    # REST discovery path uses `dependabot[bot]`. Normalize the gh prefix.
+    author = str((data.get("author") or {}).get("login") or "").removeprefix("app/")
     head_repo = str((data.get("headRepository") or {}).get("nameWithOwner") or "")
     return author in DEPENDABOT_AUTHORS and head_repo == repo
 
@@ -636,6 +650,32 @@ def cmd_close(args, runner=run) -> int:
             if closed.returncode != 0:
                 print(f"dependabot-batch: close #{number} failed: "
                       f"{closed.stderr.strip()[:200]}", file=sys.stderr)
+                failures += 1
+                continue
+            # `gh pr close` has no head precondition. If Dependabot pushed
+            # between the head read and the close, reopen instead of leaving a
+            # PR closed on a commit the batch never contained.
+            after = runner(
+                ["gh", "pr", "view", str(number), "--repo", args.repo,
+                 "--json", "headRefOid"],
+                root,
+            )
+            after_oid = ""
+            if after.returncode == 0 and after.stdout.strip():
+                try:
+                    after_oid = str(json.loads(after.stdout).get("headRefOid") or "")
+                except json.JSONDecodeError:
+                    after_oid = ""
+            if want and after_oid and after_oid != want:
+                reopened = runner(
+                    ["gh", "pr", "reopen", str(number), "--repo", args.repo], root
+                )
+                outcome = "reopened" if reopened.returncode == 0 else "reopen FAILED"
+                print(
+                    f"dependabot-batch: skip #{number}: head moved during close "
+                    f"({after_oid[:7]} != {want[:7]}); {outcome}",
+                    file=sys.stderr,
+                )
                 failures += 1
                 continue
         deleted = runner(
