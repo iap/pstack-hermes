@@ -28,6 +28,10 @@ Everything below follows from that rule.
 - Parallelize independent reads/triage/verification with `delegate_task`
   workers; keep one writer per file, and never parallelize rebase, rebuild, or
   push. Details: [docs/agent/dev-ops.md](docs/agent/dev-ops.md).
+- **Don't touch other work unless the user asks.** Never stage, commit, stash,
+  clean, reset, or discard dirty/staged/untracked files, other branches, or
+  other worktrees you did not create. Report what you found and work around it.
+  Details: [docs/agent/dev-ops.md](docs/agent/dev-ops.md).
 
 ## Do not
 
