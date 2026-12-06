@@ -22,6 +22,7 @@ RAW = [
         "headRefName": "dependabot/github_actions/master/actions-minor-patch-abc",
         "headRefOid": OID_267,
         "url": "https://example/267",
+        "baseRefName": "master",
         "author": "dependabot[bot]",
         "headRepo": REPO,
     },
@@ -31,6 +32,7 @@ RAW = [
         "headRefName": ORIGINAL,
         "headRefOid": OID_269,
         "url": "https://example/269",
+        "baseRefName": "master",
         "author": "dependabot[bot]",
         "headRepo": REPO,
     },
@@ -130,6 +132,31 @@ def test_fetch_open_prs_parses_paginated_ndjson():
     runner = FakeRunner([("gh api --paginate", _proc(0, ndjson, ""))])
     out = dependabot_batch.fetch_open_prs(REPO, runner)
     assert [pr["number"] for pr in out] == [267, 269]
+
+
+def test_fetch_open_prs_filters_base_branch():
+    rows = [dict(RAW[0]), dict(RAW[1], baseRefName="release/0.16")]
+    ndjson = "\n".join(json.dumps(row) for row in rows)
+    runner = FakeRunner([("gh api --paginate", _proc(0, ndjson, ""))])
+    out = dependabot_batch.fetch_open_prs(REPO, runner, base="master")
+    assert [pr["number"] for pr in out] == [267]
+
+
+def test_plan_reports_discovery_failure(capsys):
+    runner = FakeRunner([("gh api --paginate", _proc(1, "", "boom"))])
+    args = SimpleNamespace(repo=REPO, date="2026-12-08", branch="")
+    assert dependabot_batch.cmd_plan(args, runner) == 2
+    assert "boom" in capsys.readouterr().err
+
+
+def test_prepare_reports_discovery_failure(capsys):
+    runner = FakeRunner([("gh api --paginate", _proc(1, "", "boom"))])
+    args = SimpleNamespace(
+        repo=REPO, root=Path("."), date="2026-12-08", base="master",
+        branch="", push=False, create_pr=False, skip_gates=False,
+    )
+    assert dependabot_batch.cmd_prepare(args, runner) == 2
+    assert "boom" in capsys.readouterr().err
 
 
 def test_supersedes_marker_records_heads():
@@ -370,7 +397,7 @@ def test_prepare_restores_the_owned_tip_when_the_final_commit_fails(capsys):
             ("gh api --paginate", _proc(0, ndjson, "")),
             ("git status --porcelain", _proc(0, "", "")),
             ("git fetch origin --prune", _proc(0, "", "")),
-            ("git fetch origin dependabot/", _proc(0, "", "")),
+            ("git fetch --no-prune --no-prune-tags origin dependabot/", _proc(0, "", "")),
             ("git rev-parse --verify --quiet refs/heads/", _proc(1, "", "")),
             ("git rev-parse --verify --quiet refs/remotes/origin/", _proc(1, "", "")),
             ("git switch -c ", _proc(0, "", "")),

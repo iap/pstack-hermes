@@ -132,6 +132,7 @@ def parse_prs(payload: str | list, base_repo: str = "") -> list[dict]:
                 "title": str(pr.get("title") or ""),
                 "headRefName": head,
                 "headRefOid": str(pr.get("headRefOid") or ""),
+                "baseRefName": str(pr.get("baseRefName") or ""),
                 "url": str(pr.get("url") or ""),
                 "ecosystem": parts[1] if len(parts) > 1 else "",
                 "author": str(pr.get("author") or ""),
@@ -257,21 +258,27 @@ def _expect(proc: subprocess.CompletedProcess, what: str) -> None:
         raise RuntimeError(f"{what} failed: {detail[:500]}")
 
 
-def fetch_open_prs(repo: str, runner=run) -> list[dict]:
-    """Page through all open PRs, keeping the origin-hosted Dependabot ones."""
+def fetch_open_prs(repo: str, runner=run, base: str = "") -> list[dict]:
+    """Page through open PRs, keeping origin-hosted Dependabot ones.
+
+    When `base` is set, only PRs targeting that branch are returned: batching a
+    Dependabot PR for another release branch into a master batch would land the
+    wrong update.
+    """
     proc = runner(
         [
             "gh", "api", "--paginate",
             f"repos/{repo}/pulls?state=open&per_page=100",
             "--jq",
             ".[] | {number, title, headRefName: .head.ref, url: .html_url, "
-            "headRefOid: (.head.sha // \"\"), author: .user.login, "
-            "headRepo: (.head.repo.full_name // \"\")}",
+            "headRefOid: (.head.sha // \"\"), baseRefName: .base.ref, "
+            "author: .user.login, headRepo: (.head.repo.full_name // \"\")}",
         ]
     )
     _expect(proc, "gh api pulls")
     rows = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
-    return parse_prs(rows, repo)
+    prs = parse_prs(rows, repo)
+    return [pr for pr in prs if not base or pr["baseRefName"] == base]
 
 
 def poteto_gate(root: Path, runner=run) -> tuple[bool, str]:
@@ -314,7 +321,11 @@ def _path_touched(root: Path, base: str, prefix: str, runner) -> set[str]:
 
 def cmd_plan(args, runner=run) -> int:
     """Print the open Dependabot PRs and the batch branch they would produce."""
-    prs = fetch_open_prs(args.repo, runner)
+    try:
+        prs = fetch_open_prs(args.repo, runner)
+    except RuntimeError as exc:
+        print(f"dependabot-batch: {exc}", file=sys.stderr)
+        return 2
     if not prs:
         print("dependabot-batch: no open Dependabot PRs")
         return 0
@@ -359,7 +370,11 @@ def cmd_prepare(args, runner=run) -> int:
         return 2
 
     root = args.root
-    prs = fetch_open_prs(args.repo, runner)
+    try:
+        prs = fetch_open_prs(args.repo, runner, args.base)
+    except RuntimeError as exc:
+        print(f"dependabot-batch: {exc}", file=sys.stderr)
+        return 2
     if not prs:
         print("dependabot-batch: no open Dependabot PRs", file=sys.stderr)
         return 1
@@ -387,7 +402,10 @@ def cmd_prepare(args, runner=run) -> int:
                     file=sys.stderr,
                 )
                 return 1
-            _expect(runner(["git", "fetch", "origin", head], root), f"git fetch {head}")
+            _expect(
+                runner(["git", "fetch", "--no-prune", "--no-prune-tags", "origin", head], root),
+                f"git fetch {head}",
+            )
             fetched = runner(["git", "rev-parse", "FETCH_HEAD"], root).stdout.strip()
             if fetched != recorded:
                 print(
