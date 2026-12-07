@@ -108,28 +108,14 @@ jobs:
             exit 1
           fi
 
-          # Qodo's review is recorded as a pull-request review (GraphQL
-          # latestReviews carries the reviewed commit), not as a parseable
-          # issue comment; reading it from reviews avoids trusting marker
-          # text in comments. No review recorded yet reads as "no review yet".
-          qodo_gl_query="$(cat <<'GRAPHQL'
-          query($owner:String!,$repo:String!,$pr:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$pr){latestReviews(first:100){nodes{author{login} commit{oid} submittedAt}}}}}
-          GRAPHQL
-          )"
-          qodo_gl=""
-          if qodo_gl="$(gh api graphql -f query="$qodo_gl_query" -F owner="$OWNER" -F repo="$REPO" -F pr="$PR" 2>"$work/qodo.err")" && jq -e '.data.repository.pullRequest.latestReviews.nodes | type == "array"' >/dev/null 2>&1 <<<"$qodo_gl"; then
-            qodo_node="$(jq -c '[.data.repository.pullRequest.latestReviews.nodes[] | select(.author.login == "qodo-code-review" or .author.login == "qodo-code-review[bot]")] | sort_by(.submittedAt) | last // empty' <<<"$qodo_gl")"
-            if [ -n "$qodo_node" ]; then
-              qodo_at="$(jq -r .submittedAt <<<"$qodo_node")"
-              qodo_sha="$(jq -r .commit.oid <<<"$qodo_node")"
-            else
-              qodo_at="no review yet"
-              qodo_sha="n/a"
-            fi
+          # Qodo posts issue comments, not pull-request reviews; its comment
+          # footer records the reviewed commit. Parse that instead of querying
+          # latestReviews, which always read "no review yet".
+          qodo_sha="$(jq -r '[.[][] | select((.user.login // "") as $u | ["qodo-code-review[bot]","qodo-code-review"] | index($u) != null) | (.body // "") | match("github\\.com/[^/]+/[^/]+/commit/(?<sha>[0-9a-f]{40})"; "g") | .captures[0].string] | last // empty' <<<"$comments_json")"
+          if [ -n "$qodo_sha" ]; then
+            qodo_at="issue comment"
           else
-            cat "$work/qodo.err" >&2
-            echo "$qodo_gl" >&2
-            qodo_at="unavailable (review query failed or malformed response; see log)"
+            qodo_at="no review yet"
             qodo_sha="n/a"
           fi
 

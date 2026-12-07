@@ -204,11 +204,132 @@ def test_unresolved_threads_block_when_reported():
 
 def test_ledger_head_mismatch_blocks_and_match_passes():
     head = "a" * 40
-    assert gate.evaluate([CR_CLEAN], BODY_CLEAN, ledger_head=head, head_sha=head) == []
-    problems = gate.evaluate([CR_CLEAN], BODY_CLEAN, ledger_head="b" * 40, head_sha=head)
+    review = {"commit_id": head, "body": "review summary"}
+    assert gate.evaluate(
+        [CR_CLEAN], BODY_CLEAN, ledger_head=head, head_sha=head, coderabbit_review=review
+    ) == []
+    problems = gate.evaluate(
+        [CR_CLEAN], BODY_CLEAN, ledger_head="b" * 40, head_sha=head, coderabbit_review=review
+    )
     assert any("round-ledger head" in p for p in problems)
-    problems = gate.evaluate([CR_CLEAN], BODY_CLEAN, ledger_head=None, head_sha=head)
+    problems = gate.evaluate(
+        [CR_CLEAN], BODY_CLEAN, ledger_head=None, head_sha=head, coderabbit_review=review
+    )
     assert any("no round-ledger comment" in p for p in problems)
+
+
+def test_coderabbit_review_must_be_on_the_head():
+    head = "a" * 40
+    problems = gate.evaluate(
+        [CR_CLEAN], BODY_CLEAN, head_sha=head,
+        coderabbit_review={"commit_id": "b" * 40, "body": "summary"},
+    )
+    assert any("CodeRabbit latest review is on" in p for p in problems)
+
+
+def test_coderabbit_noop_check_blocks_but_quoted_phrase_does_not():
+    head = "a" * 40
+    review = {"commit_id": head, "body": "summary"}
+    problems = gate.evaluate(
+        [CR_CLEAN | {"output": {"title": "No files to review"}}],
+        BODY_CLEAN, head_sha=head, ledger_head=head, coderabbit_review=review,
+    )
+    assert any("no-op or rate-limit" in p for p in problems)
+    quoted = gate.evaluate(
+        [CR_CLEAN], BODY_CLEAN, head_sha=head, ledger_head=head,
+        coderabbit_review={
+            "commit_id": head,
+            "body": "I checked the 'no files to review' wording",
+        },
+    )
+    assert quoted == []
+
+
+def test_qodo_review_must_be_on_the_head():
+    head = "a" * 40
+    review = {"commit_id": head, "body": "summary"}
+    problems = gate.evaluate(
+        [CR_CLEAN], BODY_CLEAN, head_sha=head, coderabbit_review=review,
+        qodo_commit="b" * 40,
+    )
+    assert any("Qodo review is on" in p for p in problems)
+    assert gate.evaluate(
+        [CR_CLEAN], BODY_CLEAN, head_sha=head, ledger_head=head,
+        coderabbit_review=review, qodo_commit="b" * 40, qodo_no_review=True,
+    ) == []
+
+
+def test_ledger_no_qodo_is_head_specific_and_manual_only():
+    head = "a" * 40
+    body = (
+        "<!-- round-ledger -->\n<!-- round-ledger:auto:start -->\n"
+        "- Qodo: no review on " + head + "\n<!-- round-ledger:auto:end -->\n"
+        "<!-- round-ledger:manual -->\n- Qodo: no review on " + head + "\n"
+    )
+    assert gate._ledger_no_qodo(head, [_ledger_comment(body)])
+    assert not gate._ledger_no_qodo("b" * 40, [_ledger_comment(body)])
+    auto_only = body.replace("<!-- round-ledger:manual -->\n", "")
+    assert not gate._ledger_no_qodo(head, [_ledger_comment(auto_only)])
+
+
+def test_fork_pr_checks_review_head_but_not_ledger():
+    head = "a" * 40
+    problems = gate.evaluate(
+        [CR_CLEAN], BODY_CLEAN, head_sha=head, ledger_required=False,
+        coderabbit_review={"commit_id": "b" * 40, "body": "summary"},
+    )
+    assert any("CodeRabbit latest review" in p for p in problems)
+    assert not any("round-ledger" in p for p in problems)
+    assert gate.evaluate(
+        [CR_CLEAN], BODY_CLEAN, head_sha=head, ledger_required=False,
+        coderabbit_review={"commit_id": head, "body": "summary"},
+    ) == []
+
+
+def test_contradictory_duplicate_box_is_reported():
+    body = BODY_CLEAN.replace(
+        "- [x] Qodo [bot] findings triaged (fixed or answered with evidence) on this head",
+        "- [x] Qodo [bot] findings triaged (fixed or answered with evidence) on this head\n"
+        "- [ ] Qodo [bot] findings triaged (duplicate)",
+    )
+    problems = gate.evaluate([CR_CLEAN], body)
+    assert any("bot-review box unchecked" in p for p in problems)
+
+
+def test_required_box_needle_must_match_its_own_checked_box():
+    body = BODY_CLEAN.replace(
+        "- [x] Qodo [bot] findings triaged (fixed or answered with evidence) on this head",
+        "- [x] qodo",
+    )
+    problems = gate.evaluate([CR_CLEAN], body)
+    assert any("attestation missing: Qodo findings triaged" in p for p in problems)
+
+
+def test_latest_coderabbit_review_and_qodo_commit_helpers():
+    reviews = [
+        {"id": 1, "user": {"login": "coderabbitai[bot]"}, "commit_id": "a" * 40,
+         "submitted_at": "2026-01-01T00:00:00Z", "body": "old"},
+        {"id": 2, "user": {"login": "coderabbitai[bot]"}, "commit_id": "b" * 40,
+         "submitted_at": "2026-01-02T00:00:00Z", "body": "new"},
+        {"id": 3, "user": {"login": "someone"}, "commit_id": "c" * 40,
+         "submitted_at": "2026-01-03T00:00:00Z", "body": "other"},
+        {"id": 4, "user": {"login": "coderabbitai-fake"}, "commit_id": "d" * 40,
+         "submitted_at": "2026-01-04T00:00:00Z", "body": "spoof"},
+    ]
+    assert gate._latest_coderabbit_review(reviews)["commit_id"] == "b" * 40
+    comments = [
+        {"id": 1, "user": {"login": "qodo-code-review[bot]"}, "created_at": "2026-01-01",
+         "body": "https://github.com/o/r/commit/" + "a" * 40},
+        {"id": 2, "user": {"login": "qodo-code-review[bot]"}, "created_at": "2026-01-02",
+         "body": "old https://github.com/o/r/commit/" + "a" * 40
+                 + " new https://github.com/o/r/commit/" + "b" * 40},
+        {"id": 3, "user": {"login": "someone"}, "created_at": "2026-01-03",
+         "body": "https://github.com/o/r/commit/" + "c" * 40},
+        {"id": 4, "user": {"login": "qodo-user"}, "created_at": "2026-01-04",
+         "body": "https://github.com/o/r/commit/" + "d" * 40},
+    ]
+    assert gate._latest_qodo_commit(comments) == "b" * 40
+    assert gate._flatten_pages([[{"a": 1}], [{"b": 2}]]) == [{"a": 1}, {"b": 2}]
 
 
 def test_late_completion_does_not_supersede_newer_started_run():
@@ -283,7 +404,7 @@ def test_ledger_head_reads_only_the_generated_block_of_first_marked_comment():
     )
     assert gate._ledger_head([_ledger_comment(stray_manual)]) is None
     later_duplicate = _ledger_comment(good)
-    assert gate._ledger_head([_ledger_comment(stray_manual), later_duplicate]) is None
+    assert gate._ledger_head([_ledger_comment(stray_manual), later_duplicate]) == head
     assert gate._ledger_head([_ledger_comment(good, login="someone-else")]) is None
     assert gate._ledger_head([]) is None
 
@@ -293,6 +414,19 @@ def test_ledger_applies_only_to_same_repo_prs():
     assert gate._ledger_applies("IAP/Pstack-Hermes", "iap/pstack-hermes")
     assert not gate._ledger_applies("fork/pstack-hermes", "iap/pstack-hermes")
     assert not gate._ledger_applies(None, "iap/pstack-hermes")
+
+
+def test_offline_mode_fails_closed_unless_allowed(tmp_path, capsys):
+    runs = tmp_path / "runs.json"
+    body = tmp_path / "body.md"
+    runs.write_text(gate.json.dumps([CR_CLEAN]), encoding="utf-8")
+    body.write_text(BODY_CLEAN, encoding="utf-8")
+    assert gate.main(["1", "--json", str(runs), "--body-file", str(body)]) == 1
+    assert "offline mode" in capsys.readouterr().err
+    assert gate.main(
+        ["1", "--json", str(runs), "--body-file", str(body), "--allow-incomplete"]
+    ) == 0
+    assert gate.main(["1", "--json", str(runs)]) == 2
 
 
 def test_queued_newer_run_without_start_time_supersedes_older_success():

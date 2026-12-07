@@ -23,8 +23,9 @@ clean state before merge. The port contract outranks every bot.
 
 - **Qodo reviews the open PR automatically.** It reviews when a PR is opened,
   reopened, or marked ready. Treat that as the Qodo review for the PR: triage its
-  findings, but do not post `/agentic_review` in the automatic setup. A manual
-  trigger is only for a confirmed manual-only configuration. A new head can also
+  findings; do not post `/agentic_review` in this repo's automatic setup. A
+  manual trigger is only for a confirmed manual-only configuration (not this
+  one). A new head can also
   draw an automatic re-review (observed on PR #230 at 18:16 UTC on `ffb8a85`
   after a push with no `@qodo` reply), so check every head for new findings. Only a follow-up
   that explicitly asks for a re-review (for example `@qodo fixed:` with a
@@ -243,8 +244,8 @@ rationale.
   identifies staleness but is not a prerequisite for confirming whether the
   finding applies; compare the finding against the code at `headRefOid`. Resolve
   only after confirming on the thread that the finding does not apply to the
-  current head; then use the "Resolve conversation" button or
-  `resolveReviewThread`. Do not resolve merely because the lines moved, and do not
+  current head; then ask the maintainer to use the "Resolve conversation"
+  button or `resolveReviewThread`. Do not resolve merely because the lines moved, and do not
   use this to bypass a substantive finding.
 
 ## Reply in the same thread
@@ -338,7 +339,9 @@ Pushes and fork PRs are skipped by the job guard. Bots post issue comments
 rather than reviews, so after bot verdicts land a manual refresh is
 `gh workflow run round-ledger.yml -f pr=<N>`. The triage verdicts
 (fix / reply / dismiss) stay agent/maintainer-written — the workflow never
-adjudicates findings, and its output is informational, never a merge gate.
+adjudicates findings. Its output is informational for humans, but
+`tools/pr_merge_gate.py` checks that the ledger names the current head - refresh
+it before merging.
 
 ## Loop budget and escalation
 
