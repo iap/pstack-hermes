@@ -280,6 +280,14 @@ gh pr view "$PR" --json headRefOid,mergeStateStatus,statusCheckRollup
 gh pr checks "$PR"
 ```
 
+CodeRabbit check state for the head (paginated, so a run on a later page is not
+missed):
+
+```sh
+gh api --paginate "repos/$OWNER/$REPO/commits/$(gh pr view "$PR" --json headRefOid -q .headRefOid)/check-runs?per_page=100" \
+  --jq '.check_runs[] | select(.name|test("CodeRabbit";"i")) | {status, conclusion, title: .output.title, summary: .output.summary}'
+```
+
 ## Reply format
 
 Reply in the bot's thread, not as a standalone post. Start with the head SHA
