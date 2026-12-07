@@ -227,13 +227,22 @@ def test_coderabbit_review_must_be_on_the_head():
     assert any("CodeRabbit latest review is on" in p for p in problems)
 
 
-def test_coderabbit_noop_review_blocks():
+def test_coderabbit_noop_check_blocks_but_quoted_phrase_does_not():
     head = "a" * 40
+    review = {"commit_id": head, "body": "summary"}
     problems = gate.evaluate(
-        [CR_CLEAN], BODY_CLEAN, head_sha=head,
-        coderabbit_review={"commit_id": head, "body": "No files to review"},
+        [CR_CLEAN | {"output": {"title": "No files to review"}}],
+        BODY_CLEAN, head_sha=head, ledger_head=head, coderabbit_review=review,
     )
     assert any("no-op or rate-limit" in p for p in problems)
+    quoted = gate.evaluate(
+        [CR_CLEAN], BODY_CLEAN, head_sha=head, ledger_head=head,
+        coderabbit_review={
+            "commit_id": head,
+            "body": "I checked the 'no files to review' wording",
+        },
+    )
+    assert quoted == []
 
 
 def test_qodo_review_must_be_on_the_head():

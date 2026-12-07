@@ -59,7 +59,7 @@ STALE = {"STALE"}
 CODERABBIT_LOGINS = frozenset({"coderabbitai[bot]"})
 QODO_LOGINS = frozenset({"qodo-code-review[bot]", "qodo-code-review"})
 QODO_COMMIT_RE = re.compile(r"github\.com/[^/\s]+/[^/\s]+/commit/([0-9a-f]{40})")
-NOOP_REVIEW_MARKERS = (
+NOOP_CHECK_MARKERS = (
     "no files to review",
     "review limit reached",
     "review rate limited",
@@ -98,6 +98,15 @@ def _conclusion(entry: dict) -> str:
 def _app(entry: dict) -> str:
     app = entry.get("app")
     return str(app.get("slug") or "") if isinstance(app, dict) else ""
+
+
+def _noop_check(entry: dict) -> bool:
+    """True when a successful CodeRabbit check is a no-op/rate-limit response."""
+    output = entry.get("output")
+    if not isinstance(output, dict):
+        return False
+    text = f"{output.get('title') or ''} {output.get('summary') or ''}".casefold()
+    return any(marker in text for marker in NOOP_CHECK_MARKERS)
 
 
 def _flatten_pages(value: object) -> list[dict]:
@@ -250,7 +259,11 @@ def evaluate(
                 # anything else mean no review happened.
                 problems.append(
                     f"CodeRabbit is not clean on this head (conclusion={conclusion or 'none'}); "
-                    "only `success` counts, and `skipping` means never requested"
+                    "only `success` counts, and `skipping` means no verdict"
+                )
+            elif _noop_check(entry):
+                problems.append(
+                    "CodeRabbit check is a no-op or rate-limit response, not a verdict"
                 )
 
     if not coderabbit_seen:
@@ -267,12 +280,6 @@ def evaluate(
                 problems.append(
                     f"CodeRabbit latest review is on {reviewed[:8] or '?'} "
                     f"!= head {head_sha[:8]}; request a review on the current head"
-                )
-            review_body = str(coderabbit_review.get("body") or "").casefold()
-            if any(marker in review_body for marker in NOOP_REVIEW_MARKERS):
-                problems.append(
-                    "CodeRabbit latest review is a no-op or rate-limit response, "
-                    "not a verdict"
                 )
         if qodo_commit and qodo_commit != head_sha and not qodo_no_review:
             problems.append(
