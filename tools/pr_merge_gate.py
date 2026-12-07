@@ -9,12 +9,13 @@ Green CI is not the merge gate. The repository requires all of:
 - every review thread resolved;
 - CI green, local gates passing.
 
-This tool checks the machine-readable half: the check runs, the unchecked
-boxes in the PR body's ``## Bot review (gate)`` section, unresolved review
-threads, and that the round-ledger comment names the current head (same-repo
-PRs only; the ledger workflow does not publish for forks). Qodo
-triage and local gates stay human — the tool never claims they are done,
-only that nothing machine-visible blocks the merge.
+This tool checks the machine-readable half: the check runs, the latest
+CodeRabbit review's commit, the head named by the latest Qodo comment, the
+unchecked boxes in the PR body's ``## Bot review (gate)`` section, unresolved
+review threads, and that the round-ledger comment names the current head
+(same-repo PRs only; the ledger workflow does not publish for forks). Qodo
+triage decisions and local gates stay human - the tool never claims they are
+done, only that nothing machine-visible blocks the merge.
 
 Provenance matters: a check *named* CodeRabbit proves nothing, because a
 PR-controlled workflow can publish a job with that name. The verdict is only
@@ -25,6 +26,7 @@ Usage::
     python tools/pr_merge_gate.py 203
     python tools/pr_merge_gate.py 203 --repo iap/pstack-hermes
     python tools/pr_merge_gate.py 203 --json check-runs.json --body-file body.md
+    python tools/pr_merge_gate.py 203 --json check-runs.json --body-file body.md --allow-incomplete
 
 Exit codes: 0 clean; 1 blocked; 2 the gate could not run.
 """
@@ -54,9 +56,14 @@ FAILING = {
 UNFINISHED = {"QUEUED", "IN_PROGRESS", "WAITING", "REQUESTED", "PENDING", "EXPECTED"}
 # `stale` is a completed-but-worthless check-run conclusion: the verdict is gone.
 STALE = {"STALE"}
-# A CodeRabbit verdict in one of these states is not clean: `skipping` means
-# never requested, `neutral` means it reviewed nothing.
-NOT_CLEAN = {"", "SKIPPED", "NEUTRAL"}
+CODERABBIT_LOGIN_PREFIX = "coderabbitai"
+QODO_LOGIN_PREFIX = "qodo"
+QODO_COMMIT_RE = re.compile(r"github\.com/[^/\s]+/[^/\s]+/commit/([0-9a-f]{40})")
+NOOP_REVIEW_MARKERS = (
+    "no files to review",
+    "review limit reached",
+    "review rate limited",
+)
 
 BOT_SECTION_RE = re.compile(r"^##\s+Bot review \(gate\).*?$", re.MULTILINE)
 NEXT_SECTION_RE = re.compile(r"^##\s+", re.MULTILINE)
@@ -67,11 +74,11 @@ CHECKED_RE = re.compile(r"^\s*[-*]\s*\[[xX]\]\s*(.+?)\s*$", re.MULTILINE)
 # Deleting a box must fail the gate, so presence is checked separately from
 # whether the box is ticked.
 REQUIRED_BOXES = {
-    "Qodo findings triaged": "qodo",
+    "Qodo findings triaged": "qodo [bot] findings triaged",
     "CodeRabbit requested and clean": "coderabbit requested",
-    "all Bot 1 + Bot 2 threads resolved": "threads resolved",
-    "no skipping/pending CodeRabbit check": "coderabbit check",
-    "round ledger updated": "ledger",
+    "all Bot 1 + Bot 2 threads resolved": "review threads resolved",
+    "no skipping/pending CodeRabbit check": "no `skipping` / `pending` coderabbit check",
+    "round ledger updated": "round ledger comment updated",
 }
 
 
@@ -91,6 +98,60 @@ def _conclusion(entry: dict) -> str:
 def _app(entry: dict) -> str:
     app = entry.get("app")
     return str(app.get("slug") or "") if isinstance(app, dict) else ""
+
+
+def _flatten_pages(value: object) -> list[dict]:
+    """Flatten `gh api --paginate --slurp` output into one list of objects."""
+    if isinstance(value, dict):
+        return [value]
+    if not isinstance(value, list):
+        return []
+    out: list[dict] = []
+    for item in value:
+        if isinstance(item, list):
+            out.extend(x for x in item if isinstance(x, dict))
+        elif isinstance(item, dict):
+            out.append(item)
+    return out
+
+
+def _login(entry: dict) -> str:
+    user = entry.get("user")
+    return str(user.get("login") or "").casefold() if isinstance(user, dict) else ""
+
+
+def _latest_coderabbit_review(reviews: list[dict]) -> dict | None:
+    """Latest CodeRabbit review, ordered by submission then id."""
+    candidates = [
+        review for review in reviews if _login(review).startswith(CODERABBIT_LOGIN_PREFIX)
+    ]
+    if not candidates:
+        return None
+    return max(
+        candidates,
+        key=lambda review: (
+            str(review.get("submitted_at") or ""),
+            int(review.get("id") or 0),
+        ),
+    )
+
+
+def _latest_qodo_commit(comments: list[dict]) -> str | None:
+    """Head SHA named by the newest Qodo issue comment that records one."""
+    found: list[tuple[str, int, str]] = []
+    for comment in comments:
+        if not _login(comment).startswith(QODO_LOGIN_PREFIX):
+            continue
+        match = QODO_COMMIT_RE.search(str(comment.get("body") or ""))
+        if match:
+            found.append(
+                (
+                    str(comment.get("created_at") or ""),
+                    int(comment.get("id") or 0),
+                    match.group(1),
+                )
+            )
+    return max(found)[2] if found else None
 
 
 def bot_section(body: str) -> tuple[list[str], list[str]] | None:
@@ -116,6 +177,8 @@ def evaluate(
     unresolved_threads: int | None = None,
     ledger_head: str | None = None,
     head_sha: str | None = None,
+    coderabbit_review: dict | None = None,
+    qodo_commit: str | None = None,
 ) -> list[str]:
     """Return the blocking problems; empty means the machine-checkable gate is clean.
 
@@ -193,6 +256,30 @@ def evaluate(
     if not coderabbit_seen:
         problems.append("no CodeRabbit check on this head; request `@coderabbitai full review`")
 
+    if head_sha is not None:
+        if coderabbit_review is None:
+            problems.append(
+                "no CodeRabbit review found; a check run alone is not a verdict"
+            )
+        else:
+            reviewed = str(coderabbit_review.get("commit_id") or "")
+            if reviewed != head_sha:
+                problems.append(
+                    f"CodeRabbit latest review is on {reviewed[:8] or '?'} "
+                    f"!= head {head_sha[:8]}; request a review on the current head"
+                )
+            review_body = str(coderabbit_review.get("body") or "").casefold()
+            if any(marker in review_body for marker in NOOP_REVIEW_MARKERS):
+                problems.append(
+                    "CodeRabbit latest review is a no-op or rate-limit response, "
+                    "not a verdict"
+                )
+        if qodo_commit and qodo_commit != head_sha:
+            problems.append(
+                f"Qodo review is on {qodo_commit[:8]} != head {head_sha[:8]}; "
+                "wait for its re-review or record an explicit no-review"
+            )
+
     section = bot_section(body)
     if section is None:
         problems.append(
@@ -200,12 +287,18 @@ def evaluate(
         )
     else:
         checked, unchecked = section
-        labels = " | ".join(checked + unchecked).lower()
+        checked_text = [box.casefold() for box in checked]
+        unchecked_text = [box.casefold() for box in unchecked]
         for label, needle in REQUIRED_BOXES.items():
-            if needle not in labels:
+            if any(needle in box for box in checked_text):
+                continue
+            if any(needle in box for box in unchecked_text):
+                problems.append(f"bot-review box unchecked: {label}")
+            else:
                 problems.append(f"bot-review attestation missing: {label}")
         for box in unchecked:
-            problems.append(f"bot-review box unchecked: {box}")
+            if not any(needle in box.casefold() for needle in REQUIRED_BOXES.values()):
+                problems.append(f"bot-review box unchecked: {box}")
     if unresolved_threads is not None and unresolved_threads > 0:
         problems.append(f"unresolved review threads: {unresolved_threads}")
     if head_sha is not None:
@@ -283,10 +376,10 @@ def _threads_page(page: object, seen_cursors: set[str]) -> tuple[int, str | None
 def _ledger_head(comments: list[dict]) -> str | None:
     """Head SHA from the workflow-owned ledger comment's generated block.
 
-    Mirrors round-ledger.yml target selection: the first github-actions[bot]
-    comment carrying the ledger marker. Only text between the auto markers
-    counts; a missing/malformed generated head yields None (gate blocks),
-    never a fallback to manual text or later duplicate comments.
+    Uses the first github-actions[bot] comment carrying the ledger marker that
+    yields a valid generated head. Only text between the auto markers counts;
+    a malformed duplicate does not hide a later valid ledger, and manual text
+    is never used as a fallback.
     """
     for comment in comments:
         author = str((comment.get("user") or {}).get("login") or "")
@@ -296,9 +389,10 @@ def _ledger_head(comments: list[dict]) -> str | None:
         start = body_text.find("<!-- round-ledger:auto:start -->")
         end = body_text.find("<!-- round-ledger:auto:end -->")
         if start < 0 or end < 0 or end < start:
-            return None
+            continue
         match = re.search(r"- head: `([0-9a-f]{40})`", body_text[start:end])
-        return match.group(1) if match else None
+        if match:
+            return match.group(1)
     return None
 
 
@@ -310,7 +404,9 @@ def _ledger_applies(head_repo: str | None, repo: str) -> bool:
     return head_repo is not None and head_repo.casefold() == repo.casefold()
 
 
-def fetch(pr: int, repo: str) -> tuple[list[dict], str, int, str | None, str | None]:
+def fetch(
+    pr: int, repo: str
+) -> tuple[list[dict], str, int, str | None, str | None, dict | None, str | None]:
     """Read the head's check runs and the PR body through `gh`."""
     view = subprocess.run(
         ["gh", "pr", "view", str(pr), "--repo", repo, "--json", "headRefOid,body"],
@@ -389,6 +485,12 @@ def fetch(pr: int, repo: str) -> tuple[list[dict], str, int, str | None, str | N
     comment_pages: list[list[dict]] = comments_obj if isinstance(comments_obj, list) else [comments_obj]  # type: ignore[assignment]
     comments = [c for page in comment_pages for c in (page or [])]
     ledger_head = _ledger_head(comments)
+    qodo_commit = _latest_qodo_commit(comments)
+
+    reviews_obj = gh_json(
+        ["gh", "api", "--paginate", "--slurp", f"repos/{repo}/pulls/{pr}/reviews?per_page=100"]
+    )
+    coderabbit_review = _latest_coderabbit_review(_flatten_pages(reviews_obj))
 
     pull_obj = gh_json(["gh", "api", f"repos/{repo}/pulls/{pr}"])
     try:
@@ -398,7 +500,15 @@ def fetch(pr: int, repo: str) -> tuple[list[dict], str, int, str | None, str | N
         raise RuntimeError(f"unexpected pull response: {exc}") from exc
     ledger_sha = sha if _ledger_applies(head_repo, repo) else None
 
-    return runs + status_entries(status_pages), meta.get("body") or "", unresolved, ledger_head, ledger_sha
+    return (
+        runs + status_entries(status_pages),
+        meta.get("body") or "",
+        unresolved,
+        ledger_head,
+        ledger_sha,
+        coderabbit_review,
+        qodo_commit,
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -409,17 +519,37 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--repo", default="iap/pstack-hermes", help="owner/name (default: this project)")
     ap.add_argument("--json", dest="runs_file", default="", help="read check runs from a file")
     ap.add_argument("--body-file", default="", help="read the PR body from a file")
+    ap.add_argument(
+        "--allow-incomplete",
+        action="store_true",
+        help="allow offline --json/--body-file mode to report clean without live bot state",
+    )
     args = ap.parse_args(argv)
 
+    if bool(args.runs_file) != bool(args.body_file):
+        print("merge-gate: --json and --body-file must be used together", file=sys.stderr)
+        return 2
+    offline = bool(args.runs_file and args.body_file)
+
     try:
-        if args.runs_file and args.body_file:
+        if offline:
             runs = json.loads(Path(args.runs_file).read_text(encoding="utf-8"))
             body = Path(args.body_file).read_text(encoding="utf-8")
             unresolved_threads = None
             ledger_head = None
             head_sha = None
+            coderabbit_review = None
+            qodo_commit = None
         else:
-            runs, body, unresolved_threads, ledger_head, head_sha = fetch(args.pr, args.repo)
+            (
+                runs,
+                body,
+                unresolved_threads,
+                ledger_head,
+                head_sha,
+                coderabbit_review,
+                qodo_commit,
+            ) = fetch(args.pr, args.repo)
     except (OSError, RuntimeError, json.JSONDecodeError) as exc:
         print(f"merge-gate: cannot read PR #{args.pr}: {exc}", file=sys.stderr)
         return 2
@@ -430,10 +560,20 @@ def main(argv: list[str] | None = None) -> int:
         unresolved_threads=unresolved_threads,
         ledger_head=ledger_head,
         head_sha=head_sha,
+        coderabbit_review=coderabbit_review,
+        qodo_commit=qodo_commit,
     )
+    if offline and not args.allow_incomplete:
+        problems.append(
+            "offline mode: CodeRabbit review head, Qodo artifact, threads, and "
+            "round ledger were not checked; rerun online or pass --allow-incomplete"
+        )
     if not problems:
-        print(f"PR #{args.pr}: machine-checkable merge gate is clean")
-        print("  still human: Qodo triage, local gates")
+        if offline:
+            print(f"PR #{args.pr}: offline check-run/body subset is clean (incomplete)")
+        else:
+            print(f"PR #{args.pr}: machine-checkable merge gate is clean")
+            print("  still human: Qodo triage, local gates")
         return 0
 
     print(f"PR #{args.pr}: MERGE BLOCKED", file=sys.stderr)

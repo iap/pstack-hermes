@@ -53,7 +53,7 @@ Observed on #210/#211 (Nov 2026), superseded by #235.
 - CI green + local gates pass.
 - CodeRabbit check is **not** `skipping` and not `pending`.
 
-Green CI alone is insufficient. `skipping` = never requested (not clean). `pending` = not clean.
+Green CI alone is insufficient. `skipping` = no verdict (not clean). `neutral` = not clean. `pending` = not clean.
 
 Two distinct gates — do not confuse them:
 
@@ -168,8 +168,9 @@ this order:
    (`full review` first pass / rebase / force-push / large diff; `review` for
    small fix push). Confirm `commit.oid == headRefOid`.
 4. Triage CodeRabbit. Every round that fixes findings requires one CodeRabbit
-   request after all fixes are pushed. Qodo does not re-run automatically (only
-   on `@qodo`-addressed replies). Return to step 2 to triage any new Qodo
+   request after all fixes are pushed. Check every new Qodo head for an automatic
+   re-review; only a follow-up that explicitly asks for one opens the bounded
+   wait. Return to step 2 to triage any new Qodo
    findings before step 3. Do not repeat a bounded wait already completed for a
    re-review.
 5. Merge only when all gate conditions hold.
@@ -219,8 +220,9 @@ Rules:
   code. A commit mismatch identifies staleness but is not a prerequisite for
   confirming whether the finding applies — compare the finding against the code at
   `headRefOid`. Resolve them only after confirming on the thread that the finding
-  does **not** apply to the current head; then use the "Resolve conversation"
-  button / `resolveReviewThread`. Do not resolve a substantive finding this way,
+  does **not** apply to the current head; then ask the maintainer to use the
+  "Resolve conversation" button / `resolveReviewThread`. Do not resolve a
+  substantive finding this way,
   and do not resolve merely because the lines moved.
 
 ## Cross-check before merge (anti-double-reply)
