@@ -227,6 +227,15 @@ def test_coderabbit_review_must_be_on_the_head():
     assert any("CodeRabbit latest review is on" in p for p in problems)
 
 
+def test_coderabbit_review_on_an_ancestor_passes_with_a_clean_head_check():
+    head = "a" * 40
+    assert gate.evaluate(
+        [CR_CLEAN], BODY_CLEAN, head_sha=head, ledger_head=head,
+        coderabbit_review={"commit_id": "b" * 40, "body": "summary"},
+        coderabbit_review_ancestor=True,
+    ) == []
+
+
 def test_coderabbit_noop_check_blocks_but_quoted_phrase_does_not():
     head = "a" * 40
     review = {"commit_id": head, "body": "summary"}

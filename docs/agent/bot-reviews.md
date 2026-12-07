@@ -29,9 +29,12 @@ short form and must stay consistent with this file.
    (same resolve-all gate) **before** requesting CodeRabbit — the CodeRabbit
    request follows the Qodo triage, never precedes it.
 2. **CodeRabbit** is manual (`.coderabbit.yaml` sets `auto_review.enabled: false`).
-   Trigger `@coderabbitai full review` only after Qodo findings are triaged
-   (fixed or answered with evidence) on this head.
-   Use `@coderabbitai review` for a small fix push within the same round.
+   Post exactly one CodeRabbit request per head SHA, and only after every Qodo
+   finding on that head is fixed or answered with evidence and any Qodo
+   re-review for that head has been published and triaged (or its bounded wait
+   expired). Never request before the Qodo triage. Command choice, capacity
+   check, and the single-retry exceptions are in
+   [Trigger discipline](#trigger-discipline-anti-spam).
 
 ## Bot-authored PRs (dependabot)
 
@@ -102,6 +105,13 @@ commit and is never treated as a current-head verdict.
   fix pushes over one commit per finding. One `resume` + `review` pair per head SHA;
   a second consecutive pause on that same head SHA escalates to the maintainer,
   not another trigger.
+- **The "applicable only when automatic reviews are paused" note is boilerplate.**
+  Every manual-command reply carries it, rate-limited replies included. A pause is
+  real only when the check stays `in_progress` and the pause note is posted.
+- **Automatic reviews are disabled in this repo** (`.coderabbit.yaml`
+  `auto_review.enabled: false`), so a push never starts a review. A stuck
+  `in_progress` check can still be a pause; follow the pause recovery above.
+  Do not send `resume` unless the stuck `in_progress` state is actually observed.
 
 Per-head request budget: at most one `full review` plus one `review` retry
 per head SHA. A rate-limited request consumes no slot, so retry the **same**

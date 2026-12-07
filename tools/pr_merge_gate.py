@@ -185,6 +185,7 @@ def evaluate(
     ledger_head: str | None = None,
     head_sha: str | None = None,
     coderabbit_review: dict | None = None,
+    coderabbit_review_ancestor: bool = False,
     qodo_commit: str | None = None,
     qodo_no_review: bool = False,
     ledger_required: bool = True,
@@ -276,7 +277,11 @@ def evaluate(
             )
         else:
             reviewed = str(coderabbit_review.get("commit_id") or "")
-            if reviewed != head_sha:
+            # A clean incremental pass can complete without publishing a new
+            # review object, so an earlier review is accepted when it is an
+            # ancestor of the head - the head's own CodeRabbit check above is
+            # still required to be a real success from the bot's app.
+            if reviewed != head_sha and not coderabbit_review_ancestor:
                 problems.append(
                     f"CodeRabbit latest review is on {reviewed[:8] or '?'} "
                     f"!= head {head_sha[:8]}; request a review on the current head"
@@ -515,6 +520,13 @@ def fetch(
         ["gh", "api", "--paginate", "--slurp", f"repos/{repo}/pulls/{pr}/reviews?per_page=100"]
     )
     coderabbit_review = _latest_coderabbit_review(_flatten_pages(reviews_obj))
+    reviewed_commit = str((coderabbit_review or {}).get("commit_id") or "")
+    coderabbit_review_ancestor = False
+    if reviewed_commit and reviewed_commit != sha:
+        compare_obj = gh_json(["gh", "api", f"repos/{repo}/compare/{reviewed_commit}...{sha}"])
+        coderabbit_review_ancestor = str(
+            (compare_obj or {}).get("status") or ""
+        ) in {"ahead", "identical"}
 
     pull_obj = gh_json(["gh", "api", f"repos/{repo}/pulls/{pr}"])
     try:
@@ -533,6 +545,7 @@ def fetch(
         ledger_head,
         sha,
         coderabbit_review,
+        coderabbit_review_ancestor,
         qodo_commit,
         qodo_no_review,
         ledger_required,
@@ -572,6 +585,7 @@ def main(argv: list[str] | None = None) -> int:
             ledger_head = None
             head_sha = None
             coderabbit_review = None
+            coderabbit_review_ancestor = False
             qodo_commit = None
             qodo_no_review = False
             ledger_required = False
@@ -583,6 +597,7 @@ def main(argv: list[str] | None = None) -> int:
                 ledger_head,
                 head_sha,
                 coderabbit_review,
+                coderabbit_review_ancestor,
                 qodo_commit,
                 qodo_no_review,
                 ledger_required,
@@ -599,6 +614,7 @@ def main(argv: list[str] | None = None) -> int:
         ledger_head=ledger_head,
         head_sha=head_sha,
         coderabbit_review=coderabbit_review,
+        coderabbit_review_ancestor=coderabbit_review_ancestor,
         qodo_commit=qodo_commit,
         qodo_no_review=qodo_no_review,
         ledger_required=ledger_required,
