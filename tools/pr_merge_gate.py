@@ -180,6 +180,7 @@ def evaluate(
     coderabbit_review: dict | None = None,
     qodo_commit: str | None = None,
     qodo_no_review: bool = False,
+    ledger_required: bool = True,
 ) -> list[str]:
     """Return the blocking problems; empty means the machine-checkable gate is clean.
 
@@ -293,16 +294,13 @@ def evaluate(
         for label, needle in REQUIRED_BOXES.items():
             if any(needle in box for box in checked_text):
                 continue
-            if any(needle in box for box in unchecked_text):
-                problems.append(f"bot-review box unchecked: {label}")
-            else:
+            if not any(needle in box for box in unchecked_text):
                 problems.append(f"bot-review attestation missing: {label}")
         for box in unchecked:
-            if not any(needle in box.casefold() for needle in REQUIRED_BOXES.values()):
-                problems.append(f"bot-review box unchecked: {box}")
+            problems.append(f"bot-review box unchecked: {box}")
     if unresolved_threads is not None and unresolved_threads > 0:
         problems.append(f"unresolved review threads: {unresolved_threads}")
-    if head_sha is not None:
+    if head_sha is not None and ledger_required:
         if not ledger_head:
             problems.append(
                 "no round-ledger comment names this head; refresh it "
@@ -423,7 +421,9 @@ def _ledger_applies(head_repo: str | None, repo: str) -> bool:
 
 def fetch(
     pr: int, repo: str
-) -> tuple[list[dict], str, int, str | None, str | None, dict | None, str | None, bool]:
+) -> tuple[
+    list[dict], str, int, str | None, str | None, dict | None, str | None, bool, bool
+]:
     """Read the head's check runs and the PR body through `gh`."""
     view = subprocess.run(
         ["gh", "pr", "view", str(pr), "--repo", repo, "--json", "headRefOid,body"],
@@ -516,17 +516,20 @@ def fetch(
         head_repo = str(head_repo_obj["full_name"]) if isinstance(head_repo_obj, dict) else None
     except (KeyError, TypeError) as exc:
         raise RuntimeError(f"unexpected pull response: {exc}") from exc
-    ledger_sha = sha if _ledger_applies(head_repo, repo) else None
+    ledger_required = _ledger_applies(head_repo, repo)
+    if not ledger_required:
+        ledger_head = None
 
     return (
         runs + status_entries(status_pages),
         meta.get("body") or "",
         unresolved,
         ledger_head,
-        ledger_sha,
+        sha,
         coderabbit_review,
         qodo_commit,
         qodo_no_review,
+        ledger_required,
     )
 
 
@@ -560,6 +563,7 @@ def main(argv: list[str] | None = None) -> int:
             coderabbit_review = None
             qodo_commit = None
             qodo_no_review = False
+            ledger_required = False
         else:
             (
                 runs,
@@ -570,6 +574,7 @@ def main(argv: list[str] | None = None) -> int:
                 coderabbit_review,
                 qodo_commit,
                 qodo_no_review,
+                ledger_required,
             ) = fetch(args.pr, args.repo)
     except (OSError, RuntimeError, json.JSONDecodeError) as exc:
         print(f"merge-gate: cannot read PR #{args.pr}: {exc}", file=sys.stderr)
@@ -584,6 +589,7 @@ def main(argv: list[str] | None = None) -> int:
         coderabbit_review=coderabbit_review,
         qodo_commit=qodo_commit,
         qodo_no_review=qodo_no_review,
+        ledger_required=ledger_required,
     )
     if offline and not args.allow_incomplete:
         problems.append(

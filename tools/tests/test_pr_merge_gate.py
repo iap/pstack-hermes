@@ -263,6 +263,30 @@ def test_ledger_no_qodo_is_head_specific_and_manual_only():
     assert not gate._ledger_no_qodo(head, [_ledger_comment(auto_only)])
 
 
+def test_fork_pr_checks_review_head_but_not_ledger():
+    head = "a" * 40
+    problems = gate.evaluate(
+        [CR_CLEAN], BODY_CLEAN, head_sha=head, ledger_required=False,
+        coderabbit_review={"commit_id": "b" * 40, "body": "summary"},
+    )
+    assert any("CodeRabbit latest review" in p for p in problems)
+    assert not any("round-ledger" in p for p in problems)
+    assert gate.evaluate(
+        [CR_CLEAN], BODY_CLEAN, head_sha=head, ledger_required=False,
+        coderabbit_review={"commit_id": head, "body": "summary"},
+    ) == []
+
+
+def test_contradictory_duplicate_box_is_reported():
+    body = BODY_CLEAN.replace(
+        "- [x] Qodo [bot] findings triaged (fixed or answered with evidence) on this head",
+        "- [x] Qodo [bot] findings triaged (fixed or answered with evidence) on this head\n"
+        "- [ ] Qodo [bot] findings triaged (duplicate)",
+    )
+    problems = gate.evaluate([CR_CLEAN], body)
+    assert any("bot-review box unchecked" in p for p in problems)
+
+
 def test_required_box_needle_must_match_its_own_checked_box():
     body = BODY_CLEAN.replace(
         "- [x] Qodo [bot] findings triaged (fixed or answered with evidence) on this head",
