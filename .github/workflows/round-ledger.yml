@@ -111,7 +111,7 @@ jobs:
           # Qodo posts issue comments, not pull-request reviews; its comment
           # footer records the reviewed commit. Parse that instead of querying
           # latestReviews, which always read "no review yet".
-          qodo_sha="$(jq -r '[.[][] | select(((.user.login // "") | ascii_downcase) | startswith("qodo")) | (.body // "") | match("github\\.com/[^/]+/[^/]+/commit/(?<sha>[0-9a-f]{40})") | .captures[0].string] | last // empty' <<<"$comments_json")"
+          qodo_sha="$(jq -r '[.[][] | select((.user.login // "") as $u | ["qodo-code-review[bot]","qodo-code-review"] | index($u) != null) | (.body // "") | match("github\\.com/[^/]+/[^/]+/commit/(?<sha>[0-9a-f]{40})"; "g") | .captures[0].string] | last // empty' <<<"$comments_json")"
           if [ -n "$qodo_sha" ]; then
             qodo_at="issue comment"
           else

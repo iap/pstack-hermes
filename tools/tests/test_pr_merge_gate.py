@@ -304,15 +304,20 @@ def test_latest_coderabbit_review_and_qodo_commit_helpers():
          "submitted_at": "2026-01-02T00:00:00Z", "body": "new"},
         {"id": 3, "user": {"login": "someone"}, "commit_id": "c" * 40,
          "submitted_at": "2026-01-03T00:00:00Z", "body": "other"},
+        {"id": 4, "user": {"login": "coderabbitai-fake"}, "commit_id": "d" * 40,
+         "submitted_at": "2026-01-04T00:00:00Z", "body": "spoof"},
     ]
     assert gate._latest_coderabbit_review(reviews)["commit_id"] == "b" * 40
     comments = [
         {"id": 1, "user": {"login": "qodo-code-review[bot]"}, "created_at": "2026-01-01",
          "body": "https://github.com/o/r/commit/" + "a" * 40},
         {"id": 2, "user": {"login": "qodo-code-review[bot]"}, "created_at": "2026-01-02",
-         "body": "https://github.com/o/r/commit/" + "b" * 40},
+         "body": "old https://github.com/o/r/commit/" + "a" * 40
+                 + " new https://github.com/o/r/commit/" + "b" * 40},
         {"id": 3, "user": {"login": "someone"}, "created_at": "2026-01-03",
          "body": "https://github.com/o/r/commit/" + "c" * 40},
+        {"id": 4, "user": {"login": "qodo-user"}, "created_at": "2026-01-04",
+         "body": "https://github.com/o/r/commit/" + "d" * 40},
     ]
     assert gate._latest_qodo_commit(comments) == "b" * 40
     assert gate._flatten_pages([[{"a": 1}], [{"b": 2}]]) == [{"a": 1}, {"b": 2}]

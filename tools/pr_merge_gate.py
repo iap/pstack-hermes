@@ -56,8 +56,8 @@ FAILING = {
 UNFINISHED = {"QUEUED", "IN_PROGRESS", "WAITING", "REQUESTED", "PENDING", "EXPECTED"}
 # `stale` is a completed-but-worthless check-run conclusion: the verdict is gone.
 STALE = {"STALE"}
-CODERABBIT_LOGIN_PREFIX = "coderabbitai"
-QODO_LOGIN_PREFIX = "qodo"
+CODERABBIT_LOGINS = frozenset({"coderabbitai[bot]"})
+QODO_LOGINS = frozenset({"qodo-code-review[bot]", "qodo-code-review"})
 QODO_COMMIT_RE = re.compile(r"github\.com/[^/\s]+/[^/\s]+/commit/([0-9a-f]{40})")
 NOOP_REVIEW_MARKERS = (
     "no files to review",
@@ -122,9 +122,7 @@ def _login(entry: dict) -> str:
 
 def _latest_coderabbit_review(reviews: list[dict]) -> dict | None:
     """Latest CodeRabbit review, ordered by submission then id."""
-    candidates = [
-        review for review in reviews if _login(review).startswith(CODERABBIT_LOGIN_PREFIX)
-    ]
+    candidates = [review for review in reviews if _login(review) in CODERABBIT_LOGINS]
     if not candidates:
         return None
     return max(
@@ -140,15 +138,15 @@ def _latest_qodo_commit(comments: list[dict]) -> str | None:
     """Head SHA named by the newest Qodo issue comment that records one."""
     found: list[tuple[str, int, str]] = []
     for comment in comments:
-        if not _login(comment).startswith(QODO_LOGIN_PREFIX):
+        if _login(comment) not in QODO_LOGINS:
             continue
-        match = QODO_COMMIT_RE.search(str(comment.get("body") or ""))
-        if match:
+        matches = QODO_COMMIT_RE.findall(str(comment.get("body") or ""))
+        if matches:
             found.append(
                 (
                     str(comment.get("created_at") or ""),
                     int(comment.get("id") or 0),
-                    match.group(1),
+                    matches[-1],
                 )
             )
     return max(found)[2] if found else None
@@ -279,7 +277,8 @@ def evaluate(
         if qodo_commit and qodo_commit != head_sha and not qodo_no_review:
             problems.append(
                 f"Qodo review is on {qodo_commit[:8]} != head {head_sha[:8]}; "
-                "wait for its re-review or record `Qodo: no review on <head>`"
+                "wait for its re-review, record `Qodo: no review on <head>` "
+                "(same-repo), or pass --allow-no-qodo-review (fork)"
             )
 
     section = bot_section(body)
@@ -546,6 +545,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="allow offline --json/--body-file mode to report clean without live bot state",
     )
+    ap.add_argument(
+        "--allow-no-qodo-review",
+        action="store_true",
+        help="maintainer override after the bounded Qodo wait (fork PRs have no ledger)",
+    )
     args = ap.parse_args(argv)
 
     if bool(args.runs_file) != bool(args.body_file):
@@ -580,6 +584,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"merge-gate: cannot read PR #{args.pr}: {exc}", file=sys.stderr)
         return 2
 
+    qodo_no_review = qodo_no_review or args.allow_no_qodo_review
     problems = evaluate(
         runs,
         body,

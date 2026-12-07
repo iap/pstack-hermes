@@ -15,7 +15,9 @@ short form and must stay consistent with this file.
    If such an automatic re-review is still unpublished on the new head, wait for
    it with the same bounded backoff as the initial review (cap ~15–20 min). The
    signal is a published Qodo review whose `commit.oid` equals `headRefOid`; on
-   expiry without one, ledger `Qodo: no review on <head>` and proceed, triaging
+   expiry without one, ledger `Qodo: no review on <head>` and proceed (fork PRs
+   have no ledger: after the same wait, the maintainer passes
+   `--allow-no-qodo-review` to `pr_merge_gate.py`), triaging
    any later finding before merge. The initial no-review timeout never waives
    findings that arrive later.
    Only a follow-up explicitly asking for a re-review (e.g. `@qodo fixed:` with a
@@ -160,19 +162,19 @@ this order:
    yet` and proceed — no findings means the gate is unaffected. Never wait
    indefinitely, and never trigger Qodo to force a review.
 2. Triage every Qodo finding (matrix below). Fix valid ones; reply on the rest.
-   Only a follow-up explicitly asking for a re-review opens the bounded wait
-   (same as step 1); dismissal replies never do. Wait for a re-review that was
-   asked for, triage whatever it raises before step 3. At most two re-review
+   Any re-review on the new head - automatic or explicitly requested - opens
+   the same bounded wait; dismissal replies never do. Triage whatever it raises
+   before step 3. At most two re-review
    cycles per head SHA; a further re-review request on that head escalates.
 3. Request CodeRabbit on the current head after the capacity check
    (`full review` first pass / rebase / force-push / large diff; `review` for
    small fix push). Confirm `commit.oid == headRefOid`.
 4. Triage CodeRabbit. Every round that fixes findings requires one CodeRabbit
    request after all fixes are pushed. Check every new Qodo head for an automatic
-   re-review; only a follow-up that explicitly asks for one opens the bounded
-   wait. Return to step 2 to triage any new Qodo
-   findings before step 3. Do not repeat a bounded wait already completed for a
-   re-review.
+   re-review; if one is unpublished, use the same bounded wait before step 3. A
+   follow-up that explicitly asks for one opens the same wait. Return to step 2
+   to triage any new Qodo findings before step 3. Do not repeat a bounded wait
+   already completed for a re-review.
 5. Merge only when all gate conditions hold.
 
 ## Triage matrix (adjudication)
