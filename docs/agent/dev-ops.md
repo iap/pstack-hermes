@@ -115,11 +115,14 @@ issue, not through refs.
   first ([bot-reviews.md](bot-reviews.md)). The in-flight PR's
   `pending`/`in_progress` CodeRabbit check is the reservation: record the
   request in the round ledger (on a fork PR, in the PR conversation), and
-  release it when the check reaches a terminal state. If two requests collide,
-  the check that starts first holds the slot and the other parks; if both are
-  skipped, the earlier request comment retries first. A slot stuck awaiting
-  maintainer escalation (a second pause) may be released only by the
-  maintainer, who records it in the ledger.
+  release it when the check reaches a terminal state. The request response
+  decides whether a reservation exists: a rate-limited or rejected request
+  reserves nothing even if the bucket still reads `pending`. If two requests
+  collide, the check that starts first holds the slot and the other parks; if
+  both are skipped, the earlier request comment retries first. A slot stuck
+  awaiting maintainer escalation (a second pause) may be released only by the
+  maintainer, who records it in the ledger (on a fork PR, in the PR
+  conversation).
 - **Shared trunk.** Fetch before you branch or rebase. Never merge trunk into
   another agent's PR or rebase it yourself; leave `master` fast-forwardable for
   the next `git pull --ff-only`.
