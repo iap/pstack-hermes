@@ -238,12 +238,29 @@ def test_coderabbit_noop_review_blocks():
 
 def test_qodo_review_must_be_on_the_head():
     head = "a" * 40
+    review = {"commit_id": head, "body": "summary"}
     problems = gate.evaluate(
-        [CR_CLEAN], BODY_CLEAN, head_sha=head,
-        coderabbit_review={"commit_id": head, "body": "summary"},
+        [CR_CLEAN], BODY_CLEAN, head_sha=head, coderabbit_review=review,
         qodo_commit="b" * 40,
     )
     assert any("Qodo review is on" in p for p in problems)
+    assert gate.evaluate(
+        [CR_CLEAN], BODY_CLEAN, head_sha=head, ledger_head=head,
+        coderabbit_review=review, qodo_commit="b" * 40, qodo_no_review=True,
+    ) == []
+
+
+def test_ledger_no_qodo_is_head_specific_and_manual_only():
+    head = "a" * 40
+    body = (
+        "<!-- round-ledger -->\n<!-- round-ledger:auto:start -->\n"
+        "- Qodo: no review on " + head + "\n<!-- round-ledger:auto:end -->\n"
+        "<!-- round-ledger:manual -->\n- Qodo: no review on " + head + "\n"
+    )
+    assert gate._ledger_no_qodo(head, [_ledger_comment(body)])
+    assert not gate._ledger_no_qodo("b" * 40, [_ledger_comment(body)])
+    auto_only = body.replace("<!-- round-ledger:manual -->\n", "")
+    assert not gate._ledger_no_qodo(head, [_ledger_comment(auto_only)])
 
 
 def test_required_box_needle_must_match_its_own_checked_box():

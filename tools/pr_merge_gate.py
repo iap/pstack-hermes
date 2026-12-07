@@ -179,6 +179,7 @@ def evaluate(
     head_sha: str | None = None,
     coderabbit_review: dict | None = None,
     qodo_commit: str | None = None,
+    qodo_no_review: bool = False,
 ) -> list[str]:
     """Return the blocking problems; empty means the machine-checkable gate is clean.
 
@@ -274,10 +275,10 @@ def evaluate(
                     "CodeRabbit latest review is a no-op or rate-limit response, "
                     "not a verdict"
                 )
-        if qodo_commit and qodo_commit != head_sha:
+        if qodo_commit and qodo_commit != head_sha and not qodo_no_review:
             problems.append(
                 f"Qodo review is on {qodo_commit[:8]} != head {head_sha[:8]}; "
-                "wait for its re-review or record an explicit no-review"
+                "wait for its re-review or record `Qodo: no review on <head>`"
             )
 
     section = bot_section(body)
@@ -396,6 +397,22 @@ def _ledger_head(comments: list[dict]) -> str | None:
     return None
 
 
+def _ledger_no_qodo(head: str, comments: list[dict]) -> bool:
+    """True when the ledger's manual section records `Qodo: no review on <head>`."""
+    if not head:
+        return False
+    pattern = re.compile(rf"Qodo:\s*no review on\s*`?{re.escape(head)}`?", re.IGNORECASE)
+    for comment in comments:
+        author = str((comment.get("user") or {}).get("login") or "")
+        body_text = str(comment.get("body") or "")
+        if author != "github-actions[bot]" or "<!-- round-ledger -->" not in body_text:
+            continue
+        _, marker, manual = body_text.partition("<!-- round-ledger:manual -->")
+        if marker and pattern.search(manual):
+            return True
+    return False
+
+
 def _ledger_applies(head_repo: str | None, repo: str) -> bool:
     """The ledger workflow only publishes for same-repo PRs (never forks).
 
@@ -406,7 +423,7 @@ def _ledger_applies(head_repo: str | None, repo: str) -> bool:
 
 def fetch(
     pr: int, repo: str
-) -> tuple[list[dict], str, int, str | None, str | None, dict | None, str | None]:
+) -> tuple[list[dict], str, int, str | None, str | None, dict | None, str | None, bool]:
     """Read the head's check runs and the PR body through `gh`."""
     view = subprocess.run(
         ["gh", "pr", "view", str(pr), "--repo", repo, "--json", "headRefOid,body"],
@@ -486,6 +503,7 @@ def fetch(
     comments = [c for page in comment_pages for c in (page or [])]
     ledger_head = _ledger_head(comments)
     qodo_commit = _latest_qodo_commit(comments)
+    qodo_no_review = _ledger_no_qodo(sha, comments)
 
     reviews_obj = gh_json(
         ["gh", "api", "--paginate", "--slurp", f"repos/{repo}/pulls/{pr}/reviews?per_page=100"]
@@ -508,6 +526,7 @@ def fetch(
         ledger_sha,
         coderabbit_review,
         qodo_commit,
+        qodo_no_review,
     )
 
 
@@ -540,6 +559,7 @@ def main(argv: list[str] | None = None) -> int:
             head_sha = None
             coderabbit_review = None
             qodo_commit = None
+            qodo_no_review = False
         else:
             (
                 runs,
@@ -549,6 +569,7 @@ def main(argv: list[str] | None = None) -> int:
                 head_sha,
                 coderabbit_review,
                 qodo_commit,
+                qodo_no_review,
             ) = fetch(args.pr, args.repo)
     except (OSError, RuntimeError, json.JSONDecodeError) as exc:
         print(f"merge-gate: cannot read PR #{args.pr}: {exc}", file=sys.stderr)
@@ -562,6 +583,7 @@ def main(argv: list[str] | None = None) -> int:
         head_sha=head_sha,
         coderabbit_review=coderabbit_review,
         qodo_commit=qodo_commit,
+        qodo_no_review=qodo_no_review,
     )
     if offline and not args.allow_incomplete:
         problems.append(
