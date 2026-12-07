@@ -108,13 +108,12 @@ issue, not through refs.
 - **One owner per branch and PR.** Only the owner pushes (force or not), edits
   the PR body, replies to review threads, or merges. Hand off with an explicit
   comment plus user confirmation.
-- **One bot-review PR at a time.** Qodo/CodeRabbit capacity is repository-wide:
-  before requesting a review, check every open PR's bot check, and never
-  request one on a PR you do not own. When a check is `skipping` for quota,
-  park and record the window ([bot-reviews.md](bot-reviews.md)).
-- **Shared trunk.** Fetch before you branch or rebase, and never merge or
-  rebase trunk into another agent's PR. Leave `master` fast-forwardable for the
-  next `git pull --ff-only`.
+- **One bot-review PR at a time.** Never request a review on a PR you do not
+  own; capacity is repository-wide, so read the current window before
+  triggering ([bot-reviews.md](bot-reviews.md)).
+- **Shared trunk.** Fetch before you branch or rebase. Never merge trunk into
+  another agent's PR or rebase it yourself; leave `master` fast-forwardable for
+  the next `git pull --ff-only`.
 - **One owner per stack.** `gt` restacks rewrite shared branches: only the
   stack owner runs `gt` restack/submit, and independent issues do not stack at
   all - a single branch is the default.
