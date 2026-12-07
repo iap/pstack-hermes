@@ -20,9 +20,9 @@ distribution of this package.
 - This port was originally built from a pinned upstream clone
   (`c47b1284`, v0.15.5). The standalone refactor (#156) retired the
   upstream converter: the shipped package (plugin.json, skills/,
-  config/, assets/, README.md, LICENSE) is now hand-written source in
-  this repository, edited directly. The final upstream SHA survives as
-  historical context in CHANGELOG.md.
+  config/, assets/, README.md, LICENSE, NOTICE.md) is now hand-written
+  source in this repository, edited directly. The final upstream SHA
+  survives as historical context in CHANGELOG.md.
 
 ## Platform: Hermes Agent
 

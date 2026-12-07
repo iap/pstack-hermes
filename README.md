@@ -38,7 +38,7 @@ The scripts some skills instruct the agent to run need extra tools:
 | `hermes` | install, load, and run the skills | no version floor declared |
 | `bun` | `skills/poteto-mode/scripts/` (watch-pr, orch, tests) | no minimum pinned |
 | `node` | `skills/poteto-mode/scripts/check-plan.mjs` | no minimum pinned |
-| `bash` | `skills/show-me-your-work/scripts/log.sh`, `worktree-audit.sh` | standard on macOS/Linux |
+| `bash` | `skills/show-me-your-work/scripts/log.sh`, `skills/poteto-mode/scripts/worktree-audit.sh` | standard on macOS/Linux |
 | `gh` | PR create/edit/view/watch/merge in the workflow skills | GitHub CLI |
 | `gt` | Graphite stack topology and restacks | optional - missing `gt` is an expected fallback |
 
