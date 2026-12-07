@@ -104,13 +104,18 @@ issue, not through refs.
 - **Claim first.** Before starting, check the issue's assignees, open PRs and
   recent comments. Post one claim comment naming the branch/PR and the machine
   or agent, then start. If it is already claimed, take another issue or ask the
-  user.
+  user. After posting, re-read the issue: if an earlier claim already exists
+  (lower comment id), withdraw yours and take another issue - the earliest
+  claim wins.
 - **One owner per branch and PR.** Only the owner pushes (force or not), edits
   the PR body, replies to review threads, or merges. Hand off with an explicit
   comment plus user confirmation.
-- **One bot-review PR at a time.** Never request a review on a PR you do not
-  own; capacity is repository-wide, so read the current window before
-  triggering ([bot-reviews.md](bot-reviews.md)).
+- **One CodeRabbit-review PR at a time.** Never request a CodeRabbit review on
+  a PR you do not own; capacity is repository-wide, so read the current window
+  before triggering ([bot-reviews.md](bot-reviews.md)). The in-flight PR's
+  `pending`/`in_progress` CodeRabbit check is the reservation: record the
+  request in the round ledger, and treat the check's terminal state as the
+  release.
 - **Shared trunk.** Fetch before you branch or rebase. Never merge trunk into
   another agent's PR or rebase it yourself; leave `master` fast-forwardable for
   the next `git pull --ff-only`.
