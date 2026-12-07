@@ -10,7 +10,7 @@ checkout, and a locally owned version.
 Upstream pstack was written for Cursor by Lauren Tan (MIT); this port adapts it
 to Hermes primitives (`delegate_task`, `clarify`, `session_search`,
 `hermes cron`). Attribution is in [NOTICE.md](NOTICE.md); the vocabulary map is
-[docs/hermes-vocabulary.md](docs/hermes-vocabulary.md).
+[docs/hermes-vocabulary.md](https://github.com/iap/pstack-hermes/blob/master/docs/hermes-vocabulary.md).
 
 ## Table of contents
 
@@ -63,9 +63,11 @@ GitHub Releases record the package SHA for each immutable root install.
 
 ## Setup
 
-1. Verify the install: `hermes plugins doctor pstack --ci` (from a checkout, use
-   `hermes plugins doctor "$PWD" --ci`). It checks that the manifest parses, all
-   49 skills are discovered, and registration loads.
+1. Verify the installed copy from outside any checkout:
+   `hermes plugins doctor pstack --ci`. To check a local branch tree instead, run
+   `hermes plugins doctor "$PWD" --ci` from that tree - it validates the checkout,
+   not an installed copy. Either way it checks that the manifest parses, all 49
+   skills are discovered, and registration loads.
 2. Load the `setup-pstack` skill once. It writes `pstack-models.json` beside
    hermes' `config.yaml`, outside this package, so plugin updates do not discard
    it - that is the 18-role model panel the workflow skills read.
@@ -88,8 +90,15 @@ namespace.
 
 ## Update and uninstall
 
+Update an unpinned install:
+
 ```sh
 hermes plugins update pstack
+```
+
+Uninstall:
+
+```sh
 hermes plugins remove pstack
 ```
 
@@ -117,8 +126,9 @@ root `plugin.json` (agent-plugins-v1 manifest, 9 whitelisted fields).
 Every principle is named `principle-<name>` in `skills/` and listed in the
 `poteto-mode` index. Also shipped: `skills/hermesbot/` (control surface on the
 gateway webhook - fills the excluded `make-bot-ui` slot), `skills/hermes-agent/`
-(harness entry point), `config/models.json` (18-role panel), and
-`docs/harness/hermes-agent.md` (long-form harness reference).
+(harness entry point), `config/models.json` (18-role panel), `NOTICE.md`, and the
+package `LICENSE`. The long-form harness reference is repository documentation
+only, at `docs/harness/hermes-agent.md` (not in the release archive).
 
 Not shipped: upstream `automations/benny/` and `skills/make-bot-ui/`
 (install-scanner verdicts - persistence / privilege escalation; `--force` cannot
@@ -144,7 +154,7 @@ Hermes-native only; for Cursor-side work install upstream pstack.
 - A hermes defect that reproduces with the plugin disabled:
   <https://github.com/NousResearch/hermes-agent/issues>
 - An upstream pstack bug: <https://github.com/cursor/plugins>
-- Security reports: see [SECURITY.md](SECURITY.md).
+- Security reports: see [SECURITY.md](https://github.com/iap/pstack-hermes/blob/master/SECURITY.md).
 
 ## Development
 
@@ -165,8 +175,9 @@ bun run test
 bun run typecheck
 ```
 
-Contributor workflow: [CONTRIBUTING.md](CONTRIBUTING.md). Layout and packaging
-details: [docs/agent/layout.md](docs/agent/layout.md).
+Contributor workflow: [CONTRIBUTING.md](https://github.com/iap/pstack-hermes/blob/master/CONTRIBUTING.md).
+Layout and packaging details:
+[docs/agent/layout.md](https://github.com/iap/pstack-hermes/blob/master/docs/agent/layout.md).
 
 ## Known limitations
 
