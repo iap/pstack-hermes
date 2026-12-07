@@ -45,6 +45,12 @@ All notable changes to the pstack-hermes port tooling will be documented in this
   60s (#288).
 - Corrected the installed-package README bun-lock path and stale release/path
   wording in hand-written docs (#289, #290).
+- Model reference refreshed against upstream `pstack@ab87fbc`:
+  `tools/assets/model-panel.json` and the derived `config/models.json` now name
+  the current frontier families per role (Opus 5.5, Fable 5.2, Gemini 4 Neon,
+  Haiku 5.5 for the cheap tooling role), `docs/MODELS.md` maps the current
+  upstream names, and `setup-pstack` examples no longer cite retired Cursor
+  slugs (#324).
 - Hermes vocabulary: the goal command is `/goal` (hermes has no `/goals`; it
   pairs with `/subgoal`), and the user-alias redirect for `subagent` /
   `agent swarm` now names the `swarm` skill for fan-out, qualifying `/swarm` as

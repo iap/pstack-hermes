@@ -1,38 +1,39 @@
 {
   "roles": {
-    "feature, refactoring": "z-ai/glm-5.2",
-    "bug-fix": "z-ai/glm-5.2",
-    "perf-issue": "z-ai/glm-5.2",
-    "hillclimb": "z-ai/glm-5.2",
-    "judgment and prose": "inherit-parent",
-    "hardest tasks": "z-ai/glm-5.2",
+    "feature, refactoring": "anthropic/claude-opus-5.5",
+    "bug-fix": "anthropic/claude-opus-5.5",
+    "perf-issue": "anthropic/claude-opus-5.5",
+    "hillclimb": "anthropic/claude-opus-5.5",
+    "judgment and prose": "anthropic/claude-opus-5.5",
+    "hardest tasks": "anthropic/claude-opus-5.5",
     "how explorer": "inherit-parent",
-    "how explainer": "inherit-parent",
+    "how explainer": "anthropic/claude-opus-5.5",
     "how critics": [
-      "inherit-parent",
-      "meta/muse-spark-1.2-contributor"
+      "anthropic/claude-opus-5.5",
+      "google/gemini-4-neon"
     ],
     "why investigators": "inherit-parent",
-    "why synthesizer": "z-ai/glm-5.2",
-    "reflect tooling": "qwen/qwen3-30b-a3b-instruct-2507",
-    "reflect judgment, divergent, synthesizer": "z-ai/glm-5.2",
+    "why synthesizer": "anthropic/claude-opus-5.5",
+    "reflect tooling": "anthropic/claude-haiku-5.5",
+    "reflect judgment, divergent, synthesizer": "anthropic/claude-opus-5.5",
     "arena runners": [
-      "inherit-parent",
-      "meta/muse-spark-1.2-contributor"
+      "anthropic/claude-fable-5.2",
+      "anthropic/claude-opus-5.5",
+      "google/gemini-4-neon"
     ],
     "arena cross-judge pool": [
-      "z-ai/glm-5.2",
-      "inherit-parent"
+      "anthropic/claude-opus-5.5",
+      "google/gemini-4-neon"
     ],
-    "swarm workers": "inherit-parent",
+    "swarm workers": "anthropic/claude-opus-5.5",
     "architect runners": [
-      "z-ai/glm-5.2",
-      "meta/muse-spark-1.2-contributor"
+      "anthropic/claude-opus-5.5",
+      "anthropic/claude-fable-5.2"
     ],
     "interrogate reviewers": [
-      "z-ai/glm-5.2",
-      "inherit-parent",
-      "meta/muse-spark-1.2-contributor"
+      "anthropic/claude-fable-5.2",
+      "anthropic/claude-opus-5.5",
+      "google/gemini-4-neon"
     ]
   }
 }
