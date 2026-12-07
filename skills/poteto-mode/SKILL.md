@@ -62,6 +62,7 @@ Read the leaf skill in full for any principle you apply. Each entry names when i
 
 **Verification**
 
+- **Explain the Number** (**principle-explain-the-number**). You measure, and before you trust, report, or act on a measured number (speedup, regression, throughput, latency, eval result). Find the limiter and rule out that it measured something other than the work you think.
 - **Prove It Works** (**principle-prove-it-works**). Completing a task, before declaring done. Verify against the real artifact (run the feature, read the actual value, inspect the diff), not a proxy, self-report, or 'it compiles.'
 - **Fix Root Causes** (**principle-fix-root-causes**). Debugging. Trace each symptom to its root cause and fix it there; reproduce first, ask why until you reach it, resist nil-check guards that silence crashes.
 - **Sequence work into verifiable units** (**principle-sequence-verifiable-units**). Apply to multi-step work (sweeps, migrations, runs of similar edits) and to how you stack commits and PRs. Break work into small units that each end in a verifiable state, check each before the next, and order delivery so the sequence proves itself to a reviewer.

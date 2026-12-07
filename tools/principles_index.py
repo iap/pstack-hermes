@@ -40,6 +40,7 @@ PRINCIPLE_GROUPS = [
     (
         "Verification",
         [
+            "principle-explain-the-number",
             "principle-prove-it-works",
             "principle-fix-root-causes",
             "principle-sequence-verifiable-units",
@@ -105,7 +106,7 @@ def _h1_title(body: str) -> str | None:
 
 
 def build_principles_index(skills_dir: Path) -> tuple[str, list[str]]:
-    """R1: generate the poteto-mode principles index from the 21 leaf skills.
+    """R1: generate the poteto-mode principles index from the leaf skills.
 
     Leaf descriptions are authoritative; the historical hand-maintained index
     wording (three drifted variants) is replaced. Returns (block, drift_notes).

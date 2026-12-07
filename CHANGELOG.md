@@ -2,7 +2,14 @@
 
 All notable changes to the pstack-hermes port tooling will be documented in this file.
 
-## [Unreleased]
+## [0.17.0] - 2026-12-07
+
+### Added
+- Ported `principle-explain-the-number` from `cursor/plugins@a19705b`
+  (`pstack/skills/principle-explain-the-number/SKILL.md`), adapted to Hermes
+  vocabulary and added to the Verification group of the generated principles
+  index. It applies before measuring and before trusting a reported number:
+  name the decision, noise floor, limiter, and competing explanations.
 
 ### Fixed
 - Harness consolidation revised after review: the removed `hermes-vocabulary` and
