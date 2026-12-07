@@ -82,8 +82,8 @@ a hermes defect that reproduces with the plugin disabled →
 
 ## What hermes loads
 
-- **48 skills** (25 workflow/mode +
-  23 `principle-*`), single-level `skills/<dir>/SKILL.md`,
+- **49 skills** (25 workflow/mode +
+  24 `principle-*`), single-level `skills/<dir>/SKILL.md`,
   discovered via the root `plugin.json` (agent-plugins-v1 manifest,
   9 whitelisted fields).
 - `skills/hermesbot/` — hermes-native control-surface skill on the gateway
