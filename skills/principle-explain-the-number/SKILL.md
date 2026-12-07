@@ -16,4 +16,4 @@ List what else the number could be measuring - errors, skipped or cached work, c
 
 Keep the run count, the spread, and the limiter with the number.
 
-For a performance number, apply the benchmark checklist: fix the workload, warm-up, run count, and spread before reporting. For an eval result, ask whether every run did the task, whether the gap holds across trials and models, and whether the scenario matters.
+For a performance number, leave the pre-report checks to the benchmark-checklist discipline. For an eval result, ask whether every run did the task, whether the gap holds across trials and models, and whether the scenario matters.
