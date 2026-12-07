@@ -75,7 +75,8 @@ compare the last reviewed commit **and tree**, check `@coderabbitai rate limit`
 capacity, then request `full review` only for a first pass, rebase, force-push,
 or large diff and `review` for a small fix push. Never trigger on an unchanged
 head or while a review is pending/in_progress, except the documented pause
-recovery pair. `skipping` is never clean.
+recovery pair and the single rate-limit/cause-fixed retry. `skipping` is never
+clean.
 
 Round loop:
 1. Open the PR and wait for Qodo's initial automatic review. Bounded only: poll

@@ -89,7 +89,8 @@ commit and is never treated as a current-head verdict.
 - `neutral` - rate-limited or reviewed nothing. Run `@coderabbitai rate limit`
   (free, does not consume a review) and use the ETA it reports; there is no
   fixed cooldown to assume. Record the ETA, wait, then trigger once. Do not
-  re-trigger on the same head SHA without new commits. A second `NEUTRAL` on the
+  re-trigger on the same head SHA without new commits, except the single retry
+  after the reported ETA. A second `NEUTRAL` on the
   same head SHA escalates to the maintainer. The `gh` check bucket may still
   read `skipping`/`pending` while CodeRabbit is rate-limited; trust the request
   response over the bucket.
@@ -117,7 +118,8 @@ this order:
 1. **Batch before trigger.** Fix all findings (or as many as possible) in one
    push. Do not trigger after each commit.
 2. **Content guard, not just SHA.** Fetch the last CodeRabbit review's
-   `commit.oid` from `latestReviews`. If it equals `headRefOid`, do not trigger.
+   `commit.oid` from `latestReviews`. If it equals `headRefOid`, do not trigger,
+   except the single rate-limit/cause-fixed retry.
    If the SHA differs but `git diff --quiet <reviewed-oid> HEAD` is clean (the
    tree is unchanged), do not trigger either: a signature-only amend or a
    merge-only head can return "No files to review" and leave the check
@@ -140,7 +142,8 @@ this order:
 
 5. **Wait for the verdict.** Never trigger while the check is `pending` or
    `in_progress`, or merely because it is slow - except the confirmed pause
-   recovery pair in the table. Confirm the review's
+   recovery pair in the table or the single rate-limit/cause-fixed retry.
+   Confirm the review's
    `commit.oid == headRefOid` before trusting it.
 6. **Budget and escalation.** At most one `full review` plus one `review` retry
    per head SHA; the retry covers a small fix push or pause recovery. A
