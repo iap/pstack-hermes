@@ -285,8 +285,12 @@ missed):
 
 ```sh
 gh api --paginate "repos/$OWNER/$REPO/commits/$(gh pr view "$PR" --json headRefOid -q .headRefOid)/check-runs?per_page=100" \
-  --jq '.check_runs[] | select(.name|test("CodeRabbit";"i")) | {status, conclusion, title: .output.title, summary: .output.summary}'
+  --jq '.check_runs[] | select(.name|test("CodeRabbit";"i")) | {id, started_at, app: .app.slug, status, conclusion, title: .output.title, summary: .output.summary}'
 ```
+
+A retry can leave several runs on one head: the newest run per app is the one
+that counts (the merge gate orders by run id, then start time). A check merely
+*named* CodeRabbit is not the bot's verdict - only the `coderabbitai` app slug is.
 
 ## Reply format
 

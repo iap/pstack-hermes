@@ -109,9 +109,9 @@ commit and is never treated as a current-head verdict.
   Every manual-command reply carries it, rate-limited replies included. A pause is
   real only when the check stays `in_progress` and the pause note is posted.
 - **Automatic reviews are disabled in this repo** (`.coderabbit.yaml`
-  `auto_review.enabled: false`), so a push never starts a review and a pause is
-  never why a verdict is missing. Do not send `resume` unless the stuck
-  `in_progress` state is actually observed.
+  `auto_review.enabled: false`), so a push never starts a review. A stuck
+  `in_progress` check can still be a pause; follow the pause recovery above.
+  Do not send `resume` unless the stuck `in_progress` state is actually observed.
 
 Per-head request budget: at most one `full review` plus one `review` retry
 per head SHA. A rate-limited request consumes no slot, so retry the **same**
