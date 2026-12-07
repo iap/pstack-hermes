@@ -101,11 +101,11 @@ commit and is never treated as a current-head verdict.
   not another trigger.
 
 Per-head request budget: at most one `full review` plus one `review` retry
-per head SHA (the `review` retry covers a small fix push, a paused-check
-recovery pair, or a single rate-limit cooldown retry). The pause recovery pair
-(`@coderabbitai resume` + `@coderabbitai review`) and the rate-limit retry
-each count against this budget. A second pause or a second rate-limit on the
-same head SHA escalates to the maintainer instead of another trigger. Do not
+per head SHA. A rate-limited request consumes no slot, so retry the **same**
+command once after the reported ETA; a second rate-limit on the same head SHA
+escalates. The `review` retry covers a small fix push or a pause recovery
+pair. A second pause on the same head SHA also escalates to the maintainer
+instead of another trigger. Do not
 re-send because a verdict is slow — that is noise, not pressure.
 
 ## Trigger discipline (anti-spam)
@@ -135,16 +135,18 @@ this order:
    | After rebase, force-push, or large accumulated diff | `@coderabbitai full review` |
    | Small fix push in the same round | `@coderabbitai review` |
    | No new content since the last reviewed commit/tree | none |
-   | Rate-limited, reported ETA elapsed | retry the same command once |
+   | Rate-limited, reported ETA elapsed | retry the same command once (no slot consumed) |
    | `in_progress` paused | `@coderabbitai resume` then `@coderabbitai review` once |
 
 5. **Wait for the verdict.** Never trigger while the check is `pending` or
-   `in_progress`, or merely because it is slow. Confirm the review's
+   `in_progress`, or merely because it is slow - except the confirmed pause
+   recovery pair in the table. Confirm the review's
    `commit.oid == headRefOid` before trusting it.
 6. **Budget and escalation.** At most one `full review` plus one `review` retry
-   per head SHA; the retry covers a small fix push, pause recovery, or one
-   rate-limit retry. A second rate-limit or pause on the same head SHA escalates
-   to the maintainer. A `NEUTRAL` with no new commits is not a new review. A
+   per head SHA; the retry covers a small fix push or pause recovery. A
+   rate-limited request consumes no slot, so retry the same command once after
+   the ETA. A second rate-limit or pause on the same head SHA escalates to the
+   maintainer. A `NEUTRAL` with no new commits is not a new review. A
    rate-limited `NEUTRAL` is "pending cooldown," not blocked forever; if the
    single retry is still `NEUTRAL`, escalate.
 
