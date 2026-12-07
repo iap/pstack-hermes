@@ -119,9 +119,10 @@ issue, not through refs.
   decides whether a reservation exists: a rate-limited or rejected request
   reserves nothing even if the bucket still reads `pending`. If two requests
   collide, the check that starts first holds the slot and the other parks; if
-  both are skipped, the earlier request comment retries first. A slot stuck
-  awaiting maintainer escalation (a second pause) may be released only by the
-  maintainer, who records it in the ledger (on a fork PR, in the PR
+  both are skipped, only the earlier request that is still eligible to retry
+  goes first - when it cannot retry, the next eligible request proceeds. A slot
+  stuck awaiting maintainer escalation (a second pause) may be released only by
+  the maintainer, who records it in the ledger (on a fork PR, in the PR
   conversation).
 - **Shared trunk.** Fetch before you branch or rebase. Never merge trunk into
   another agent's PR or rebase it yourself; leave `master` fast-forwardable for
