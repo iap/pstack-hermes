@@ -101,21 +101,25 @@ Two agents can work this repository at once from different devices, OSes, or
 worktrees, and both run as the same GitHub account. Coordinate through the
 issue, not through refs.
 
-- **Claim first.** Before starting, check the issue's assignees, open PRs and
-  recent comments. Post one claim comment naming the branch/PR and the machine
-  or agent, then start. If it is already claimed, take another issue or ask the
-  user. After posting, re-read the issue: if an earlier claim already exists
-  (lower comment id), withdraw yours and take another issue - the earliest
-  claim wins.
+- **Claim first.** Check the issue's assignees, open PRs and recent comments;
+  if it is already claimed, take another issue or ask the user. Otherwise post
+  one claim comment naming the branch/PR and the machine or agent, re-read the
+  issue, and start only if no earlier active claim exists (lower comment id).
+  If one does, withdraw yours and take another issue - the earliest claim wins,
+  except that a confirmed handoff transfers the claim to the successor.
 - **One owner per branch and PR.** Only the owner pushes (force or not), edits
   the PR body, replies to review threads, or merges. Hand off with an explicit
   comment plus user confirmation.
 - **One CodeRabbit-review PR at a time.** Never request a CodeRabbit review on
   a PR you do not own; capacity is repository-wide, so read the current window
-  before triggering ([bot-reviews.md](bot-reviews.md)). The in-flight PR's
+  first ([bot-reviews.md](bot-reviews.md)). The in-flight PR's
   `pending`/`in_progress` CodeRabbit check is the reservation: record the
-  request in the round ledger, and treat the check's terminal state as the
-  release.
+  request in the round ledger (on a fork PR, in the PR conversation), and
+  release it when the check reaches a terminal state. If two requests collide,
+  the check that starts first holds the slot and the other parks; if both are
+  skipped, the earlier request comment retries first. A slot stuck awaiting
+  maintainer escalation (a second pause) may be released only by the
+  maintainer, who records it in the ledger.
 - **Shared trunk.** Fetch before you branch or rebase. Never merge trunk into
   another agent's PR or rebase it yourself; leave `master` fast-forwardable for
   the next `git pull --ff-only`.
