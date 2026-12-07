@@ -13,10 +13,10 @@ distribution of this package.
 - Upstream repository: https://github.com/cursor/plugins
 - Upstream path: pstack/
 - Author: Lauren Tan
-- License: MIT — Copyright (c) 2026 Lauren Tan. See LICENSE at the
-  repository root for the full text, including the adaptation line:
-  "Adapted for Hermes Agent plugin compatibility from
-  github.com/cursor/plugins pstack."
+- License: MIT, copyright Lauren Tan (upstream). This package's LICENSE
+  at the repository root carries the port distribution copyright
+  (2019-present, Iko) with the adaptation line: "Adapted for Hermes
+  Agent plugin compatibility from github.com/cursor/plugins pstack."
 - This port was originally built from a pinned upstream clone
   (`c47b1284`, v0.15.5). The standalone refactor (#156) retired the
   upstream converter: the shipped package (plugin.json, skills/,
@@ -44,10 +44,9 @@ distribution of this package.
 - Hand-written tooling and docs in this repository (tools/,
   tools/assets/, docs/, AGENTS.md, CONTRIBUTING.md, SECURITY.md,
   CHANGELOG.md, NOTICE.md) are this project's own additions to
-  the upstream port. They are not part of the upstream copyright
-  notice in LICENSE, which names only Lauren Tan for the
-  upstream pstack material. No separate copyright or license
-  grant for the port additions is recorded in LICENSE.
+  the upstream port. The package LICENSE names the port
+  distribution copyright (2019-present, Iko); upstream pstack
+  material remains copyright Lauren Tan, as recorded above.
 - Deliberate exclusions from the shipped package, per the install
   scanner contract: directory exclusions are enforced by
   tools/validate.py (F-publish checks); banned content is enforced by
@@ -67,4 +66,5 @@ warranty of any kind, as stated in LICENSE. The upstream
 authors and copyright holders are not liable for any claim,
 damages, or other liability arising from use of this package.
 No warranty or liability statement for the port additions is
-recorded in LICENSE.
+recorded in LICENSE; the port distribution is licensed under the
+same MIT terms, including its warranty disclaimer.

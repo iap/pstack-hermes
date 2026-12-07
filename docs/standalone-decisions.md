@@ -21,7 +21,10 @@ Decisions locked before the standalone refactor touches code. Each entry states 
 
 Rationale: renaming the package now would churn every install, doc reference, and the `dist` channel for zero user benefit. Revisit only if the project later wants to field its own brand — at that point both `plugin.json` and the `dist` channel move together.
 
-**Manifest URLs.** `plugin.json` `homepage` and `repository` still point at `cursor/plugins`. Decision: keep them as upstream attribution until the brand decision lands; change them only in the brand PR, never as a drive-by.
+**Manifest URLs.** `plugin.json` `homepage` and `repository` point at
+`https://github.com/iap/pstack-hermes`. The earlier decision kept them on
+`cursor/plugins` as upstream attribution until a brand change; that change has
+landed, and upstream attribution now lives in `NOTICE.md`, not the manifest URL.
 
 ## 2. `plugin.json` version — locally owned
 
@@ -60,9 +63,12 @@ The README owns install, verification summary, and naming-table sections. Keep t
 ## 5. LICENSE — standalone MIT, attribution intact
 
 > [!IMPORTANT]
-> `LICENSE` stays MIT. Upstream attribution (© Lauren Tan) is preserved; standalone additions are © the pstack-hermes-port contributors.
+> `LICENSE` stays MIT. It now carries the port distribution copyright line
+> (2019-present, Iko); upstream attribution (© Lauren Tan) is preserved in
+> `NOTICE.md`.
 
-No license change. If the copyright-holder line wording needs alignment, that is a deliberate PR with a reviewer check — not a drive-by.
+The copyright-holder line was aligned in the brand PR - a deliberate change with
+a reviewer check, not a drive-by. Any further change to it stays a deliberate PR.
 
 ## 6. Provenance — rewritten standalone, then retired with the converter
 
