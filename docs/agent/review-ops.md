@@ -285,7 +285,7 @@ missed):
 
 ```sh
 gh api --paginate "repos/$OWNER/$REPO/commits/$(gh pr view "$PR" --json headRefOid -q .headRefOid)/check-runs?per_page=100" \
-  --jq '.check_runs[] | select(.name|test("CodeRabbit";"i")) | {id, started_at, app: .app.slug, status, conclusion, title: .output.title, summary: .output.summary}'
+  --jq '.check_runs[] | select((.name|test("CodeRabbit";"i")) or .app.slug == "coderabbitai") | {id, started_at, app: .app.slug, status, conclusion, title: .output.title, summary: .output.summary}'
 ```
 
 A retry can leave several runs on one head: the newest run per app is the one
