@@ -4,10 +4,10 @@
   "version": "0.17.0",
   "description": "if you want to go fast, go deep first. pstack helps you write less, but higher quality code. rigorous agent workflows you can parallelize with confidence.",
   "author": {
-    "name": "Lauren Tan"
+    "name": "Lauren Tan (@poteto) + Iko (@iap)"
   },
-  "homepage": "https://github.com/cursor/plugins/tree/main/pstack",
-  "repository": "https://github.com/cursor/plugins",
+  "homepage": "https://github.com/iap/pstack-hermes",
+  "repository": "https://github.com/iap/pstack-hermes",
   "license": "MIT",
   "keywords": [
     "pstack",

@@ -11,7 +11,7 @@ git history preserves the final converted state.
 | `config/models.json` | hand-written | Model panel; edit directly. |
 | `assets/` | hand-written | Manifest asset refs. Edit directly. |
 | `README.md` | hand-written | Edit directly. |
-| `LICENSE` | hand-written | MIT with upstream attribution (© Lauren Tan). Edit directly. |
+| `LICENSE` | hand-written | MIT for this distribution (© Iko); upstream pstack attribution lives in `NOTICE.md`. Edit directly. |
 | `tools/`, `tools/assets/` | hand-written | Validator, bans, scanner, assets source. |
 | `skills/poteto-mode/scripts/package.json`, `skills/poteto-mode/scripts/bun.lock`, `skills/poteto-mode/scripts/` | hand-written | Runtime tooling (`@iap/poteto-mode-tools`); run from `skills/poteto-mode/scripts/`. |
 | `docs/`, `AGENTS.md`, `CONTRIBUTING.md`, `SECURITY.md`, `CHANGELOG.md` | hand-written | Docs and contract. |

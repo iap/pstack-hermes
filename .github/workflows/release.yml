@@ -162,7 +162,7 @@ jobs:
           # The tagged commit IS the package: the repository root ships, and
           # there is no second publishing branch to compare against. A missing
           # path aborts here, before anything is packaged.
-          for rel in plugin.json README.md LICENSE skills/poteto-mode/scripts/package.json skills/poteto-mode/scripts/bun.lock; do
+          for rel in plugin.json README.md LICENSE NOTICE.md skills/poteto-mode/scripts/package.json skills/poteto-mode/scripts/bun.lock; do
             [ -f "$rel" ] || { echo "::error::release source is missing $rel"; exit 1; }
           done
           for rel in skills config; do
@@ -172,7 +172,7 @@ jobs:
 
       - name: Package plugin
         run: |
-          if [ -d assets ]; then zip -r pstack-"${TAG_NAME}".zip plugin.json skills/ config/ assets/ README.md LICENSE; else zip -r pstack-"${TAG_NAME}".zip plugin.json skills/ config/ README.md LICENSE; fi
+          if [ -d assets ]; then zip -r pstack-"${TAG_NAME}".zip plugin.json skills/ config/ assets/ README.md LICENSE NOTICE.md; else zip -r pstack-"${TAG_NAME}".zip plugin.json skills/ config/ README.md LICENSE NOTICE.md; fi
           sha256sum pstack-"${TAG_NAME}".zip > SHA256SUMS
         env:
           TAG_NAME: ${{ inputs.tag }}

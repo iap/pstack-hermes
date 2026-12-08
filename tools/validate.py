@@ -279,11 +279,12 @@ def check_manifest(pkg: Path, rep: Report) -> dict:
     if kw is not None and not (isinstance(kw, list) and all(isinstance(x, str) for x in kw)):
         rep.fail("manifest keywords must be an array of strings")
     au = m.get("author")
+    au_name = au.get("name") if isinstance(au, dict) else None
     if au is not None and not (isinstance(au, dict) and set(au) <= {"name", "email", "url"}
                                and all(isinstance(v, str) for v in au.values())):
         rep.fail("manifest author must be an object with only string name/email/url")
-    if isinstance(au, dict) and au.get("name") == "Lauren Tan":
-        rep.ok("manifest author preserved: Lauren Tan")
+    if isinstance(au_name, str) and "Lauren Tan" in au_name:
+        rep.ok(f"manifest author preserved: {au_name}")
     return m
 
 

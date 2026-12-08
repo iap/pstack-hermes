@@ -58,6 +58,14 @@ All notable changes to the pstack-hermes port tooling will be documented in this
   id otherwise. The harness skill, harness reference, vocabulary table and
   their contract test stay aligned.
 
+### Changed
+- Standalone identity and README: `plugin.json` points `homepage`/`repository`
+  at `iap/pstack-hermes` and credits Lauren Tan (@poteto) and Iko (@iap);
+  `LICENSE` carries the port distribution copyright (upstream MIT attribution
+  stays in `NOTICE.md`, now included in the release ZIP); `README.md` is
+  rewritten as a standalone package document (badge, table of contents,
+  requirements, install/setup, skill catalog, troubleshooting, license).
+
 ## [0.16.7] - 2026-12-03
 
 ### Changed
