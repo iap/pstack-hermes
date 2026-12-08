@@ -40,9 +40,16 @@ jobs:
           # past the window. Fetch once so a failed lookup stops the step
           # instead of being mistaken for an absent label.
           existing="$(gh label list --limit 1000 --json name --jq '.[].name')"
+          # GitHub label names are case-insensitively unique: a case-sensitive
+          # check would miss an existing `p0` and then fail to create `P0` under
+          # `set -e`. Match case-insensitively and rename to canonical spelling.
           ensure() {
-            local name="$1" color="$2" desc="$3"
-            if grep -qxF "$name" <<<"$existing"; then
+            local name="$1" color="$2" desc="$3" current
+            current="$(grep -ixF "$name" <<<"$existing" | head -n1 || true)"
+            if [ -n "$current" ] && [ "$current" != "$name" ]; then
+              gh label edit "$current" --name "$name" --color "$color" --description "$desc" >/dev/null
+              echo "updated: $current -> $name"
+            elif [ -n "$current" ]; then
               gh label edit "$name" --color "$color" --description "$desc" >/dev/null
               echo "updated: $name"
             else
@@ -66,15 +73,20 @@ jobs:
           ensure "assist:windows-confirm" "93C5FD" "Request Windows-agent confirmation on another Windows device"
           ensure "assist:linux-confirm"   "FDBA74" "Request Linux-agent confirmation on another Linux device"
           ensure "assist:macos-confirm"   "C4B5FD" "Request macOS-agent confirmation on another macOS device"
+          ensure "P0"                "B60205" "Critical: blocks release or causes data loss; fix immediately"
+          ensure "P1"                "FBCA04" "High: significant impact; fix in current cycle"
+          ensure "P2"                "5EBEFF" "Medium: moderate impact; schedule when capacity allows"
+          ensure "P3"                "EDEDED" "Low: minor impact or nice-to-have; backlog"
 
           # Create/update only by default. Retired labels are deleted only with
           # the explicit `prune` input; `gh label delete` also strips the label
           # from existing issues and pull requests.
           if [ "${PRUNE:-false}" = "true" ]; then
             for name in cursor-dual-load; do
-              if grep -qxF "$name" <<<"$existing"; then
-                gh label delete "$name" --yes >/dev/null
-                echo "deleted: $name"
+              current="$(grep -ixF "$name" <<<"$existing" | head -n1 || true)"
+              if [ -n "$current" ]; then
+                gh label delete "$current" --yes >/dev/null
+                echo "deleted: $current"
               else
                 echo "absent: $name"
               fi

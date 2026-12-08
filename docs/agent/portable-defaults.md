@@ -50,6 +50,12 @@ user's environment, not to this repository.
 - Tools: guard optional binaries with `command -v`, keep the portable GNU/BSD
   `stat`/`date` shims, and provide a documented fallback instead of a hard
   requirement.
+- Line endings: the repo is LF-only, no BOM (`.gitattributes` `* text=auto
+  eol=lf`; `validate.py` and CI fail on CRLF/BOM drift). The `eol=lf` attribute
+  pins tracked text to LF on checkout regardless of `core.autocrlf`, so that
+  setting cannot corrupt a checkout; the real hazard is an editor or tool
+  writing CRLF or a BOM into a file. Save files as UTF-8 without BOM and never
+  commit a line-ending-only diff.
 - Models: use panel entries from `config/models.json` or provider-qualified
   `vendor/model[:variant]` slugs. A callable model in an example is an example,
   not a universal default.

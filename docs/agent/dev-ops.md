@@ -132,6 +132,18 @@ issue, not through refs.
   all - a single branch is the default.
 - **Different environments.** Agents may run different OSes: never assume
   paths, `bash`, or line endings ([portable-defaults.md](portable-defaults.md)).
+  Concrete hazards: (1) the repo is LF-only (`.gitattributes` pins `* text=auto
+  eol=lf`; `validate.py` fails on CRLF/BOM). That attribute keeps tracked text
+  at LF on checkout regardless of `core.autocrlf`, so the real risk is an
+  editor or tool writing CRLF or a BOM into a file - save files as UTF-8
+  without BOM and never commit a line-ending-only diff; (2) POSIX-shell tests
+  carry the `needs_bash` marker and are deselected on Windows - run
+  `uv run --frozen pytest -q -m "not needs_bash"` there, because a Git-Bash
+  launcher on those tests can hang; (3) the Verify block below uses bash `\`
+  continuations - in cmd/PowerShell run each command separately; (4) each
+  worktree on a different OS needs its own `uv sync --locked` and its own
+  `bun install --frozen-lockfile` in `skills/poteto-mode/scripts/` - never copy
+  `.venv`/`node_modules` across OSes.
 
 ## Verify
 
@@ -142,6 +154,10 @@ uv run --frozen pytest -q && \
 uv run --frozen ruff check tools && \
 uv run --frozen python tools/check_docs.py
 ```
+
+On Windows, use `uv run --frozen pytest -q -m "not needs_bash"` in place of the
+third command - the unfiltered run includes the `needs_bash` tests, which are
+deselected there (see hazard (2) above).
 
 Run the gate after integration, not per subagent (see
 [AGENTS.md](../../AGENTS.md)).
