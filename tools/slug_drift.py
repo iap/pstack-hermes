@@ -206,13 +206,16 @@ def model_family(slug: str) -> str:
 
 
 def _upstream_tokens(text: str) -> set[str]:
-    """Slug-shaped tokens in upstream text, with glob prefixes like `gemini-4-*` dropped."""
+    """Slug-shaped tokens in upstream text, with glob prefixes like `gemini-4-*` dropped.
+
+    A trailing `*` is only a glob when the token before it is itself incomplete
+    (`gemini-4-`); Markdown emphasis (`**claude-opus-6-xhigh**`) leaves a whole
+    token and must be kept.
+    """
     out: set[str] = set()
     for m in UPSTREAM_SLUG_RE.finditer(text):
         token = m.group(0).rstrip(".,;:)")
         if token.endswith(("-", "/", ".")):
-            continue
-        if m.end() < len(text) and text[m.end()] == "*":
             continue
         out.add(token)
     return out
@@ -240,7 +243,21 @@ def mapped_upstream_families(models_doc: str) -> set[str]:
     rest = models_doc[start + len(UPSTREAM_SECTION):]
     end = rest.find("\n## ")
     section = rest[:end] if end >= 0 else rest
-    return {model_family(token) for token in _upstream_tokens(section) if "/" not in token}
+    families: set[str] = set()
+    for line in section.splitlines():
+        # Only the upstream column of a table row counts; prose after the table
+        # ("Not yet mapped: ...") must not make a family look mapped.
+        if not line.strip().startswith("|"):
+            continue
+        cells = line.split("|")
+        if len(cells) < 2:
+            continue
+        families |= {
+            model_family(token)
+            for token in _upstream_tokens(cells[1])
+            if "/" not in token
+        }
+    return families
 
 
 def check_upstream(upstream_text: str, models_doc: str) -> tuple[list[str], int]:

@@ -204,3 +204,24 @@ def test_upstream_check_empty_input_is_an_error():
 
     with pytest.raises(ValueError):
         slug_drift.check_upstream("", MODELS_DOC)
+
+
+def test_upstream_check_keeps_markdown_emphasized_names():
+    upstream = UPSTREAM_TEXT + "\nNow **claude-opus-6-xhigh** is emphasized.\n"
+    findings, _ = slug_drift.check_upstream(upstream, MODELS_DOC)
+    assert any("claude-opus-6" in f for f in findings)
+
+
+def test_upstream_glob_prefixes_are_still_dropped():
+    upstream = UPSTREAM_TEXT + "\nOld glob `gemini-4-*` is not a model.\n"
+    families = slug_drift.upstream_families(upstream)
+    assert "gemini-4" not in families
+
+
+def test_mapped_families_come_only_from_table_rows():
+    doc = MODELS_DOC.replace(
+        "## The shipped panel",
+        "Not yet mapped: `claude-opus-6-xhigh`.\n\n## The shipped panel",
+    )
+    mapped = slug_drift.mapped_upstream_families(doc)
+    assert "claude-opus-6" not in mapped
