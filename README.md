@@ -3,7 +3,7 @@
 [![standalone](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Fiap%2Fpstack-hermes%2Fmaster%2Fplugin.json&query=%24.version&label=standalone&prefix=v&color=blue)](https://github.com/iap/pstack-hermes/releases)
 
 A standalone Hermes Agent plugin that bundles the pstack agent method - go fast
-by going deep first - as 49 Markdown skills: one mode skill, 24 workflow skills,
+by going deep first - as 50 Markdown skills: one mode skill, 25 workflow skills,
 and 24 principles. This repository is the package: no converter, no upstream
 checkout, and a locally owned version.
 

@@ -5,6 +5,10 @@ All notable changes to the pstack-hermes port tooling will be documented in this
 ## [0.17.0] - 2026-12-07
 
 ### Added
+- Ported `benchmark-checklist` from `cursor/plugins@a19705b`
+  (`pstack/skills/benchmark-checklist/SKILL.md`), adapted to Hermes. It vets a
+  performance number before it is reported: limiter, tuning, physical limits,
+  errors, repeatability, end-to-end relevance, and whether the work happened.
 - Ported `principle-explain-the-number` from `cursor/plugins@a19705b`
   (`pstack/skills/principle-explain-the-number/SKILL.md`), adapted to Hermes
   vocabulary and added to the Verification group of the generated principles
