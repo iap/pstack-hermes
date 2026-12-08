@@ -10,6 +10,7 @@ Always-on contract: [AGENTS.md](../../AGENTS.md). Open **one** row below.
 | Deciding when a default is contractual or portable | [portable-defaults.md](portable-defaults.md) |
 | Replying to bot review findings | [review-ops.md](review-ops.md) |
 | Bot review gate, flow, and policy (SSOT) | [bot-reviews.md](bot-reviews.md) |
+| Ownership and post attribution (CODEOWNERS) | [post-attribution.md](post-attribution.md) |
 | Invoking / configuring the installed package | [../USING.md](../USING.md) |
 | Setup, Actions policy, PR, release | [../../CONTRIBUTING.md](../../CONTRIBUTING.md) |
 

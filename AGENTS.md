@@ -76,6 +76,7 @@ Everything below follows from that rule.
 | Portable defaults (branch, path, tool, model) | [docs/agent/portable-defaults.md](docs/agent/portable-defaults.md) |
 | Reply to CodeRabbit / Qodo findings | [docs/agent/review-ops.md](docs/agent/review-ops.md) |
 | Bot review gate, flow, and policy (SSOT) | [docs/agent/bot-reviews.md](docs/agent/bot-reviews.md) |
+| Ownership, CODEOWNERS, post attribution | [docs/agent/post-attribution.md](docs/agent/post-attribution.md) |
 | Setup, CI/Actions policy, PR, release | [CONTRIBUTING.md](CONTRIBUTING.md) |
 | Invoke or configure the installed package | [docs/USING.md](docs/USING.md) |
 
