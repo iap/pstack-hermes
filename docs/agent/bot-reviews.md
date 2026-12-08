@@ -31,8 +31,9 @@ contributor-facing short form and must stay consistent with this file.
    at 18:16 UTC on `ffb8a85` after a push with no `@qodo` reply - so check every
    head for new findings. If such an automatic re-review is still unpublished on
    the new head, wait for it with the same bounded backoff as the initial review
-   (cap ~15–20 min). The signal is a published Qodo review whose `commit.oid`
-   equals `headRefOid`; on expiry without one, ledger `Qodo: no review on <head>`
+   (cap ~15–20 min). Use the [Qodo polling procedure](#qodo-polling) to match
+   its PR conversation comment's recorded SHA to `headRefOid`;
+   on expiry without one, ledger `Qodo: no review on <head>`
    and proceed (fork PRs have no ledger: after the same wait, the maintainer
    passes `--allow-no-qodo-review` to `pr_merge_gate.py`), triaging any later
    finding before merge. The initial no-review timeout never waives findings
@@ -212,12 +213,11 @@ this order:
    already completed for a re-review.
 5. Merge only when all gate conditions hold.
 
-The head-scoped in-flight signal for Qodo is a published review whose
-`commit.oid` equals `headRefOid` in the `latestReviews` query; its terminal
-states are that review publishing (triage it) or the bounded wait expiring
-without one (ledger `Qodo: no review on <head>` and proceed as in step 1).
-No published review is the only in-flight signal this workflow exposes; a
-finding that arrives later still gates merge.
+Use the same [Qodo polling procedure](#qodo-polling) for initial reviews and
+re-reviews. A missing PR review object does not mean Qodo has not posted;
+its findings normally appear in PR conversation comments. Finish the bounded
+wait when a current-head comment appears or the wait expires, recording the
+outcome in the ledger. Any finding that arrives later still gates merge.
 
 Wait for Qodo's initial review and CodeRabbit's current-head verdict - poll with
 backoff. Do not assume clean because no comment arrived within an arbitrary
@@ -488,6 +488,31 @@ rather than reviews, so after bot verdicts land a manual refresh is
 adjudicates findings. Its output is informational for humans, but
 `tools/pr_merge_gate.py` checks that the ledger names the current head - refresh
 it before merging.
+
+## Qodo polling
+
+For initial reviews and re-reviews, read all PR conversation comments, not only
+`latestReviews`. With `OWNER`, `REPO`, and `PR` set as in [Tooling](#tooling):
+
+```sh
+gh pr view "$PR" --json headRefOid -q .headRefOid
+gh api --paginate "repos/$OWNER/$REPO/issues/$PR/comments?per_page=100" \
+  --jq '.[] | select(.user.login == "qodo-code-review[bot]" or .user.login == "qodo-code-review") | {id,created_at,updated_at,body}'
+```
+
+Read the full bodies, including any edited-in-place findings. Match the commit
+links using `tools/pr_merge_gate.py`'s `QODO_COMMIT_RE`: a
+`github.com/<owner>/<repo>/commit/<40-character-lowercase-hex-SHA>` link.
+The gate takes the last matching SHA in each eligible comment, then selects
+the newest such comment by `created_at` and numeric comment ID. Compare that
+SHA to the PR's current `headRefOid`; `updated_at` alone is not proof that a
+review covers the current head. Comments without a SHA do not certify coverage,
+but any substantive findings in them still need triage. Re-read head identity
+before requesting CodeRabbit if it changed during the wait.
+
+Keep `latestReviews` for CodeRabbit's review records. A Qodo billing notice or
+an empty review list is neither a clean verdict nor evidence that no findings
+exist. Apply the bounded wait and escalation rules in [Bot order](#bot-order).
 
 ## Qodo configuration
 

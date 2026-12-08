@@ -23,6 +23,8 @@ Everything below follows from that rule.
 
 ## Work discipline
 
+- Agent-authored GitHub posts follow [post attribution](docs/agent/post-attribution.md),
+  including its exception for exact-command comments.
 - Keep the diff scoped: touch only files the task or finding requires;
   out-of-scope work becomes an issue or a separate PR.
 - Parallelize independent reads/triage/verification with `delegate_task`
