@@ -74,7 +74,6 @@ Everything below follows from that rule.
 | Standalone decisions (identity, versioning, provenance) | [docs/standalone-decisions.md](docs/standalone-decisions.md) |
 | Scope and parallel-work discipline | [docs/agent/dev-ops.md](docs/agent/dev-ops.md) |
 | Portable defaults (branch, path, tool, model) | [docs/agent/portable-defaults.md](docs/agent/portable-defaults.md) |
-| Reply to CodeRabbit / Qodo findings | [docs/agent/review-ops.md](docs/agent/review-ops.md) |
 | Bot review gate, flow, and policy (SSOT) | [docs/agent/bot-reviews.md](docs/agent/bot-reviews.md) |
 | Ownership, CODEOWNERS, post attribution | [docs/agent/post-attribution.md](docs/agent/post-attribution.md) |
 | Setup, CI/Actions policy, PR, release | [CONTRIBUTING.md](CONTRIBUTING.md) |
@@ -135,7 +134,7 @@ bun run typecheck   # deps + tsc for both watch-pr and orch/bootstrap projects
 <!-- coderabbit-ai-generated:v1 -->
 ## Bot review findings
 
-Follow [docs/agent/review-ops.md](docs/agent/review-ops.md). Verify every
+Follow [docs/agent/bot-reviews.md](docs/agent/bot-reviews.md). Verify every
 finding against the contract and current code before changing behavior, reply
 in the same thread with evidence, and never resolve threads yourself.
 Gate order: Qodo first (auto), triage its findings, then CodeRabbit

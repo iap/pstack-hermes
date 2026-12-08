@@ -1,33 +1,51 @@
 # Bot reviews (SSOT)
 
-Single source of truth for the Qodo + CodeRabbit review gate on `iap/pstack-hermes`.
-Operational command reference (GraphQL/REST, thread enumeration, SHA checks) lives in
-[`docs/agent/review-ops.md`](review-ops.md); this file owns the **flow, gate, and policy**.
-`CONTRIBUTING.md` § "Bot review gate (pre-merge mandate)" is the contributor-facing
-short form and must stay consistent with this file.
+Single source of truth for the Qodo + CodeRabbit review gate on `iap/pstack-hermes`:
+flow, gate, policy, and the operational commands that drive them. This file absorbed
+the former `review-ops.md` (2026-12 consolidation) so policy and commands cannot drift
+apart. `CONTRIBUTING.md` § "Bot review gate (pre-merge mandate)" is the
+contributor-facing short form and must stay consistent with this file.
+
+## Non-negotiables
+
+1. **Verify before changing.** A finding is a claim, not a fact. Reproduce it
+   against the current head. Bots are sometimes stale, wrong about the symptom,
+   or right about the symptom and wrong about the fix.
+2. **Fix the defect, not the gate.** Never silence a check to go green: no new
+   `# noqa`, no broadened regex, no deleted/skipped test, no loosened assertion.
+3. **Never resolve threads yourself.** Reply in-thread with evidence; the
+   maintainer (or the bot) resolves.
+4. **CodeRabbit clean is SHA-bound.** A CodeRabbit verdict on an older commit is
+   not clean; compare its commit with the current `headRefOid` before believing
+   it. Qodo's open-PR review is recorded at its own commit and is not treated as
+   a current-head verdict.
+5. **One writer per file** ([dev-ops.md](dev-ops.md)): delegated workers may
+   read, triage, and verify in parallel; only the branch owner edits, rebases,
+   and pushes.
 
 ## Bot order
 
-1. **Qodo [bot]** reviews the open PR automatically (on open / reopen / ready-for-review).
-   Do **not** trigger Qodo manually. Triage its findings first. A new head can also
-   draw an automatic re-review — observed on PR #230 at 18:16 UTC on `ffb8a85`
-   after a push with no `@qodo` reply — so check every head for new findings.
-   If such an automatic re-review is still unpublished on the new head, wait for
-   it with the same bounded backoff as the initial review (cap ~15–20 min). The
-   signal is a published Qodo review whose `commit.oid` equals `headRefOid`; on
-   expiry without one, ledger `Qodo: no review on <head>` and proceed (fork PRs
-   have no ledger: after the same wait, the maintainer passes
-   `--allow-no-qodo-review` to `pr_merge_gate.py`), triaging
-   any later finding before merge. The initial no-review timeout never waives
-   findings that arrive later.
+1. **Qodo [bot]** reviews the open PR automatically (on open / reopen /
+   ready-for-review). Do **not** trigger Qodo manually. Triage its findings
+   first. A new head can also draw an automatic re-review - observed on PR #230
+   at 18:16 UTC on `ffb8a85` after a push with no `@qodo` reply - so check every
+   head for new findings. If such an automatic re-review is still unpublished on
+   the new head, wait for it with the same bounded backoff as the initial review
+   (cap ~15–20 min). The signal is a published Qodo review whose `commit.oid`
+   equals `headRefOid`; on expiry without one, ledger `Qodo: no review on <head>`
+   and proceed (fork PRs have no ledger: after the same wait, the maintainer
+   passes `--allow-no-qodo-review` to `pr_merge_gate.py`), triaging any later
+   finding before merge. The initial no-review timeout never waives findings
+   that arrive later.
    Only a follow-up explicitly asking for a re-review (e.g. `@qodo fixed:` with a
    re-review request) opens the bounded wait for it as for the initial review
    (ledger it and proceed if it never arrives); dismissal replies
    (`@qodo false positive:` / `intentional:` / `rejected:`) never start a wait.
    At most two re-review cycles per head SHA; a further re-review request on that
    head escalates to the maintainer. Triage whatever Qodo raises the same way
-   (same resolve-all gate) **before** requesting CodeRabbit — the CodeRabbit
-   request follows the Qodo triage, never precedes it.
+   (same resolve-all gate) **before** requesting CodeRabbit - the CodeRabbit
+   request follows the Qodo triage, never precedes it. Never treat a Qodo
+   verdict as a current-head ship gate: that role belongs to CodeRabbit below.
 2. **CodeRabbit** is manual (`.coderabbit.yaml` sets `auto_review.enabled: false`).
    Post exactly one CodeRabbit request per head SHA, and only after every Qodo
    finding on that head is fixed or answered with evidence and any Qodo
@@ -40,7 +58,7 @@ short form and must stay consistent with this file.
 
 CodeRabbit skips PRs authored by a bot without an assigned review seat: its
 "Review skipped" note asks an org admin to assign a seat to the bot. Until a
-seat is assigned, re-requests and cooldowns cannot change that — do not spend
+seat is assigned, re-requests and cooldowns cannot change that - do not spend
 review cycles retrying. The merge gate still applies: a `skipping` CodeRabbit
 check is never clean, and there is no waiver for bot PRs. After an org admin
 assigns the bot a seat, a fresh review request is allowed. Otherwise the
@@ -105,6 +123,13 @@ commit and is never treated as a current-head verdict.
   fix pushes over one commit per finding. One `resume` + `review` pair per head SHA;
   a second consecutive pause on that same head SHA escalates to the maintainer,
   not another trigger.
+  The threshold is CodeRabbit's `auto_pause_after_reviewed_commits`; this repo
+  does not set it, so the vendor default applies. Its own pause notice and its
+  published schema disagree on the key's nesting
+  (`reviews.auto_pause_after_reviewed_commits` vs
+  `reviews.auto_review.auto_pause_after_reviewed_commits`) - check the current
+  schema before setting it. Hitting the threshold is a signal that the round is
+  churning: prefer fewer, larger fix pushes over one commit per finding.
 - **The "applicable only when automatic reviews are paused" note is boilerplate.**
   Every manual-command reply carries it, rate-limited replies included. A pause is
   real only when the check stays `in_progress` and the pause note is posted.
@@ -187,6 +212,20 @@ this order:
    already completed for a re-review.
 5. Merge only when all gate conditions hold.
 
+The head-scoped in-flight signal for Qodo is a published review whose
+`commit.oid` equals `headRefOid` in the `latestReviews` query; its terminal
+states are that review publishing (triage it) or the bounded wait expiring
+without one (ledger `Qodo: no review on <head>` and proceed as in step 1).
+No published review is the only in-flight signal this workflow exposes; a
+finding that arrives later still gates merge.
+
+Wait for Qodo's initial review and CodeRabbit's current-head verdict - poll with
+backoff. Do not assume clean because no comment arrived within an arbitrary
+minute, and do not treat a pre-push "clean" comment as current. The Qodo wait is
+bounded: after several backoff polls (~15–20 min) with no verdict, ledger `Qodo:
+no review yet` and proceed; the verdict to actually wait for is CodeRabbit's, at
+the current head.
+
 ## Triage matrix (adjudication)
 
 | Situation | Action | Evidence in the reply |
@@ -202,7 +241,41 @@ this order:
 A finding names a symptom; the "Recommended Fix" is advisory. Reproduce the symptom
 first, then choose the smallest correct fix. Reject a recommendation that conflicts
 with the contract (hand-editing generated output, reintroducing Cursor vocabulary,
-adding a lint ignore) even when the symptom is real.
+adding a lint ignore) even when the symptom is real. If the symptom is real but the
+recommendation is wrong, fix it differently and say so in the reply.
+
+## Reply format
+
+Reply in the bot's thread, not as a standalone post. Start with the head SHA you
+verified against, then:
+
+- **What** - `file:line` + a short quote of the finding.
+- **Why** - the reason tied to the contract, diff, or outdated hunk.
+- **Evidence** - commit SHA, test name, gate output, or counterexample.
+- **Verification** - commands run; state honest `not run` + cause if blocked.
+
+Open with `<sha>: <verdict>` - `accepted` / `rejected` / `already fixed` /
+`out of scope` - then the mechanism and the evidence. SHA first is not a
+courtesy to the reviewer; it keeps a verdict SHA-bound per the round loop. No
+preamble before either. Avoid generic phrases such as "already discussed" with
+nothing behind them. If a reply cannot be posted, report that limitation
+instead of claiming it landed.
+
+Tone is part of the format, not decoration:
+
+- **No thanks.** Never "thank you", "thanks", "great catch", "good find", or a
+  thank-you mention of the bot. A finding is a claim to adjudicate, not a gift.
+- **No emoji, no encouragement, no hedging.** Terse, technical, declarative.
+  The reader is deciding whether to merge.
+- **Address the claim, not the author.** "The classifier counted
+  `import-failed` as available" beats "you are right that this is subtle".
+
+```
+Wrong   <sha> - thank you, this was a real contract mismatch.
+Right   <sha>: accepted. main counted import-failed as available, so a loader
+        that never ran was reported as exit 2. Fixed by a three-way
+        loader_state; 14 tests cover the matrix.
+```
 
 ## Thread resolution mechanics (why a reply alone is not enough)
 
@@ -230,42 +303,30 @@ Rules:
   raise new findings — triage them the same way, in the same resolve-all gate.
 - Outdated threads (lines changed by a later commit) no longer describe current
   code. A commit mismatch identifies staleness but is not a prerequisite for
-  confirming whether the finding applies — compare the finding against the code at
-  `headRefOid`. Resolve them only after confirming on the thread that the finding
-  does **not** apply to the current head; then ask the maintainer to use the
-  "Resolve conversation" button / `resolveReviewThread`. Do not resolve a
-  substantive finding this way,
-  and do not resolve merely because the lines moved.
+  confirming whether the finding applies — compare the finding against the code
+  at `headRefOid`. Resolve them only after confirming on the thread that the
+  finding does **not** apply to the current head; then ask the maintainer to use
+  the "Resolve conversation" button / `resolveReviewThread`. Do not resolve a
+  substantive finding this way, and do not resolve merely because the lines moved.
 
 ## Cross-check before merge (anti-double-reply)
 
 Before merging, verify each finding has **exactly one** in-thread reply with
 evidence. Common failure modes:
 
-1. **Double reply** — evidence posted both in-thread and as a standalone PR
+1. **Double reply** - evidence posted both in-thread and as a standalone PR
    comment. Keep evidence in the thread only; delete/retract the standalone one.
-2. **Untagged reply** — reply posted without `@qodo`/`@coderabbitai resolve`;
+2. **Untagged reply** - reply posted without `@qodo`/`@coderabbitai resolve`;
    bot never acted; thread still open. Fix by re-posting the trigger correctly.
-3. **Stale verdict** — bot's reviewed commit != `headRefOid`; re-request on
+3. **Stale verdict** - bot's reviewed commit != `headRefOid`; re-request on
    the current head.
-4. **Outdated but unresolved** — thread marked outdated; resolve via the button
+4. **Outdated but unresolved** - thread marked outdated; resolve via the button
    (above) so it stops blocking the gate.
 
 If a bot still does not mark a thread resolved after the correct trigger is used
 (verified against the docs above), treat it as an open research item: capture the
 PR/thread URL, the exact trigger used, and the bot's response (or silence), and
 file an issue for deep research rather than merging around it.
-
-## Reply format
-
-Reply in the bot's thread, not as a standalone post. Open with `<sha>: <verdict>`
-(`accepted` / `rejected` / `already fixed` / `out of scope`), then mechanism and
-evidence. Include: **What** (`file:line` + short quote), **Why** (contract/diff/
-outdated hunk), **Evidence** (SHA, test, gate output, counterexample),
-**Verification** (commands run; honest `not run` + cause if blocked).
-
-Tone: no thanks, no emoji, no encouragement, no hedging. Address the claim, not
-the author.
 
 ## Loop budget and escalation
 
@@ -289,6 +350,145 @@ the author.
 | Broaden a check or add `# noqa` | Fix the input, not the gate |
 | Bump an action/dependency or reformat "while here" | Separate PR — keep the diff scoped |
 
+## Tooling
+
+Prefer **GraphQL**: it is the only source for thread IDs, resolution state,
+outdated hunks, and the reviewed SHA. Use **REST** only as a fallback.
+
+Examples are POSIX shell. On PowerShell, `--paginate` cannot be combined with
+`--input`; run these in Git Bash, or drop `--paginate` and pass the cursor
+explicitly. Non-paginated calls can use `--input <file>` (UTF-8, no BOM).
+
+Set the PR under review once; every command below uses these:
+
+```sh
+OWNER=$(gh repo view --json owner -q .owner.login)
+REPO=$(gh repo view --json name -q .name)
+PR=$(gh pr view --json number -q .number)   # run on the PR branch
+```
+
+List every review thread, paginated (`gh api` follows `$endCursor`):
+
+```sh
+gh api graphql --paginate --slurp -f query='
+query($owner:String!,$repo:String!,$pr:Int!,$endCursor:String){
+  repository(owner:$owner,name:$repo){
+    pullRequest(number:$pr){
+      headRefOid
+      reviewThreads(first:100,after:$endCursor){
+        pageInfo{hasNextPage endCursor}
+        nodes{
+          id isResolved isOutdated path line subjectType
+          comments(first:1){nodes{
+            databaseId author{login} commit{oid} originalCommit{oid} body
+          }}
+        }
+      }
+    }
+  }
+}' -F owner="$OWNER" -F repo="$REPO" -F pr="$PR"
+```
+
+`--slurp` returns one object per page; inspect all of them. Without
+`--paginate`, pass the previous page's `endCursor` as `-F endCursor=...` and
+stop when `hasNextPage` is false.
+
+Bot verdicts carry their reviewed commit too:
+
+```sh
+gh api graphql -f query='
+query($owner:String!,$repo:String!,$pr:Int!){
+  repository(owner:$owner,name:$repo){
+    pullRequest(number:$pr){
+      headRefOid
+      latestReviews(first:100){nodes{author{login} state commit{oid} submittedAt}}
+    }
+  }
+}' -F owner="$OWNER" -F repo="$REPO" -F pr="$PR"
+```
+
+`latestReviews` returns the latest review per author, so a current bot verdict
+cannot be pushed out of the window by later reviews from someone else.
+
+**SHA check.** A CodeRabbit thread or verdict is current only when its
+`commit.oid` equals `headRefOid`. A different `commit.oid` (or an
+`originalCommit.oid` behind the head) is stale and is not clean. Qodo's open-PR
+review is recorded at its own commit and is not a current-head verdict.
+Re-request CodeRabbit on the new head; never post a Qodo trigger in the
+automatic setup.
+
+Reply in the same thread:
+
+```sh
+gh api graphql -f query='
+mutation($tid:ID!,$body:String!){
+  addPullRequestReviewThreadReply(
+    input:{pullRequestReviewThreadId:$tid,body:$body}
+  ){comment{id url}}
+}' -f tid=PRRT_... -f body='...'
+```
+
+REST fallback (list and reply; **no resolution state**):
+
+```sh
+gh api "repos/$OWNER/$REPO/pulls/$PR/comments" --paginate \
+  --jq '.[] | {id,path,line,in_reply_to_id,commit_id,user:.user.login}'
+
+gh api --method POST "repos/$OWNER/$REPO/pulls/$PR/comments" \
+  -f body='...' -F in_reply_to=<numeric comment id>
+```
+
+The numeric id is `comments.nodes[].databaseId` from GraphQL (or `id` in REST).
+Resolution is GraphQL-only. If GraphQL is unavailable, report "cannot certify
+clean" instead of merging.
+
+Checks and merge state:
+
+```sh
+gh pr view "$PR" --json headRefOid,mergeStateStatus,statusCheckRollup
+gh pr checks "$PR"
+```
+
+CodeRabbit check state for the head (paginated, so a run on a later page is not
+missed):
+
+```sh
+gh api --paginate "repos/$OWNER/$REPO/commits/$(gh pr view "$PR" --json headRefOid -q .headRefOid)/check-runs?per_page=100" \
+  --jq '.check_runs[] | select((.name|test("CodeRabbit";"i")) or .app.slug == "coderabbitai") | {id, started_at, app: .app.slug, status, conclusion, title: .output.title, summary: .output.summary}'
+```
+
+A retry can leave several runs on one head: the newest run per app is the one
+that counts (the merge gate orders by run id, then start time). A check merely
+*named* CodeRabbit is not the bot's verdict - only the `coderabbitai` app slug is.
+
+## Round ledger
+
+Keep **one** PR comment updated per round: head SHA, bot verdict(s), open
+findings, action (fix / reply / dismiss), status. It prevents re-triaging the
+same root cause across rounds and gives the maintainer a merge checklist.
+Write the triage rows (one per finding, `<bot> <file:line> — <verdict>:
+<evidence>`) in the same round you triage the threads; the seeded template
+row is a starting point, not a state to leave in place.
+
+`.github/workflows/round-ledger.yml` maintains the **machine block** of this
+comment automatically: head SHA, CI check rollup, CodeRabbit check bucket,
+latest Qodo review timestamp + parsed commit, unresolved thread count. It runs
+on `workflow_run` when the `ci` workflow completes on a pull request, plus
+`workflow_dispatch` - `pull_request_target` is not used because every run of
+that event in this repo failed at startup with zero jobs (issue #271). The
+`workflow_run` job executes the base branch's copy of the file with the
+write-capable base-repo token (no PR code is checked out or executed, same
+contract as `labeler.yml`) and rewrites only the section between
+`<!-- round-ledger:auto:start -->` and `<!-- round-ledger:auto:end -->`; the
+triage rows below `<!-- round-ledger:manual -->` are preserved verbatim.
+Pushes and fork PRs are skipped by the job guard. Bots post issue comments
+rather than reviews, so after bot verdicts land a manual refresh is
+`gh workflow run round-ledger.yml -f pr=<N>`. The triage verdicts
+(fix / reply / dismiss) stay agent/maintainer-written - the workflow never
+adjudicates findings. Its output is informational for humans, but
+`tools/pr_merge_gate.py` checks that the ledger names the current head - refresh
+it before merging.
+
 ## Qodo configuration
 
 Qodo is app-configured (automatic on open/reopen/ready-for-review). Optional
@@ -304,7 +504,6 @@ repo does not ship one. If added, keep it to a one-line pointer in `CONTRIBUTING
 
 ## Related
 
-- `docs/agent/review-ops.md` — operational command reference (GraphQL/REST,
-  thread enumeration, SHA checks, paused-review recovery).
-- `CONTRIBUTING.md` — contributor-facing short form.
-- `AGENTS.md` — agent contract (attribution, commit hygiene).
+- [dev-ops.md](dev-ops.md) - scope, parallel work, and one-writer discipline.
+- `CONTRIBUTING.md` - contributor-facing short form.
+- `AGENTS.md` - agent contract (attribution, commit hygiene).
