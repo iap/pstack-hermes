@@ -43,6 +43,9 @@ from pathlib import Path
 
 # GitHub's app slug for CodeRabbit. A matching check *name* is not proof.
 CODERABBIT_APP = "coderabbitai"
+# The review check's own name. CodeRabbit also publishes separate pre-merge
+# checks from the same app; only this one proves a review ran.
+CODERABBIT_REVIEW_CHECK = "coderabbit"
 
 # A finished check with one of these conclusions fails the gate.
 FAILING = {
@@ -338,9 +341,13 @@ def evaluate(
                 problems.append(
                     "CodeRabbit check is a no-op or rate-limit response, not a verdict"
                 )
-            else:
-                # A real SUCCESS from the bot's app, not a no-op: the head has
-                # a clean CodeRabbit verdict even if no review object follows.
+            elif (
+                name.casefold() == CODERABBIT_REVIEW_CHECK
+                and entry.get("_pr_bound", True)
+            ):
+                # The review check itself, a real SUCCESS from the bot's app
+                # (not a no-op), and bound to this pull request: the head has a
+                # clean CodeRabbit verdict even if no review object follows.
                 coderabbit_clean = True
 
     if not coderabbit_seen:
@@ -648,6 +655,21 @@ def fetch(
     ledger_required = _ledger_applies(head_repo, repo)
     if not ledger_required:
         ledger_head = None
+
+    # A check run is commit-scoped, so bind a CodeRabbit check to THIS pull
+    # request (number + base) before it can stand in for a review verdict; two
+    # PRs sharing a head commit but targeting different bases would otherwise
+    # share a verdict. Unbound or ambiguous association fails closed.
+    pr_number = pull_obj.get("number")
+    base_sha = str(((pull_obj.get("base") or {}).get("sha")) or "")
+    for entry in runs:
+        prs = entry.get("pull_requests")
+        entry["_pr_bound"] = bool(base_sha) and any(
+            isinstance(item, dict)
+            and item.get("number") == pr_number
+            and str(((item.get("base") or {}).get("sha")) or "") == base_sha
+            for item in (prs if isinstance(prs, list) else [])
+        )
 
     return (
         runs + status_entries(status_pages),

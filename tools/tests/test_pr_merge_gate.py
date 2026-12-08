@@ -280,6 +280,27 @@ def test_coderabbit_clean_and_skipped_runs_still_block():
     assert any("not clean" in p for p in problems)
 
 
+def test_coderabbit_non_review_check_does_not_clear():
+    # Only the review check named `CodeRabbit` proves a review ran; a passing
+    # pre-merge check from the same app must not satisfy the fallback.
+    head = "a" * 40
+    problems = gate.evaluate(
+        [run("CodeRabbit Pre-Merge Checks", "success")],
+        BODY_CLEAN, head_sha=head, ledger_head=head, unresolved_threads=0,
+    )
+    assert any("no CodeRabbit review found" in p for p in problems)
+
+
+def test_coderabbit_check_from_another_pr_does_not_clear():
+    # A commit-scoped check not bound to this PR (number + base) fails closed.
+    head = "a" * 40
+    problems = gate.evaluate(
+        [CR_CLEAN | {"_pr_bound": False}],
+        BODY_CLEAN, head_sha=head, ledger_head=head, unresolved_threads=0,
+    )
+    assert any("no CodeRabbit review found" in p for p in problems)
+
+
 def test_coderabbit_noop_check_blocks_but_quoted_phrase_does_not():
     head = "a" * 40
     review = {"commit_id": head, "body": "summary"}
