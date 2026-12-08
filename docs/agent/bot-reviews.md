@@ -510,6 +510,12 @@ review covers the current head. Comments without a SHA do not certify coverage,
 but any substantive findings in them still need triage. Re-read head identity
 before requesting CodeRabbit if it changed during the wait.
 
+Explicit re-reviews: before posting `@qodo fixed:` or another explicit request,
+record each existing Qodo comment's `id`, `updated_at`, and `body` text.
+End the wait only when Qodo publishes a new comment or changes an existing
+comment's body — `updated_at` alone is not a substantive change. Treat an
+unchanged existing comment plus any Qodo billing/trial notice as still pending.
+
 Keep `latestReviews` for CodeRabbit's review records. A Qodo billing notice or
 an empty review list is neither a clean verdict nor evidence that no findings
 exist. Apply the bounded wait and escalation rules in [Bot order](#bot-order).
