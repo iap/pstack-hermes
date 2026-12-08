@@ -217,9 +217,15 @@ def _upstream_tokens(text: str) -> set[str]:
         token = m.group(0).rstrip(".,;:)")
         if token.endswith(("-", "/", ".")):
             continue
-        # A single trailing star is a glob (`gemini-4*`, `gemini-4-*`); a paired
-        # `**` is Markdown emphasis and leaves a concrete name.
-        if m.end() < len(text) and text[m.end()] == "*" and not text.startswith("**", m.end()):
+        # A single trailing star is a glob (`gemini-4*`, `gemini-4-*`) unless the
+        # token is opened by a star too - then it is Markdown emphasis
+        # (`*claude-opus-6-xhigh*`). A paired `**` is always emphasis.
+        if (
+            m.end() < len(text)
+            and text[m.end()] == "*"
+            and not text.startswith("**", m.end())
+            and not (m.start() > 0 and text[m.start() - 1] == "*")
+        ):
             continue
         out.add(token)
     return out

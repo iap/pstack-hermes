@@ -231,3 +231,9 @@ def test_upstream_single_star_globs_are_dropped_without_a_dash():
     upstream = UPSTREAM_TEXT + "\nAlso `gemini-4*` and `gemini-4-*` are globs.\n"
     families = slug_drift.upstream_families(upstream)
     assert "gemini-4" not in families
+
+
+def test_upstream_check_keeps_single_star_emphasis():
+    upstream = UPSTREAM_TEXT + "\nAnd *claude-opus-6-xhigh* is italic emphasis.\n"
+    findings, _ = slug_drift.check_upstream(upstream, MODELS_DOC)
+    assert any("claude-opus-6" in f for f in findings)
