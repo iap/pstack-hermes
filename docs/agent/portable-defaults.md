@@ -50,6 +50,12 @@ user's environment, not to this repository.
 - Tools: guard optional binaries with `command -v`, keep the portable GNU/BSD
   `stat`/`date` shims, and provide a documented fallback instead of a hard
   requirement.
+- Line endings: the repo is LF-only, no BOM (`.gitattributes` `* text=auto
+  eol=lf`; `validate.py` and CI fail on CRLF/BOM drift). On Windows,
+  `core.autocrlf=true` rewrites files at checkout and can turn a clean tree
+  dirty or smuggle CRLF into a commit. Probe `git config core.autocrlf` per
+  worktree before editing; prefer `false` or `input`. Never commit a
+  line-ending-only diff.
 - Models: use panel entries from `config/models.json` or provider-qualified
   `vendor/model[:variant]` slugs. A callable model in an example is an example,
   not a universal default.

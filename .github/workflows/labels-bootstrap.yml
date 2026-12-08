@@ -66,6 +66,10 @@ jobs:
           ensure "assist:windows-confirm" "93C5FD" "Request Windows-agent confirmation on another Windows device"
           ensure "assist:linux-confirm"   "FDBA74" "Request Linux-agent confirmation on another Linux device"
           ensure "assist:macos-confirm"   "C4B5FD" "Request macOS-agent confirmation on another macOS device"
+          ensure "priority:p0"        "B60205" "Critical: blocks release or causes data loss; fix immediately"
+          ensure "priority:p1"        "FBCA04" "High: significant impact; fix in current cycle"
+          ensure "priority:p2"        "5EBEFF" "Medium: moderate impact; schedule when capacity allows"
+          ensure "priority:p3"        "EDEDED" "Low: minor impact or nice-to-have; backlog"
 
           # Create/update only by default. Retired labels are deleted only with
           # the explicit `prune` input; `gh label delete` also strips the label

@@ -132,6 +132,17 @@ issue, not through refs.
   all - a single branch is the default.
 - **Different environments.** Agents may run different OSes: never assume
   paths, `bash`, or line endings ([portable-defaults.md](portable-defaults.md)).
+  Concrete hazards: (1) the repo is LF-only (`.gitattributes`, `validate.py`);
+  a Windows checkout with `core.autocrlf=true` can rewrite files on checkout,
+  producing a phantom dirty tree or a CRLF commit that fails CI - set
+  `git config core.autocrlf false` (or `input`) in each worktree before editing
+  and never commit line-ending-only diffs; (2) POSIX-shell tests carry the
+  `needs_bash` marker and are deselected on Windows - run
+  `uv run --frozen pytest -q -m "not needs_bash"` there, because a Git-Bash
+  launcher on those tests can hang; (3) the Verify block below uses bash `\`
+  continuations - in cmd/PowerShell run each command separately; (4) each
+  worktree on a different OS needs its own `uv sync --locked` and
+  `bun install` - never copy `.venv`/`node_modules` across OSes.
 
 ## Verify
 
