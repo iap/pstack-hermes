@@ -155,6 +155,10 @@ uv run --frozen ruff check tools && \
 uv run --frozen python tools/check_docs.py
 ```
 
+On Windows, use `uv run --frozen pytest -q -m "not needs_bash"` in place of the
+third command - the unfiltered run includes the `needs_bash` tests, which are
+deselected there (see hazard (2) above).
+
 Run the gate after integration, not per subagent (see
 [AGENTS.md](../../AGENTS.md)).
 
