@@ -71,7 +71,7 @@ Observed on #210/#211 (Nov 2026), superseded by #235.
 
 ## Gate (merge requires ALL)
 
-- CodeRabbit clean on the **current head commit** (`commit.oid == headRefOid`).
+- CodeRabbit clean on the **current head** (`commit.oid == headRefOid` when a review object exists; a clean `success` check from the `coderabbitai` app with zero unresolved threads counts when it does not).
 - Every Qodo finding fixed or answered (with evidence).
 - Every review thread resolved.
 - CI green + local gates pass.
@@ -422,10 +422,13 @@ query($owner:String!,$repo:String!,$pr:Int!){
 `latestReviews` returns the latest review per author, so a current bot verdict
 cannot be pushed out of the window by later reviews from someone else.
 
-**SHA check.** A CodeRabbit thread or verdict is current only when its
-`commit.oid` equals `headRefOid`. A different `commit.oid` (or an
-`originalCommit.oid` behind the head) is stale and is not clean. Qodo's open-PR
-review is recorded at its own commit and is not a current-head verdict.
+**SHA check.** A CodeRabbit review thread is current only when its
+`commit.oid` equals `headRefOid`; a verdict is current when its review object
+sits on the head, or when no review object exists but a real `success` check
+from the `coderabbitai` app on the head has zero unresolved threads. A
+different `commit.oid` (or an `originalCommit.oid` behind the head) is stale
+and is not clean. Qodo's open-PR review is recorded at its own commit and is
+not a current-head verdict.
 Re-request CodeRabbit on the new head; never post a Qodo trigger in the
 automatic setup.
 

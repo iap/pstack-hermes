@@ -236,6 +236,50 @@ def test_coderabbit_review_on_an_ancestor_passes_with_a_clean_head_check():
     ) == []
 
 
+def test_coderabbit_clean_check_without_review_object_passes():
+    # CodeRabbit can finish clean without publishing a review object; a real
+    # SUCCESS check from its app plus zero unresolved threads is a verdict.
+    head = "a" * 40
+    assert gate.evaluate(
+        [CR_CLEAN], BODY_CLEAN, head_sha=head, ledger_head=head, unresolved_threads=0
+    ) == []
+
+
+def test_coderabbit_clean_check_without_review_object_blocks_on_unresolved():
+    head = "a" * 40
+    problems = gate.evaluate(
+        [CR_CLEAN], BODY_CLEAN, head_sha=head, ledger_head=head, unresolved_threads=1
+    )
+    assert any("no CodeRabbit review found" in p for p in problems)
+
+
+def test_coderabbit_clean_check_without_review_object_blocks_unknown_threads():
+    # unresolved_threads None (e.g. offline) cannot prove clean: fail closed.
+    head = "a" * 40
+    problems = gate.evaluate([CR_CLEAN], BODY_CLEAN, head_sha=head, ledger_head=head)
+    assert any("no CodeRabbit review found" in p for p in problems)
+
+
+def test_coderabbit_noop_check_without_review_object_blocks():
+    head = "a" * 40
+    problems = gate.evaluate(
+        [CR_CLEAN | {"output": {"title": "Review limit reached"}}],
+        BODY_CLEAN, head_sha=head, ledger_head=head, unresolved_threads=0,
+    )
+    assert any("no-op or rate-limit" in p for p in problems)
+    assert any("no CodeRabbit review found" in p for p in problems)
+
+
+def test_coderabbit_clean_and_skipped_runs_still_block():
+    # A clean run must not mask a separate non-clean CodeRabbit identity.
+    head = "a" * 40
+    problems = gate.evaluate(
+        [CR_CLEAN, run("CodeRabbit Review", "skipped")],
+        BODY_CLEAN, head_sha=head, ledger_head=head, unresolved_threads=0,
+    )
+    assert any("not clean" in p for p in problems)
+
+
 def test_coderabbit_noop_check_blocks_but_quoted_phrase_does_not():
     head = "a" * 40
     review = {"commit_id": head, "body": "summary"}

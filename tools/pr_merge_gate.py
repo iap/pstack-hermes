@@ -9,8 +9,9 @@ Green CI is not the merge gate. The repository requires all of:
 - every review thread resolved;
 - CI green, local gates passing.
 
-This tool checks the machine-readable half: the check runs, the latest
-CodeRabbit review's commit, the head named by the latest Qodo comment, the
+This tool checks the machine-readable half: the check runs, the CodeRabbit
+verdict on the head (its latest review's commit, or a clean check when no
+review object follows), the head named by the latest Qodo comment, the
 unchecked boxes in the PR body's ``## Bot review (gate)`` section, unresolved
 review threads, and that the round-ledger comment names the current head
 (same-repo PRs only; the ledger workflow does not publish for forks). Qodo
@@ -270,6 +271,7 @@ def evaluate(
     """
     problems: list[str] = []
     coderabbit_seen = False
+    coderabbit_clean = False
 
     def _latest_key(entry: dict) -> tuple[int, str]:
         # Order by creation, never completion: an older run that finishes late
@@ -336,15 +338,25 @@ def evaluate(
                 problems.append(
                     "CodeRabbit check is a no-op or rate-limit response, not a verdict"
                 )
+            else:
+                # A real SUCCESS from the bot's app, not a no-op: the head has
+                # a clean CodeRabbit verdict even if no review object follows.
+                coderabbit_clean = True
 
     if not coderabbit_seen:
         problems.append("no CodeRabbit check on this head; request `@coderabbitai full review`")
 
     if head_sha is not None:
         if coderabbit_review is None:
-            problems.append(
-                "no CodeRabbit review found; a check run alone is not a verdict"
-            )
+            # CodeRabbit only publishes a review object when it has something
+            # to say, so a clean pass can leave none behind. Trust that pass
+            # only when the head's CodeRabbit check is a real success from the
+            # bot's app (provenance and no-op guards above) and nothing is left
+            # unresolved; otherwise a bare check is still not a verdict.
+            if not (coderabbit_clean and unresolved_threads == 0):
+                problems.append(
+                    "no CodeRabbit review found; a check run alone is not a verdict"
+                )
         else:
             reviewed = str(coderabbit_review.get("commit_id") or "")
             # A clean incremental pass can complete without publishing a new
