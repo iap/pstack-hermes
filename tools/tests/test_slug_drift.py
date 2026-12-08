@@ -131,3 +131,109 @@ def test_prose_scan_reports_vendor_model_slugs_missing_from_catalog(tmp_path):
     assert len(findings) == 1
     assert "claude/missing-1.0" in findings[0]
     assert "not in the provider catalog" in findings[0]
+
+
+UPSTREAM_TEXT = """
+# Setup pstack
+
+Defaults: `claude-opus-5-5-xhigh-fast` for code, `claude-fable-5-2-high` and
+`gemini-4-neon-xhigh` in the panel. A budget change writes
+`claude-opus-5-5-medium-fast` or `gemini-4-neon-high`; aliases
+`inherit-parent` and `auto` are not slugs.
+"""
+
+MODELS_DOC = """
+# Model mapping
+
+Intro mentions `claude-opus-5-5-xhigh-fast` but this is outside the mapping section.
+
+## Upstream name → hermes-side default
+
+| Upstream name in the method text | Roles it defaults | Hermes-side default, for now |
+|---|---|---|
+| `claude-opus-5-5-xhigh-fast` | code | `anthropic/claude-opus-5.5` |
+| `claude-fable-5-2-high` | panels | `anthropic/claude-fable-5.2` |
+| `gemini-4-neon-xhigh` | panels | `google/gemini-4-neon` |
+
+## The shipped panel
+
+| Role | Default |
+|---|---|
+| bug-fix | `anthropic/claude-opus-5.5` |
+"""
+
+
+def test_upstream_check_clean_when_all_families_mapped():
+    findings, checked = slug_drift.check_upstream(UPSTREAM_TEXT, MODELS_DOC)
+    assert findings == []
+    assert checked == 3  # opus-5-5, fable-5-2, gemini-4-neon; effort variants collapse
+
+
+def test_upstream_check_reports_unmapped_family():
+    upstream = UPSTREAM_TEXT + "\nAlso `claude-opus-6-xhigh` is now the default.\n"
+    findings, checked = slug_drift.check_upstream(upstream, MODELS_DOC)
+    assert checked == 4
+    assert len(findings) == 1
+    assert "claude-opus-6" in findings[0]
+    assert "docs/MODELS.md" in findings[0]
+
+
+def test_mapped_upstream_families_ignores_hermes_side_slugs():
+    mapped = slug_drift.mapped_upstream_families(MODELS_DOC)
+    assert "claude-opus-5-5" in mapped
+    assert all("/" not in family for family in mapped)
+
+
+def test_upstream_mode_unreadable_source_is_a_tool_error(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        "sys.argv",
+        ["slug_drift.py", "--upstream", "--upstream-file", str(tmp_path / "absent.md")],
+    )
+    assert slug_drift.main() == 2
+
+
+def test_upstream_check_excludes_provider_qualified_ids():
+    upstream = UPSTREAM_TEXT + "\nOpenRouter id `deepseek/deepseek-v3` is not an upstream name.\n"
+    findings, checked = slug_drift.check_upstream(upstream, MODELS_DOC)
+    assert findings == []
+    assert checked == 3
+
+
+def test_upstream_check_empty_input_is_an_error():
+    import pytest
+
+    with pytest.raises(ValueError):
+        slug_drift.check_upstream("", MODELS_DOC)
+
+
+def test_upstream_check_keeps_markdown_emphasized_names():
+    upstream = UPSTREAM_TEXT + "\nNow **claude-opus-6-xhigh** is emphasized.\n"
+    findings, _ = slug_drift.check_upstream(upstream, MODELS_DOC)
+    assert any("claude-opus-6" in f for f in findings)
+
+
+def test_upstream_glob_prefixes_are_still_dropped():
+    upstream = UPSTREAM_TEXT + "\nOld glob `gemini-4-*` is not a model.\n"
+    families = slug_drift.upstream_families(upstream)
+    assert "gemini-4" not in families
+
+
+def test_mapped_families_come_only_from_table_rows():
+    doc = MODELS_DOC.replace(
+        "## The shipped panel",
+        "Not yet mapped: `claude-opus-6-xhigh`.\n\n## The shipped panel",
+    )
+    mapped = slug_drift.mapped_upstream_families(doc)
+    assert "claude-opus-6" not in mapped
+
+
+def test_upstream_single_star_globs_are_dropped_without_a_dash():
+    upstream = UPSTREAM_TEXT + "\nAlso `gemini-4*` and `gemini-4-*` are globs.\n"
+    families = slug_drift.upstream_families(upstream)
+    assert "gemini-4" not in families
+
+
+def test_upstream_check_keeps_single_star_emphasis():
+    upstream = UPSTREAM_TEXT + "\nAnd *claude-opus-6-xhigh* is italic emphasis.\n"
+    findings, _ = slug_drift.check_upstream(upstream, MODELS_DOC)
+    assert any("claude-opus-6" in f for f in findings)

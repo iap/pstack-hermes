@@ -17,8 +17,16 @@ in prose would surface as a 404 in a live run. The prose scan is opt-in
 because it is a regex heuristic (it cannot tell a model slug from a
 backtick-quoted shell token) and is therefore reported separately.
 
-Exit codes: 0 = every configured slug present; 1 = missing slug(s);
-2 = tool error (catalog unreachable or unparseable). The weekly
+With --upstream, checks upstream pstack's own model names against the
+mapping table in docs/MODELS.md instead: it reads the upstream setup skill
+(default: cursor/plugins main, overridable with --upstream-ref or an
+offline --upstream-file) and reports every model family it names that the
+mapping does not. Effort tokens (-xhigh, -high, -fast, ...) are normalized
+away, so a budget change upstream is not drift.
+
+Exit codes: 0 = every configured slug present (or every upstream family
+mapped); 1 = missing slug(s) / unmapped upstream family(ies);
+2 = tool error (catalog or upstream unreachable or unparseable). The weekly
 model-drift-watch workflow turns exit 1 into one tracking issue.
 """
 
@@ -37,8 +45,29 @@ DEFAULT_PANEL = SCRIPT_DIR / "assets" / "model-panel.json"
 DEFAULT_CONFIG = REPO_ROOT / "config" / "models.json"
 DEFAULT_SKILLS_DIR = REPO_ROOT / "skills"
 DEFAULT_CATALOG_URL = "https://openrouter.ai/api/v1/models"
+DEFAULT_MODELS_DOC = REPO_ROOT / "docs" / "MODELS.md"
+DEFAULT_UPSTREAM_REF = "main"
+UPSTREAM_SETUP_URL = (
+    "https://raw.githubusercontent.com/cursor/plugins/{ref}/pstack/skills/setup-pstack/SKILL.md"
+)
+UPSTREAM_SECTION = "## Upstream name → hermes-side default"
 USER_AGENT = "pstack-hermes-model-drift-watch"
 SELECTOR = "inherit-parent"  # always valid; not a provider slug
+
+# Effort tokens upstream appends to a model family (`claude-opus-5-5-xhigh-fast`).
+# They move with the budget, so they are stripped before comparing families.
+EFFORT_TOKEN_RE = re.compile(r"-(?:max|xhigh|high|medium|low|fast)$")
+
+# Upstream names appear both backticked and bare (its fenced rule block is one
+# code span), so the upstream scan does not require backticks - only a word
+# boundary around a family-prefixed, versioned token.
+UPSTREAM_SLUG_RE = re.compile(
+    r"(?<![\w/.-])"
+    r"(?:gpt|claude|grok|gemini|llama|mistral|qwen|deepseek|phi|"
+    r"command|sonnet|opus|haiku|nova|flash|pro|thinking|fast|slow|"
+    r"xhigh|xlow|mini|max|turbo|preview|latest)"
+    r"[-\w/.]*\d[-\w/.]*"
+)
 
 # Backtick-quoted tokens that look like provider model slugs. The prose
 # defaults in this port (claude-fable-5-1-thinking-max, gpt-5.6-sol-max,
@@ -166,6 +195,105 @@ def scan_prose(skills_dir: Path, ids: set[str]) -> tuple[list[str], int]:
     return findings, checked
 
 
+def model_family(slug: str) -> str:
+    """Strip trailing effort/fast tokens: `claude-opus-5-5-xhigh-fast` -> `claude-opus-5-5`."""
+    out = slug
+    while True:
+        stripped = EFFORT_TOKEN_RE.sub("", out)
+        if stripped == out:
+            return out
+        out = stripped
+
+
+def _upstream_tokens(text: str) -> set[str]:
+    """Slug-shaped tokens in upstream text, with glob prefixes like `gemini-4-*` dropped.
+
+    A trailing `*` is only a glob when the token before it is itself incomplete
+    (`gemini-4-`); Markdown emphasis (`**claude-opus-6-xhigh**`) leaves a whole
+    token and must be kept.
+    """
+    out: set[str] = set()
+    for m in UPSTREAM_SLUG_RE.finditer(text):
+        token = m.group(0).rstrip(".,;:)")
+        if token.endswith(("-", "/", ".")):
+            continue
+        # A single trailing star is a glob (`gemini-4*`, `gemini-4-*`) unless the
+        # token is opened by a star too - then it is Markdown emphasis
+        # (`*claude-opus-6-xhigh*`). A paired `**` is always emphasis.
+        if (
+            m.end() < len(text)
+            and text[m.end()] == "*"
+            and not text.startswith("**", m.end())
+            and not (m.start() > 0 and text[m.start() - 1] == "*")
+        ):
+            continue
+        out.add(token)
+    return out
+
+
+def upstream_families(text: str) -> set[str]:
+    """Model families named by bare slugs in upstream pstack text.
+
+    Provider-qualified ids (`vendor/model`) are not upstream Cursor-style
+    names, so they are excluded here exactly as they are in the mapping doc.
+    """
+    return {model_family(token) for token in _upstream_tokens(text) if "/" not in token}
+
+
+def mapped_upstream_families(models_doc: str) -> set[str]:
+    """Upstream families listed in the mapping table of docs/MODELS.md.
+
+    Only the table's own section counts, and only Cursor-style names (no
+    slash) - the hermes-side column is full of `vendor/model` ids that are
+    not upstream names.
+    """
+    start = models_doc.find(UPSTREAM_SECTION)
+    if start < 0:
+        raise ValueError(f"mapping section {UPSTREAM_SECTION!r} not found in docs/MODELS.md")
+    rest = models_doc[start + len(UPSTREAM_SECTION):]
+    end = rest.find("\n## ")
+    section = rest[:end] if end >= 0 else rest
+    families: set[str] = set()
+    for line in section.splitlines():
+        # Only the upstream column of a table row counts; prose after the table
+        # ("Not yet mapped: ...") must not make a family look mapped.
+        if not line.strip().startswith("|"):
+            continue
+        cells = line.split("|")
+        if len(cells) < 2:
+            continue
+        families |= {
+            model_family(token)
+            for token in _upstream_tokens(cells[1])
+            if "/" not in token
+        }
+    return families
+
+
+def check_upstream(upstream_text: str, models_doc: str) -> tuple[list[str], int]:
+    """Return (findings, families_checked) for upstream names missing from the mapping.
+
+    Empty upstream text raises: a decodable but model-less document is a fetch or
+    format hiccup, and reporting it as "no drift" would hide a broken watch.
+    """
+    upstream = upstream_families(upstream_text)
+    if not upstream:
+        raise ValueError("upstream text contains no model names (empty or unparseable)")
+    mapped = mapped_upstream_families(models_doc)
+    findings = [
+        f"upstream model family '{family}' is not mapped in docs/MODELS.md"
+        for family in sorted(upstream - mapped)
+    ]
+    return findings, len(upstream)
+
+
+def load_upstream_url(ref: str, timeout: float = 30.0) -> str:
+    url = UPSTREAM_SETUP_URL.format(ref=ref)
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return resp.read().decode("utf-8")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--panel", default=str(DEFAULT_PANEL),
@@ -177,7 +305,38 @@ def main() -> int:
                     help="read catalog ids from a JSON file instead of the network")
     ap.add_argument("--prose", action="store_true",
                     help="also scan skill markdown for backtick-quoted model-slug defaults")
+    ap.add_argument("--upstream", action="store_true",
+                    help="check upstream pstack model names against docs/MODELS.md "
+                         "(instead of the catalog check)")
+    ap.add_argument("--upstream-file", default=None,
+                    help="read upstream setup text from a file instead of the network")
+    ap.add_argument("--upstream-ref", default=DEFAULT_UPSTREAM_REF,
+                    help=f"cursor/plugins git ref to read (default: {DEFAULT_UPSTREAM_REF})")
+    ap.add_argument("--models-doc", default=str(DEFAULT_MODELS_DOC),
+                    help="mapping doc for --upstream (default: docs/MODELS.md)")
     args = ap.parse_args()
+
+    if args.upstream:
+        try:
+            upstream_text = (
+                Path(args.upstream_file).read_text(encoding="utf-8")
+                if args.upstream_file else load_upstream_url(args.upstream_ref)
+            )
+            models_doc = Path(args.models_doc).read_text(encoding="utf-8")
+            upstream_findings, upstream_checked = check_upstream(upstream_text, models_doc)
+        except Exception as exc:
+            print(f"slug drift: tool error: {exc}", file=sys.stderr)
+            return 2
+        for f in upstream_findings:
+            print(f"UPSTREAM {f}")
+        if upstream_findings:
+            print(f"slug drift: {len(upstream_findings)} upstream model family(ies) "
+                  f"not mapped in {args.models_doc}", file=sys.stderr)
+            return 1
+        print(f"upstream models: OK ({upstream_checked} upstream model families "
+              f"mapped in {args.models_doc})")
+        return 0
+
     paths = [Path(args.panel), Path(args.config)]
 
     try:
