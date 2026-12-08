@@ -28,7 +28,7 @@ For a quick ballpark the user asked for, one run is enough. Still check question
 
 3. **Did it break limits?** Do the arithmetic. Compare bytes per second with disk and network bandwidth, operations per second times cost per operation with your cores, and the time saved with the time the changed piece took. Removing a piece that takes 10% of the run can make the run at most about 11% faster. A result past a limit measured something other than the work, such as a cache, a no-op, or a bug.
 
-4. **Did it error?** For every attempt, validate the output against an expected value or invariant, and count an attempt as failed when the output is wrong even if the response is successful. Count failures and non-success responses too. Rejections are often fast, and timeouts and retries are slow. If the script does not count errors or validate output, add both.
+4. **Did it error?** For every attempt, validate the output against an expected value or invariant, and count an attempt as failed when the output is wrong even if the response is successful. Count failures and non-success responses too. Rejections are often fast, and timeouts and retries are slow. If any attempt fails correctness, the verdict is inconclusive unless you can compare successful work only. If the script does not count errors or validate output, add both.
 
 5. **Does it reproduce?** Run each side at least 5 times, alternating (A, B, A, B, and so on) so warmup, lazy initialization, caches, and drift favor neither. Report the median and range. A gap smaller than the run-to-run variation is no measurable difference. When the call is close, use a rank-sum test or the harness's own statistics.
 
@@ -49,4 +49,4 @@ Keep a PR body to one primary number. Put the runs, range, and limiter evidence 
 ## Other perf material
 
 - Vet the `perf-issue` playbook's baseline before the playbook plans from it, and every number after that.
-- Vet the `hillclimb` playbook's harness before it is frozen. The frozen harness then prints error and work counts, so each keep-or-revert checks questions 4 and 7 for free.
+- Vet the `hillclimb` playbook's harness before it is frozen. It must validate each attempt's output and time completed work; printed error and work counts are diagnostics, not a substitute for questions 4 and 7.
