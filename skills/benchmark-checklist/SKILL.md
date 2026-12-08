@@ -8,6 +8,10 @@ disable-model-invocation: true
 
 Use this when you produce a performance number: a PR's before and after, a regression claim, a hillclimb harness, or a library or config choice. Answer each question with evidence from a run, not a guess about the code.
 
+## Ownership boundary
+
+`principle-explain-the-number` owns the pre-measurement framing: write the decision, set the noise floor, find the limiter, and rule out competing explanations. This checklist owns vetting the number after it exists: tuning, limits, errors, repeatability, relevance, and whether the timed work happened.
+
 For a quick ballpark the user asked for, one run is enough. Still check questions 4 and 7, and say that it is one run. Skip the rest unless that run looks wrong. A choice between options is never a ballpark.
 
 ## Before you run anything
