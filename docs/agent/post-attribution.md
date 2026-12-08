@@ -65,7 +65,7 @@ Rules:
   literal words "OS without version".
 - Leave exact-command comments unchanged when the bot requires the entire
   comment to be a command, such as `@coderabbitai resolve`. Attribute the
-  accompanying evidence reply or manual round-ledger entry instead. Follow
+  accompanying evidence reply instead. Follow
   [bot review command rules](bot-reviews.md#thread-resolution-mechanics-why-a-reply-alone-is-not-enough).
 - Do not add this footer to commit messages or another person's or bot's posts.
   When updating shared PR records, preserve others' content and bot-owned blocks.
