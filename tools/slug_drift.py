@@ -217,6 +217,10 @@ def _upstream_tokens(text: str) -> set[str]:
         token = m.group(0).rstrip(".,;:)")
         if token.endswith(("-", "/", ".")):
             continue
+        # A single trailing star is a glob (`gemini-4*`, `gemini-4-*`); a paired
+        # `**` is Markdown emphasis and leaves a concrete name.
+        if m.end() < len(text) and text[m.end()] == "*" and not text.startswith("**", m.end()):
+            continue
         out.add(token)
     return out
 

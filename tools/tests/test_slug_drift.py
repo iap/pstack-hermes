@@ -225,3 +225,9 @@ def test_mapped_families_come_only_from_table_rows():
     )
     mapped = slug_drift.mapped_upstream_families(doc)
     assert "claude-opus-6" not in mapped
+
+
+def test_upstream_single_star_globs_are_dropped_without_a_dash():
+    upstream = UPSTREAM_TEXT + "\nAlso `gemini-4*` and `gemini-4-*` are globs.\n"
+    families = slug_drift.upstream_families(upstream)
+    assert "gemini-4" not in families
