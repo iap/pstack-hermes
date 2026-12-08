@@ -211,5 +211,5 @@ artifacts.
 ## License
 
 MIT. This package's [LICENSE](LICENSE) carries the port distribution copyright
-(c) 2019-present, Iko <6572003+iap@users.noreply.github.com>. Upstream pstack is
+(c) 2019-present, Iko <iap@users.noreply.github.com>. Upstream pstack is
 MIT, copyright Lauren Tan - see [NOTICE.md](NOTICE.md) for that attribution.
