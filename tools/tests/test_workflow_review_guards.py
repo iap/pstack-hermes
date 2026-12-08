@@ -23,8 +23,11 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 
 WATCHERS = ("model-drift-watch.yml",)
 UPSERT_ACTION = "./.github/actions/drift-issue-upsert"
-GUARD = "steps.check.outputs.drift == 'true'"
-BODY_MARKER = '> "$RUNNER_TEMP/drift-body.md"'
+# One drift check per entry: step id, and the body file its upsert posts.
+PAIRS = (
+    ("check", '> "$RUNNER_TEMP/drift-body.md"'),
+    ("upstream", '> "$RUNNER_TEMP/upstream-body.md"'),
+)
 OUTPUT_WRITE = 'echo "drift=true" >> "$GITHUB_OUTPUT"'
 
 
@@ -38,34 +41,37 @@ def _steps(name: str) -> list:
 def test_upsert_step_is_guarded_in_both_watchers():
     for name in WATCHERS:
         steps = _steps(name)
-        check_idx = [i for i, s in enumerate(steps) if s.get("id") == "check"]
         upsert_idx = [i for i, s in enumerate(steps) if s.get("uses") == UPSERT_ACTION]
-        assert len(check_idx) == 1, f"{name}: expected one step with id 'check'"
-        assert len(upsert_idx) == 1, f"{name}: expected exactly one upsert step"
-        assert check_idx[0] < upsert_idx[0], f"{name}: upsert must run after the check"
-        guard = steps[upsert_idx[0]].get("if")
-        assert guard == GUARD, f"{name}: upsert step must be guarded by: {GUARD}"
+        assert len(upsert_idx) == len(PAIRS), f"{name}: expected one upsert per drift check"
+        for check_id, _ in PAIRS:
+            check_idx = [i for i, s in enumerate(steps) if s.get("id") == check_id]
+            guard = f"steps.{check_id}.outputs.drift == 'true'"
+            guarded = [i for i in upsert_idx if steps[i].get("if") == guard]
+            assert len(check_idx) == 1, f"{name}: expected one step with id {check_id!r}"
+            assert len(guarded) == 1, f"{name}: expected one upsert guarded by: {guard}"
+            assert check_idx[0] < guarded[0], f"{name}: upsert must run after its check"
 
 
 def test_drift_output_is_written_only_after_the_body_file():
     for name in WATCHERS:
-        check = next(s for s in _steps(name) if s.get("id") == "check")
-        script = check["run"]
-        assert script.count(OUTPUT_WRITE) == 1, (
-            f"{name}: expected exactly one drift output write"
-        )
-        body_at = script.index(BODY_MARKER)
-        write_at = script.index(OUTPUT_WRITE)
-        assert write_at > body_at, (
-            f"{name}: the drift output must be written after the body file, "
-            "or a no-drift early exit could still unlock the upsert"
-        )
-        pos = 0
-        while (pos := script.find("exit 0", pos)) != -1:
-            assert pos < write_at, (
-                f"{name}: no 'exit 0' is expected after the drift output write"
+        steps = _steps(name)
+        for check_id, body_marker in PAIRS:
+            script = next(s for s in steps if s.get("id") == check_id)["run"]
+            assert script.count(OUTPUT_WRITE) == 1, (
+                f"{name}: expected exactly one drift output write in {check_id!r}"
             )
-            pos += 1
+            body_at = script.index(body_marker)
+            write_at = script.index(OUTPUT_WRITE)
+            assert write_at > body_at, (
+                f"{name}: the drift output must be written after the body file, "
+                "or a no-drift early exit could still unlock the upsert"
+            )
+            pos = 0
+            while (pos := script.find("exit 0", pos)) != -1:
+                assert pos < write_at, (
+                    f"{name}: no 'exit 0' is expected after the drift output write"
+                )
+                pos += 1
 
 
 def test_ci_concurrency_keeps_non_pr_runs_whole():

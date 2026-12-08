@@ -37,9 +37,15 @@ pstack picks a model per role. Three layers, highest precedence first:
 
 The `vendor/model` values are ids from the provider catalog the tooling checks
 against (OpenRouter); the weekly `model-drift-watch` workflow re-verifies every
-configured slug and opens a tracking issue when one leaves the catalog. **This
-mapping is provisional ("for now")** — it moves when upstream renames models or
-the panel is refreshed, and `setup-pstack` lets you override every row.
+configured slug and opens a tracking issue when one leaves the catalog. The same
+workflow watches the upstream side: `tools/slug_drift.py --upstream`
+reads upstream pstack's setup skill (`cursor/plugins` `main`, or a pinned
+`--upstream-ref`; `--upstream-file` for offline runs) and opens one tracking
+issue for every model family this table does not map. Effort suffixes
+(`-xhigh`, `-high`, `-fast`, ...) are normalized away, so an upstream budget
+change is not drift. **This mapping is provisional ("for now")** - it moves when
+upstream renames models or the panel is refreshed, and `setup-pstack` lets you
+override every row.
 
 ## The shipped panel
 

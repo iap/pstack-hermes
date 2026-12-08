@@ -24,6 +24,7 @@ permissions:
 
 env:
   ISSUE_TITLE: "model panel drift: a configured slug left the provider catalog"
+  UPSTREAM_ISSUE_TITLE: "model panel drift: upstream pstack names an unmapped model"
 
 jobs:
   check-slugs:
@@ -84,3 +85,41 @@ jobs:
         with:
           title: ${{ env.ISSUE_TITLE }}
           body-file: ${{ runner.temp }}/drift-body.md
+
+      - name: Check upstream pstack model names
+        id: upstream
+        shell: bash
+        run: |
+          set -euo pipefail
+          status=0
+          uv run --frozen tools/slug_drift.py --upstream | tee "$RUNNER_TEMP/upstream-findings.txt" || status=$?
+          if [ "$status" -eq 0 ]; then
+            echo "no upstream drift: every upstream model family is mapped"
+            exit 0
+          fi
+          if [ "$status" -ne 1 ]; then
+            echo "::error::upstream model check failed (upstream unreachable or unparseable)"
+            exit 1
+          fi
+
+          {
+            echo "Upstream pstack names model families that \`docs/MODELS.md\` does not map:"
+            echo ""
+            echo '```'
+            cat "$RUNNER_TEMP/upstream-findings.txt"
+            echo '```'
+            echo ""
+            echo "Compare \`cursor/plugins\` \`pstack/skills/setup-pstack/SKILL.md\`, update"
+            echo "the upstream-name mapping in \`docs/MODELS.md\`, and refresh the panel"
+            echo "(\`tools/assets/model-panel.json\` -> \`config/models.json\`) if the"
+            echo "shipped default should move."
+          } > "$RUNNER_TEMP/upstream-body.md"
+          # Same guard as above: only a body write may upsert.
+          echo "drift=true" >> "$GITHUB_OUTPUT"
+
+      - name: Upsert upstream tracking issue (idempotent by title)
+        if: steps.upstream.outputs.drift == 'true'
+        uses: ./.github/actions/drift-issue-upsert
+        with:
+          title: ${{ env.UPSTREAM_ISSUE_TITLE }}
+          body-file: ${{ runner.temp }}/upstream-body.md
