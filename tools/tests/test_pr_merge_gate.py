@@ -301,6 +301,26 @@ def test_coderabbit_check_from_another_pr_does_not_clear():
     assert any("no CodeRabbit review found" in p for p in problems)
 
 
+def test_bind_runs_to_pr_prefers_numbers_then_details_url():
+    link = "https://app.coderabbit.ai/change-stack/iap/pstack-hermes/pull/348"
+    runs = [
+        {"name": "CodeRabbit", "pull_requests": [{"number": 348}], "details_url": ""},
+        {"name": "CodeRabbit", "pull_requests": [{"number": 349}], "details_url": ""},
+        {"name": "CodeRabbit", "pull_requests": [], "details_url": link},
+        # ambiguous association (this PR plus another) fails even with a link
+        {"name": "CodeRabbit", "pull_requests": [{"number": 348}, {"number": 350}],
+         "details_url": link},
+    ]
+    gate._bind_runs_to_pr(runs, 348)
+    assert [r["_pr_bound"] for r in runs] == [True, False, True, False]
+
+
+def test_bind_runs_to_pr_empty_without_link_fails_closed():
+    runs = [{"name": "CodeRabbit", "pull_requests": []}]
+    gate._bind_runs_to_pr(runs, 348)
+    assert runs[0]["_pr_bound"] is False
+
+
 def test_coderabbit_noop_check_blocks_but_quoted_phrase_does_not():
     head = "a" * 40
     review = {"commit_id": head, "body": "summary"}

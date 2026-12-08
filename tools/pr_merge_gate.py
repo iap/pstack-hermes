@@ -534,6 +534,33 @@ def _ledger_applies(head_repo: str | None, repo: str) -> bool:
     return head_repo is not None and head_repo.casefold() == repo.casefold()
 
 
+def _bind_runs_to_pr(runs: list[dict], pr_number: int | None) -> None:
+    """Mark each check run with ``_pr_bound`` when it belongs to this PR.
+
+    Check runs are commit-scoped, so a shared head SHA does not prove the same
+    diff was reviewed. Association comes from the run's ``pull_requests``
+    numbers when present; forks omit that array, so fall back to CodeRabbit's
+    PR-scoped ``details_url``. An ambiguous or missing association fails closed.
+    """
+    link = (
+        re.compile(rf"/pull/{int(pr_number)}(?:[/?#]|$)")
+        if isinstance(pr_number, int)
+        else None
+    )
+    for entry in runs:
+        prs = entry.get("pull_requests")
+        numbers = {
+            item.get("number")
+            for item in (prs if isinstance(prs, list) else [])
+            if isinstance(item, dict)
+        }
+        if numbers:
+            bound = numbers == {pr_number}
+        else:
+            bound = bool(link and link.search(str(entry.get("details_url") or "")))
+        entry["_pr_bound"] = bound
+
+
 def fetch(
     pr: int, repo: str
 ) -> tuple[
@@ -657,19 +684,9 @@ def fetch(
         ledger_head = None
 
     # A check run is commit-scoped, so bind a CodeRabbit check to THIS pull
-    # request (number + base) before it can stand in for a review verdict; two
-    # PRs sharing a head commit but targeting different bases would otherwise
-    # share a verdict. Unbound or ambiguous association fails closed.
-    pr_number = pull_obj.get("number")
-    base_sha = str(((pull_obj.get("base") or {}).get("sha")) or "")
-    for entry in runs:
-        prs = entry.get("pull_requests")
-        entry["_pr_bound"] = bool(base_sha) and any(
-            isinstance(item, dict)
-            and item.get("number") == pr_number
-            and str(((item.get("base") or {}).get("sha")) or "") == base_sha
-            for item in (prs if isinstance(prs, list) else [])
-        )
+    # request before it can stand in for a review verdict; two PRs sharing a
+    # head commit but targeting different bases would otherwise share a verdict.
+    _bind_runs_to_pr(runs, pull_obj.get("number") if isinstance(pull_obj, dict) else None)
 
     return (
         runs + status_entries(status_pages),
