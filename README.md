@@ -106,7 +106,9 @@ Unpinned root installs update in place; pinned installs must be reinstalled with
 a new SHA and `--force` (see [Install](#install)). Installs created before the
 root-layout migration - the old source-subdirectory route and installs that
 tracked the retired `dist` branch - cannot update in place: back up local edits,
-remove the old install, then install the root package.
+remove the old install, then install the root package. If the old install was
+pinned, add `--ref <new-package-SHA>` to the reinstall command so the pin is not
+silently dropped.
 
 ## What ships
 
@@ -175,6 +177,9 @@ bun run test
 bun run typecheck
 ```
 
+The Python suite also invokes `node` (`tools/tests/test_check_plan.py`), so Node
+is required for the full pytest gate, not only for the bundled scripts.
+
 Contributor workflow: [CONTRIBUTING.md](https://github.com/iap/pstack-hermes/blob/master/CONTRIBUTING.md).
 Layout and packaging details:
 [docs/agent/layout.md](https://github.com/iap/pstack-hermes/blob/master/docs/agent/layout.md).
@@ -188,7 +193,8 @@ Layout and packaging details:
   this package; a verdict without its demanded live lane is incomplete, not clean
   (`no-comments`, `unslop`, `technical-writing` ship).
 - `orch frontier set` providers: `auto` (Graphite first, then GitHub-native PR
-  base/head topology), `graphite`, `github`. GitLab is reserved, not implemented.
+  base/head topology), `graphite`, `github`, `local` (forge-free: discovers
+  branches from the local repository), and `gitlab` (reserved, not implemented).
 - Stack topology needs Graphite (`gt`): restacks, stack surgery, and the
   stack-aware merge queue have no hermes equivalent. GitHub-native stacked PRs
   cover some stack operations; ordinary base changes go through the forge.
