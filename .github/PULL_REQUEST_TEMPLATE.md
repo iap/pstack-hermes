@@ -12,7 +12,8 @@ reviewed head, unresolved threads, and the round ledger.
 Boxes that cannot be verified were deleted, not softened.
 Instructions live in HTML comments and never render in the PR form.
 Full gate list mirrors the CONTRIBUTING "Pull requests" section.
-Attribution is standing policy in CONTRIBUTING.md - no per-PR checkbox.
+Agent-authored posts follow docs/agent/post-attribution.md, including its
+exact-command exception; no per-PR attribution checkbox.
 -->
 # Pull request
 

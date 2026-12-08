@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-The `main` branch is the only supported line. The package is content-only
+The `master` branch is the only supported line. The package is content-only
 (markdown skills + config); the tooling (`tools/`) is Python 3.11.
 
 ## Reporting a vulnerability

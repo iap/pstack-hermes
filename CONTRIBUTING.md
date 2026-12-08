@@ -16,9 +16,9 @@ Thanks for helping port and maintain pstack on hermes. The repo is small and
 the contract is strict — read this once and the CI will never surprise you.
 
 > [!NOTE]
-> Coding agents work from [AGENTS.md](AGENTS.md) (change triage, hermes work
-> loop, vocabulary bans). Humans start here. Both describe the same contract;
-> that file carries triage and verification orientation; this file carries
+> Coding agents work from [AGENTS.md](AGENTS.md) (work discipline, do-not
+> rules, the docs router, and verify gates). Humans start here. Both describe
+> the same contract; that file is the always-on contract, this file carries
 > procedures (setup, common tasks, PRs, release).
 
 ## Orientation

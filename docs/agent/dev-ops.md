@@ -1,7 +1,7 @@
 # Development ops
 
 How to change this repo without collateral damage, and when to parallelize.
-Layout paths: [layout.md](layout.md). Review loop: [review-ops.md](review-ops.md).
+Layout paths: [layout.md](layout.md). Review loop: [bot-reviews.md](bot-reviews.md).
 
 ## Scope discipline
 
@@ -148,5 +148,5 @@ Run the gate after integration, not per subagent (see
 
 ## Review handoff
 
-Push, then drive [review-ops.md](review-ops.md) to clean. Do not merge while a
+Push, then drive [bot-reviews.md](bot-reviews.md) to clean. Do not merge while a
 bot finding or a CI failure is open on the head SHA.

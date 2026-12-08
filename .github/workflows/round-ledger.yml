@@ -1,7 +1,7 @@
 name: round-ledger
 
 # Maintains the bot-owned machine block of the PR "Round ledger" comment
-# (docs/agent/review-ops.md). The workflow only rewrites the section between
+# (docs/agent/bot-reviews.md). The workflow only rewrites the section between
 # <!-- round-ledger:auto:start --> and <!-- round-ledger:auto:end -->; the
 # triage rows below <!-- round-ledger:manual --> belong to the maintainer /
 # agent and are preserved verbatim across runs.

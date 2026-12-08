@@ -1,0 +1,4 @@
+# Single maintainer: @iap owns every path. Agents post on the owner's behalf
+# (see docs/agent/post-attribution.md). Last matching pattern wins, so a
+# narrower line is only needed when a second owner appears.
+* @iap

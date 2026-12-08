@@ -66,7 +66,7 @@ GitHub Releases record the package SHA for each immutable root install.
 1. Verify the installed copy from outside any checkout:
    `hermes plugins doctor pstack --ci`. To check a local branch tree instead, run
    `hermes plugins doctor "$PWD" --ci` from that tree - it validates the checkout,
-   not an installed copy. Either way it checks that the manifest parses, all 49
+   not an installed copy. Either way it checks that the manifest parses, all 50
    skills are discovered, and registration loads.
 2. Load the `setup-pstack` skill once. It writes `pstack-models.json` beside
    hermes' `config.yaml`, outside this package, so plugin updates do not discard
@@ -112,13 +112,13 @@ silently dropped.
 
 ## What ships
 
-49 single-level skills under `skills/<name>/SKILL.md`, discovered through the
+50 single-level skills under `skills/<name>/SKILL.md`, discovered through the
 root `plugin.json` (agent-plugins-v1 manifest, 9 whitelisted fields).
 
 | Group | Count | Skills |
 |---|---|---|
 | Mode | 1 | `poteto-mode` |
-| Workflow | 24 | `architect`, `arena`, `automate-me`, `blast-radius`, `bro`, `create-verification-skill`, `figure-it-out`, `hermes-agent`, `hermesbot`, `how`, `interrogate`, `maintain-verification-skill`, `no-comments`, `recall`, `reflect`, `setup-pstack`, `show-me-your-work`, `swarm`, `tdd`, `teach`, `technical-writing`, `typescript-best-practices`, `unslop`, `why` |
+| Workflow | 25 | `architect`, `arena`, `automate-me`, `benchmark-checklist`, `blast-radius`, `bro`, `create-verification-skill`, `figure-it-out`, `hermes-agent`, `hermesbot`, `how`, `interrogate`, `maintain-verification-skill`, `no-comments`, `recall`, `reflect`, `setup-pstack`, `show-me-your-work`, `swarm`, `tdd`, `teach`, `technical-writing`, `typescript-best-practices`, `unslop`, `why` |
 | Principles - Core | 10 | `laziness-protocol`, `foundational-thinking`, `redesign-from-first-principles`, `subtract-before-you-add`, `minimize-reader-load`, `outcome-oriented-execution`, `experience-first`, `exhaust-the-design-space`, `build-the-lever`, `attack-the-premise` |
 | Principles - Architecture | 6 | `model-the-domain`, `boundary-discipline`, `type-system-discipline`, `make-operations-idempotent`, `migrate-callers-then-delete-legacy-apis`, `separate-before-serializing-shared-state` |
 | Principles - Verification | 5 | `explain-the-number`, `prove-it-works`, `fix-root-causes`, `sequence-verifiable-units`, `test-behavior-not-implementation` |
