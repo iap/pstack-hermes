@@ -219,8 +219,12 @@ def _upstream_tokens(text: str) -> set[str]:
 
 
 def upstream_families(text: str) -> set[str]:
-    """Model families named by slugs in upstream pstack text."""
-    return {model_family(token) for token in _upstream_tokens(text)}
+    """Model families named by bare slugs in upstream pstack text.
+
+    Provider-qualified ids (`vendor/model`) are not upstream Cursor-style
+    names, so they are excluded here exactly as they are in the mapping doc.
+    """
+    return {model_family(token) for token in _upstream_tokens(text) if "/" not in token}
 
 
 def mapped_upstream_families(models_doc: str) -> set[str]:
@@ -240,8 +244,14 @@ def mapped_upstream_families(models_doc: str) -> set[str]:
 
 
 def check_upstream(upstream_text: str, models_doc: str) -> tuple[list[str], int]:
-    """Return (findings, families_checked) for upstream names missing from the mapping."""
+    """Return (findings, families_checked) for upstream names missing from the mapping.
+
+    Empty upstream text raises: a decodable but model-less document is a fetch or
+    format hiccup, and reporting it as "no drift" would hide a broken watch.
+    """
     upstream = upstream_families(upstream_text)
+    if not upstream:
+        raise ValueError("upstream text contains no model names (empty or unparseable)")
     mapped = mapped_upstream_families(models_doc)
     findings = [
         f"upstream model family '{family}' is not mapped in docs/MODELS.md"

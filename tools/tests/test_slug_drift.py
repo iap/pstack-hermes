@@ -190,3 +190,17 @@ def test_upstream_mode_unreadable_source_is_a_tool_error(monkeypatch, tmp_path):
         ["slug_drift.py", "--upstream", "--upstream-file", str(tmp_path / "absent.md")],
     )
     assert slug_drift.main() == 2
+
+
+def test_upstream_check_excludes_provider_qualified_ids():
+    upstream = UPSTREAM_TEXT + "\nOpenRouter id `deepseek/deepseek-v3` is not an upstream name.\n"
+    findings, checked = slug_drift.check_upstream(upstream, MODELS_DOC)
+    assert findings == []
+    assert checked == 3
+
+
+def test_upstream_check_empty_input_is_an_error():
+    import pytest
+
+    with pytest.raises(ValueError):
+        slug_drift.check_upstream("", MODELS_DOC)
