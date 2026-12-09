@@ -190,6 +190,19 @@ this order:
    PR, one `review` retry per head SHA. A second rate-limit or pause on the same
    head SHA escalates to the maintainer.
 
+Known limits of the machine check (the rest stays human) - CodeRabbit rewrites
+one check run per head, so triggers are inferred from comments:
+
+- A full-review retry after a rate-limit reply is exempted heuristically; an
+  unrelated capacity notice between two full reviews could be miscounted.
+- A Qodo review that arrives after the documented timeout can look
+  out-of-order retroactively; the ledger's `Qodo: no review` marker is the
+  waiver.
+- "Qodo resolved" beyond "Qodo reviewed the head" is a human judgement: Qodo
+  edits one comment in place, so its resolution state is not machine-readable.
+- Edited or deleted comments change the audit trail; the gate reads current
+  bodies only.
+
 ## Round loop
 
 1. Open PR; wait for Qodo's initial automatic review. Bounded wait only (poll with
