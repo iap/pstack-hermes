@@ -155,6 +155,24 @@ def test_plugin_doctor_appends_stderr_to_stdout_verdict_on_failure(tmp_path, mon
     assert "second failure line" in entry["detail"]
 
 
+def test_plugin_doctor_reports_staging_refusal_as_failed_check(tmp_path):
+    root = tmp_path / "checkout"
+    ok = root / "skills" / "ok"
+    ok.mkdir(parents=True)
+    (root / "plugin.json").write_text("{}", encoding="utf-8")
+    outside = tmp_path / "outside.txt"
+    outside.write_text("secret", encoding="utf-8")
+    try:
+        (ok / "link.txt").symlink_to(outside)
+    except OSError:
+        pytest.skip("symlink creation not permitted on this host")
+
+    entry = smoke.check_plugin_doctor(root, "hermes")
+
+    assert entry["status"] == "fail"
+    assert "staging refused" in entry["detail"]
+
+
 def test_seed_home_check_detects_baseline_contamination(tmp_path):
     active = tmp_path / "active"
     active.mkdir()

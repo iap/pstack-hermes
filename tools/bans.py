@@ -117,6 +117,26 @@ def _reject_escaping_symlinks(pkg: Path, entries: list[Path]) -> None:
                 f"absolute symlink {candidate} -> {raw}; refusing to stage "
                 "(symlink targets must be relative and stay inside the package)"
             )
+        # The lexically-addressed intermediate path must itself be staged
+        # content: a chain through an unstaged hop (e.g. alias ->
+        # ../../tools/bridge -> ../skills/ok/real.txt) resolves to an
+        # allowed final file in the source tree, but the preserved alias
+        # dangles in the staged tree where the hop does not exist.
+        lexical = Path(os.path.abspath(candidate.parent / raw))
+        try:
+            # Lexical (non-resolving) root: candidate paths are walked from
+            # *pkg* as given, so they share its prefix even where a tmp dir
+            # is itself behind a symlink the resolved root would rewrite.
+            lexical_parts = lexical.relative_to(Path(os.path.abspath(pkg))).parts
+        except ValueError:
+            lexical_parts = ()
+        if not lexical_parts or lexical_parts[0] not in PACKAGE_TOP_LEVEL or any(
+            part in STAGE_IGNORE_NAMES for part in lexical_parts
+        ):
+            raise ValueError(
+                f"symlink {candidate} -> {lexical}, which is not staged content; "
+                "refusing to stage a link chain through unstaged paths"
+            )
         target = candidate.resolve()
         if target != root and not target.is_relative_to(root):
             raise ValueError(

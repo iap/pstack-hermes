@@ -133,7 +133,7 @@ def test_stage_package_copy_rejects_escaping_symlink(tmp_path):
     _symlink(os.path.relpath(outside, link.parent), link)
     dest = tmp_path / "staged"
 
-    with pytest.raises(ValueError, match="outside the package"):
+    with pytest.raises(ValueError, match="outside the package|not staged content"):
         bans.stage_package_copy(pkg, dest)
 
     assert not dest.exists()
@@ -149,6 +149,27 @@ def test_stage_package_copy_rejects_absolute_symlink(tmp_path):
     dest = tmp_path / "staged"
 
     with pytest.raises(ValueError, match="absolute symlink"):
+        bans.stage_package_copy(pkg, dest)
+
+    assert not dest.exists()
+
+
+def test_stage_package_copy_rejects_link_chain_through_unstaged_path(tmp_path):
+    pkg = tmp_path / "pkg"
+    ok = pkg / "skills" / "ok"
+    ok.mkdir(parents=True)
+    (ok / "real.txt").write_text("real", encoding="utf-8")
+    (pkg / "plugin.json").write_text("{}", encoding="utf-8")
+    # alias -> ../../tools/bridge -> ../skills/ok/real.txt: the final target
+    # is staged content, but the intermediate hop lives under tools/, which
+    # staging omits, so the preserved alias would dangle.
+    tools = pkg / "tools"
+    tools.mkdir()
+    _symlink("../skills/ok/real.txt", tools / "bridge")
+    _symlink("../../tools/bridge", ok / "alias.txt")
+    dest = tmp_path / "staged"
+
+    with pytest.raises(ValueError, match="not staged content"):
         bans.stage_package_copy(pkg, dest)
 
     assert not dest.exists()

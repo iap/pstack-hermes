@@ -130,6 +130,12 @@ def check_plugin_doctor(root: Path, hermes: str) -> dict:
             )
     except (OSError, subprocess.TimeoutExpired) as exc:
         return result(name, tier, "fail", f"could not run doctor: {exc}")
+    except ValueError as exc:
+        # stage_package_copy refuses unsafe trees (escaping/absolute links,
+        # junctions, dest inside source); a refusal is a failed check with
+        # a record, not a crash that skips the remaining checks and the
+        # --json-out summary.
+        return result(name, tier, "fail", f"staging refused: {exc}")
     lines = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
     interesting = next(
         (line for line in reversed(lines)
