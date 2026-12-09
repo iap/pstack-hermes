@@ -26,6 +26,10 @@ All notable changes to the pstack-hermes port tooling will be documented in this
   object now counts, checks are bound to the pull request, and CodeRabbit is
   limited to one full review requested after Qodo (#348, #349).
 - `LICENSE`/README drop the numeric id from the noreply copyright email (#344).
+- `setup-pstack` now creates the `poteto` profile lean
+  (`hermes profile create poteto --no-skills`), installs only this package
+  into it, and falls back to configuring the confirmed default profile when
+  the new profile is declined; `docs/MODELS.md` matches.
 
 ## [0.17.0] - 2026-12-07
 
@@ -45,10 +49,6 @@ All notable changes to the pstack-hermes port tooling will be documented in this
   name the decision, noise floor, limiter, and competing explanations.
 
 ### Fixed
-- `setup-pstack` now creates the `poteto` profile lean
-  (`hermes profile create poteto --no-skills`), installs only this package
-  into it, and falls back to configuring the confirmed default profile when
-  the new profile is declined; `docs/MODELS.md` matches.
 - Harness consolidation revised after review: the removed `hermes-vocabulary` and
   `hermes-troubleshooting` skills are replaced by one packaged
   `skills/hermes-agent` skill (loadable after install) plus
