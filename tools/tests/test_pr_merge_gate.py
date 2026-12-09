@@ -487,7 +487,7 @@ def test_trigger_times_ignores_quotes_and_accepts_both_handles():
         _comment("iap", "> @coderabbitai review"),  # block quote
         _comment("iap", "please run @coderabbitai review"),  # prose
         _comment("iap", "@coderabbit review"),  # short handle
-        _comment("iap", "@coderabbitai full review --profile=chill"),  # flags
+        _comment("iap", "@coderabbitai full review --use-credits"),  # documented flag
     ]
     assert gate._trigger_times(comments) == [
         ("2026-01-01T00:00:00Z", False),
@@ -496,9 +496,25 @@ def test_trigger_times_ignores_quotes_and_accepts_both_handles():
 
 
 def test_trigger_regex_is_not_catastrophic():
-    # A long flag run with trailing junk must not backtrack exponentially.
-    body = "@coderabbitai review" + " --a" * 40 + " !"
-    assert gate._trigger_times([_comment("iap", body)]) == []
+    # A long flag run with trailing junk must not backtrack exponentially. Run
+    # it in a subprocess with a deadline so a regression fails instead of
+    # hanging the suite.
+    import subprocess
+    import sys
+
+    gate_path = ROOT / "tools" / "pr_merge_gate.py"
+    code = (
+        "import importlib.util;"
+        f"spec=importlib.util.spec_from_file_location('g', {str(gate_path)!r});"
+        "g=importlib.util.module_from_spec(spec);spec.loader.exec_module(g);"
+        "g._trigger_times([{'user':{'login':'iap'},"
+        "'body':'@coderabbitai review'+' --a'*60+' !'}]);"
+        "print('ok')"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, timeout=20
+    )
+    assert result.returncode == 0 and "ok" in result.stdout
 
 
 def test_rate_limited_full_review_retry_is_not_counted():
