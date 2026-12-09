@@ -75,6 +75,61 @@ def _is_junction(path: Path) -> bool:
     return bool(attrs & reparse) and not path.is_symlink()
 
 
+def _walk_is_staged(root: Path, start: Path, raw: str) -> bool:
+    """True when every name a relative link walk enters is staged content.
+
+    Each component is checked before ``..`` cancels it, so a hop such as
+    ``tools/..`` is seen even though normalization would erase it: the
+    staged tree omits ``tools/``, so a preserved link through it dangles
+    even when the final target is staged. *root* and *start* are absolute
+    lexical (non-resolving) paths sharing the *pkg*-as-given prefix.
+    """
+    try:
+        stack = list(start.relative_to(root).parts)
+    except ValueError:
+        return False
+    for part in Path(raw).parts:
+        if part == "..":
+            if not stack:
+                return False
+            stack.pop()
+        elif part == ".":
+            continue
+        else:
+            if (not stack and part not in PACKAGE_TOP_LEVEL) or part in STAGE_IGNORE_NAMES:
+                return False
+            stack.append(part)
+    return True
+
+
+def _reject_symlink_loops(candidates: list[Path]) -> None:
+    """Reject link chains that loop (or exceed the kernel's 40-hop limit).
+
+    Followed lexically link-by-link so detection works on every Python:
+    older `Path.resolve()` raises `RuntimeError` on a loop, newer versions
+    silently leave it unresolved — either way staging must refuse it here
+    as a `ValueError` callers can report as a failed check.
+    """
+    for candidate in candidates:
+        seen: set[str] = set()
+        current = candidate
+        for _ in range(41):
+            if not current.is_symlink():
+                break
+            key = os.path.normpath(os.path.abspath(current))
+            if key in seen:
+                raise ValueError(f"symlink loop involving {candidate}; refusing to stage")
+            seen.add(key)
+            raw = os.readlink(current)
+            if os.path.isabs(raw):
+                break  # absolute targets are rejected by the caller-side check
+            current = Path(os.path.abspath(current.parent / raw))
+        else:
+            raise ValueError(
+                f"symlink chain from {candidate} exceeds 40 links (loop?); refusing to stage"
+            )
+
+
 def _reject_escaping_symlinks(pkg: Path, entries: list[Path]) -> None:
     """Refuse links that staging cannot safely relocate.
 
@@ -110,6 +165,8 @@ def _reject_escaping_symlinks(pkg: Path, entries: list[Path]) -> None:
                     candidate = Path(dirpath) / name
                     if candidate.is_symlink():
                         candidates.append(candidate)
+    _reject_symlink_loops(candidates)
+    lexical_root = Path(os.path.abspath(pkg))
     for candidate in candidates:
         raw = os.readlink(candidate)
         if os.path.isabs(raw):
@@ -117,27 +174,21 @@ def _reject_escaping_symlinks(pkg: Path, entries: list[Path]) -> None:
                 f"absolute symlink {candidate} -> {raw}; refusing to stage "
                 "(symlink targets must be relative and stay inside the package)"
             )
-        # The lexically-addressed intermediate path must itself be staged
-        # content: a chain through an unstaged hop (e.g. alias ->
-        # ../../tools/bridge -> ../skills/ok/real.txt) resolves to an
-        # allowed final file in the source tree, but the preserved alias
-        # dangles in the staged tree where the hop does not exist.
-        lexical = Path(os.path.abspath(candidate.parent / raw))
-        try:
-            # Lexical (non-resolving) root: candidate paths are walked from
-            # *pkg* as given, so they share its prefix even where a tmp dir
-            # is itself behind a symlink the resolved root would rewrite.
-            lexical_parts = lexical.relative_to(Path(os.path.abspath(pkg))).parts
-        except ValueError:
-            lexical_parts = ()
-        if not lexical_parts or lexical_parts[0] not in PACKAGE_TOP_LEVEL or any(
-            part in STAGE_IGNORE_NAMES for part in lexical_parts
-        ):
+        # Every traversed hop must be staged content: a chain through an
+        # unstaged hop (e.g. alias -> ../../tools/bridge -> ../skills/ok/
+        # real.txt, or alias -> ../../tools/../skills/ok/real.txt where
+        # normalization would cancel the tools/ hop) resolves to an allowed
+        # final file in the source tree, but the preserved alias dangles
+        # in the staged tree where the hop does not exist.
+        if not _walk_is_staged(lexical_root, Path(os.path.abspath(candidate.parent)), raw):
             raise ValueError(
-                f"symlink {candidate} -> {lexical}, which is not staged content; "
+                f"symlink {candidate} -> {raw}, which is not staged content; "
                 "refusing to stage a link chain through unstaged paths"
             )
-        target = candidate.resolve()
+        try:
+            target = candidate.resolve()
+        except RuntimeError as exc:
+            raise ValueError(f"symlink {candidate} cannot be resolved ({exc}); refusing to stage") from exc
         if target != root and not target.is_relative_to(root):
             raise ValueError(
                 f"symlink {candidate} resolves outside the package ({target}); "
@@ -173,7 +224,10 @@ def stage_package_copy(pkg: Path, dest: Path) -> Path:
     ]
     dest_resolved = dest.resolve()
     for entry in entries:
-        entry_resolved = entry.resolve()
+        try:
+            entry_resolved = entry.resolve()
+        except RuntimeError as exc:
+            raise ValueError(f"package entry {entry} cannot be resolved ({exc}); refusing to stage") from exc
         if dest_resolved == entry_resolved or dest_resolved.is_relative_to(entry_resolved):
             raise ValueError(
                 f"staging destination {dest} is inside package entry {entry.name}; "

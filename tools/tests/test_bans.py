@@ -175,6 +175,39 @@ def test_stage_package_copy_rejects_link_chain_through_unstaged_path(tmp_path):
     assert not dest.exists()
 
 
+def test_stage_package_copy_rejects_link_through_cancelled_unstaged_hop(tmp_path):
+    pkg = tmp_path / "pkg"
+    ok = pkg / "skills" / "ok"
+    ok.mkdir(parents=True)
+    (ok / "real.txt").write_text("real", encoding="utf-8")
+    (pkg / "plugin.json").write_text("{}", encoding="utf-8")
+    (pkg / "tools").mkdir()
+    # Normalization cancels tools/.. and lands on a staged file, but the
+    # preserved link dangles in the staged tree because tools/ is omitted.
+    _symlink("../../tools/../skills/ok/real.txt", ok / "alias.txt")
+    dest = tmp_path / "staged"
+
+    with pytest.raises(ValueError, match="not staged content"):
+        bans.stage_package_copy(pkg, dest)
+
+    assert not dest.exists()
+
+
+def test_stage_package_copy_rejects_symlink_loop(tmp_path):
+    pkg = tmp_path / "pkg"
+    ok = pkg / "skills" / "ok"
+    ok.mkdir(parents=True)
+    (pkg / "plugin.json").write_text("{}", encoding="utf-8")
+    _symlink("b.txt", ok / "a.txt")
+    _symlink("a.txt", ok / "b.txt")
+    dest = tmp_path / "staged"
+
+    with pytest.raises(ValueError, match="loop"):
+        bans.stage_package_copy(pkg, dest)
+
+    assert not dest.exists()
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="junctions are Windows-only")
 def test_stage_package_copy_rejects_junction(tmp_path):
     pkg = tmp_path / "pkg"
