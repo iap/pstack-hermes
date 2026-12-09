@@ -76,8 +76,4 @@ exact-command exception; no per-PR attribution checkbox.
 <!-- Cross-check: exactly one in-thread reply with evidence per finding; no
      double (standalone + in-thread) replies; no untagged replies left open. -->
 
-> [!TIP]
-> **Draft-first content:** Prefer writing draft messages/content before publishing to the public git provider. Keep it technical, short, essential — only on-scope context relations. Cross-check and verify for no false positive/negative. If this is an open/draft PR, add a clear note for reviewers here so they can read the context clearly.
-
-
 <!-- /coderabbit-ai-generated:v1 -->
