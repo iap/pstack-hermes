@@ -81,10 +81,11 @@ Green CI alone is insufficient. `skipping` = no verdict (not clean). `neutral` =
 
 Two distinct gates — do not confuse them:
 
-- **Trigger gate (start the CodeRabbit review):** Qodo *triaged* — every Qodo finding
-  is fixed or answered with evidence and dismissal triggers posted. Bot-1 resolved UI
-  state is **not** a precondition (cross-repo-conflict dismissals stay open by design —
-  see resolution mechanics).
+- **Trigger gate (start the CodeRabbit review):** Qodo *resolved* — every Qodo
+  finding is fixed or answered with evidence and dismissal triggers posted, and
+  its review is on the current head. Apart from a cross-repo-conflict dismissal
+  (open by design — see resolution mechanics), Bot-1 threads are closed before
+  the CodeRabbit request.
 - **Merge gate (ship):** ALL findings from both bots resolved — Bot 1 *and* Bot 2
   threads closed via their own triggers, CodeRabbit clean on the current head, CI
   green, local gates pass. A Qodo cross-repo-conflict dismissal is *answered* but
@@ -139,13 +140,15 @@ commit and is never treated as a current-head verdict.
   `in_progress` check can still be a pause; follow the pause recovery above.
   Do not send `resume` unless the stuck `in_progress` state is actually observed.
 
-Per-head request budget: at most one `full review` plus one `review` retry
-per head SHA. A rate-limited request consumes no slot, so retry the **same**
-command once after the reported ETA; a second rate-limit on the same head SHA
-escalates. The `review` retry covers a small fix push or a pause recovery
-pair. A second pause on the same head SHA also escalates to the maintainer
-instead of another trigger. Do not
-re-send because a verdict is slow — that is noise, not pressure.
+Request budget: exactly one `full review` per PR (the first CodeRabbit request,
+after Qodo's findings are resolved), and at most one `review` retry per head SHA
+for a small fix push or a pause recovery pair. A rate-limited request consumes
+no slot, so retry the **same** command once after the reported ETA; a second
+rate-limit on the same head SHA escalates. A second pause on the same head SHA
+also escalates to the maintainer instead of another trigger. Do not re-send
+because a verdict is slow — that is noise, not pressure. `tools/pr_merge_gate.py`
+blocks a PR whose `full review` requests exceed one, or whose first request
+preceded Qodo's review.
 
 ## Trigger discipline (anti-spam)
 
@@ -172,7 +175,7 @@ this order:
    | Situation | Command |
    |---|---|
    | First pass on a new PR | `@coderabbitai full review` |
-   | After rebase, force-push, or large accumulated diff | `@coderabbitai full review` |
+   | After rebase, force-push, or large accumulated diff | `@coderabbitai review` if a `full review` was already used, else `full review` |
    | Small fix push in the same round | `@coderabbitai review` |
    | No new content since the last reviewed commit/tree | none |
    | Rate-limited, reported ETA elapsed | retry the same command once (no slot consumed) |
@@ -183,13 +186,9 @@ this order:
    recovery pair in the table or the single rate-limit/cause-fixed retry.
    Confirm the review's
    `commit.oid == headRefOid` before trusting it.
-6. **Budget and escalation.** At most one `full review` plus one `review` retry
-   per head SHA; the retry covers a small fix push or pause recovery. A
-   rate-limited request consumes no slot, so retry the same command once after
-   the ETA. A second rate-limit or pause on the same head SHA escalates to the
-   maintainer. A `NEUTRAL` with no new commits is not a new review. A
-   rate-limited `NEUTRAL` is "pending cooldown," not blocked forever; if the
-   single retry is still `NEUTRAL`, escalate.
+6. **Budget and escalation.** See the request budget above: one `full review` per
+   PR, one `review` retry per head SHA. A second rate-limit or pause on the same
+   head SHA escalates to the maintainer.
 
 ## Round loop
 
