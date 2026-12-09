@@ -81,7 +81,7 @@ Stop spawning when the remaining work is one file or one command.
   - If `git config --get-all remote.<remote>.url` lists more than one URL,
     worktrees share the remote name with different URLs, so that fetch could
     overwrite their tracking ref: instead fetch into an isolated ref
-    (`git fetch <url> +refs/heads/<branch>:refs/pr-heads/<branch>`) and set
+    (`git fetch --no-tags <url> +refs/heads/<branch>:refs/pr-heads/<branch>`) and set
     `<pr-ref>=refs/pr-heads/<branch>`, or stop and report.
   - Re-check `git worktree list` immediately before updating: another session can
     claim the branch during the fetch, and moving a checked-out branch would
@@ -95,6 +95,9 @@ Stop spawning when the remaining work is one file or one command.
     (`git branch --track <owning-branch> <pr-ref>`, or `git branch` without
     `--track` for an isolated ref).
   - Then add a worktree on that owning branch (`git worktree add <dir> <owning-branch>`).
+    Confirm from inside `<dir>` that `git remote -v` and
+    `git rev-parse --abbrev-ref '@{upstream}'` reach the intended PR remote: a
+    worktree-local remote in the invoking checkout is not inherited.
 - **Cleanup audit is not read-only.** `worktree-audit.sh` walks every linked
   worktree and fetches shared remote-tracking refs. Do not run it while a
   foreign linked worktree exists unless the user explicitly asks; list that
