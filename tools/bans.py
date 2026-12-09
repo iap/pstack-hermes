@@ -8,6 +8,7 @@ not just .md/.json/.txt.
 
 from __future__ import annotations
 
+import os
 import shutil
 from collections.abc import Iterator
 from pathlib import Path
@@ -44,25 +45,83 @@ PACKAGE_TOP_LEVEL: frozenset[str] = frozenset({
 })
 
 
+STAGE_IGNORE_NAMES = (
+    "node_modules",
+    ".venv",
+    ".pytest-tmp",
+    ".pytest_cache",
+    ".ruff_cache",
+    ".validate-data",
+    "__pycache__",
+)
+
+
+def _reject_escaping_symlinks(pkg: Path, entries: list[Path]) -> None:
+    """Refuse symlinks that resolve outside *pkg*.
+
+    Internal links are preserved as links by the copy; a link escaping the
+    package would otherwise flatten outside content into the staged tree
+    (or silently validate bytes an install never receives).
+    """
+    root = pkg.resolve()
+    candidates: list[Path] = []
+    for entry in entries:
+        if entry.is_symlink():
+            candidates.append(entry)
+        if entry.is_dir() and not entry.is_symlink():
+            for dirpath, dirnames, filenames in os.walk(entry):
+                dirnames[:] = [d for d in dirnames if d not in STAGE_IGNORE_NAMES]
+                for name in dirnames + filenames:
+                    candidate = Path(dirpath) / name
+                    if candidate.is_symlink():
+                        candidates.append(candidate)
+    for candidate in candidates:
+        target = candidate.resolve()
+        if target != root and not target.is_relative_to(root):
+            raise ValueError(
+                f"symlink {candidate} resolves outside the package ({target}); "
+                "refusing to stage a copy containing outside content"
+            )
+
+
 def stage_package_copy(pkg: Path, dest: Path) -> Path:
     """Copy only the package top-level entries from *pkg* into *dest*.
 
     Doctor/install tooling copies whatever tree it is pointed at, so
-    in-tree scratch (``.pytest-tmp``, ``.venv``, caches, ``node_modules``)
-    must not ride along: a locked scratch directory otherwise fails a
-    doctor run for reasons unrelated to the package. *dest* is created
-    (parents included) and should be empty or not yet exist.
+    generated scratch (``.pytest-tmp``, ``.venv``, caches, ``node_modules``)
+    must not ride along at any depth: a locked scratch directory otherwise
+    fails a doctor run for reasons unrelated to the package. *dest* is
+    created (parents included) and should be empty or not yet exist;
+    a destination inside a copied entry is rejected before anything is
+    created, as is any symlink resolving outside *pkg*.
     """
+    entries = [
+        pkg / entry
+        for entry in sorted(PACKAGE_TOP_LEVEL)
+        if (pkg / entry).is_file() or (pkg / entry).is_dir() or (pkg / entry).is_symlink()
+    ]
+    dest_resolved = dest.resolve()
+    for entry in entries:
+        entry_resolved = entry.resolve()
+        if dest_resolved == entry_resolved or dest_resolved.is_relative_to(entry_resolved):
+            raise ValueError(
+                f"staging destination {dest} is inside package entry {entry.name}; "
+                "use a temporary directory outside the package"
+            )
+    _reject_escaping_symlinks(pkg, entries)
     dest.mkdir(parents=True, exist_ok=True)
-    for entry in sorted(PACKAGE_TOP_LEVEL):
-        src = pkg / entry
-        if not src.is_file() and not src.is_dir():
-            continue
-        target = dest / entry
-        if src.is_dir():
-            shutil.copytree(src, target, ignore=shutil.ignore_patterns("node_modules"))
+    for entry in entries:
+        target = dest / entry.name
+        if entry.is_dir() and not entry.is_symlink():
+            shutil.copytree(
+                entry, target, symlinks=True,
+                ignore=shutil.ignore_patterns(*STAGE_IGNORE_NAMES),
+            )
+        elif entry.is_symlink():
+            # Internal link (escape already rejected); preserve it as a link.
+            os.symlink(os.readlink(entry), target)
         else:
-            shutil.copy2(src, target)
+            shutil.copy2(entry, target)
     return dest
 
 

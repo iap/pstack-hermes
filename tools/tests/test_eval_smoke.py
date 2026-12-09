@@ -120,6 +120,41 @@ def test_plugin_doctor_stages_package_and_reports_stdout_verdict(tmp_path, monke
     assert ".pytest-tmp" not in captured["staged_entries"]
 
 
+def test_plugin_doctor_surfaces_stderr_on_startup_failure(tmp_path, monkeypatch):
+    root = tmp_path / "checkout"
+    (root / "skills" / "ok").mkdir(parents=True)
+    (root / "plugin.json").write_text("{}", encoding="utf-8")
+
+    def fake_run(argv, **kwargs):
+        return subprocess.CompletedProcess(
+            argv, 1, "", "run: hermes pm repair to rebuild the environment\n"
+        )
+
+    monkeypatch.setattr(smoke.subprocess, "run", fake_run)
+    entry = smoke.check_plugin_doctor(root, "hermes")
+
+    assert entry["status"] == "fail"
+    assert "hermes pm repair" in entry["detail"]
+
+
+def test_plugin_doctor_appends_stderr_to_stdout_verdict_on_failure(tmp_path, monkeypatch):
+    root = tmp_path / "checkout"
+    (root / "skills" / "ok").mkdir(parents=True)
+    (root / "plugin.json").write_text("{}", encoding="utf-8")
+
+    def fake_run(argv, **kwargs):
+        return subprocess.CompletedProcess(
+            argv, 1, "  manifest: pstack 0.18.1\n", "second failure line\n"
+        )
+
+    monkeypatch.setattr(smoke.subprocess, "run", fake_run)
+    entry = smoke.check_plugin_doctor(root, "hermes")
+
+    assert entry["status"] == "fail"
+    assert "manifest: pstack 0.18.1" in entry["detail"]
+    assert "second failure line" in entry["detail"]
+
+
 def test_seed_home_check_detects_baseline_contamination(tmp_path):
     active = tmp_path / "active"
     active.mkdir()

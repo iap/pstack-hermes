@@ -1,6 +1,7 @@
 """The shared banned-construct scanner: one source of truth for validate + CI gate."""
 
 import bans
+import pytest
 
 
 def test_security_bans_match_any_decodable_extension(tmp_path):
@@ -74,6 +75,16 @@ def test_stage_package_copy_excludes_scratch_and_node_modules(tmp_path):
     (pkg / ".pytest-tmp" / "junk.txt").write_text("scratch", encoding="utf-8")
     (pkg / "tools").mkdir()
     (pkg / "tools" / "validate.py").write_text("# tooling", encoding="utf-8")
+    # Known generated scratch nested under an allowed root must also stay out.
+    nested_venv = pkg / "skills" / "ok" / ".venv"
+    nested_venv.mkdir()
+    (nested_venv / "pyvenv.cfg").write_text("junk", encoding="utf-8")
+    nested_cache = pkg / "skills" / "ok" / "__pycache__"
+    nested_cache.mkdir()
+    (nested_cache / "x.pyc").write_text("junk", encoding="utf-8")
+    nested_pytest = pkg / "skills" / "ok" / ".pytest-tmp"
+    nested_pytest.mkdir()
+    (nested_pytest / "junk.txt").write_text("junk", encoding="utf-8")
 
     dest = bans.stage_package_copy(pkg, tmp_path / "staged")
 
@@ -82,3 +93,56 @@ def test_stage_package_copy_excludes_scratch_and_node_modules(tmp_path):
     assert not (dest / ".pytest-tmp").exists()
     assert not (dest / "tools").exists()
     assert not (dest / "skills" / "ok" / "scripts" / "node_modules").exists()
+    assert not (dest / "skills" / "ok" / ".venv").exists()
+    assert not (dest / "skills" / "ok" / "__pycache__").exists()
+    assert not (dest / "skills" / "ok" / ".pytest-tmp").exists()
+
+
+def test_stage_package_copy_rejects_dest_inside_source(tmp_path):
+    pkg = tmp_path / "pkg"
+    (pkg / "skills" / "ok").mkdir(parents=True)
+    (pkg / "skills" / "ok" / "SKILL.md").write_text("x", encoding="utf-8")
+    (pkg / "plugin.json").write_text("{}", encoding="utf-8")
+    dest = pkg / "skills" / "staged"
+
+    with pytest.raises(ValueError, match="inside package entry"):
+        bans.stage_package_copy(pkg, dest)
+
+    assert not dest.exists()
+
+
+def _symlink(target, link):
+    try:
+        link.symlink_to(target)
+    except OSError:
+        pytest.skip("symlink creation not permitted on this host")
+
+
+def test_stage_package_copy_rejects_escaping_symlink(tmp_path):
+    pkg = tmp_path / "pkg"
+    (pkg / "skills" / "ok").mkdir(parents=True)
+    (pkg / "skills" / "ok" / "SKILL.md").write_text("x", encoding="utf-8")
+    (pkg / "plugin.json").write_text("{}", encoding="utf-8")
+    outside = tmp_path / "outside.txt"
+    outside.write_text("secret", encoding="utf-8")
+    _symlink(outside, pkg / "skills" / "ok" / "link.txt")
+    dest = tmp_path / "staged"
+
+    with pytest.raises(ValueError, match="outside the package"):
+        bans.stage_package_copy(pkg, dest)
+
+    assert not dest.exists()
+
+
+def test_stage_package_copy_preserves_internal_symlink(tmp_path):
+    pkg = tmp_path / "pkg"
+    ok = pkg / "skills" / "ok"
+    ok.mkdir(parents=True)
+    (ok / "real.txt").write_text("real", encoding="utf-8")
+    (pkg / "plugin.json").write_text("{}", encoding="utf-8")
+    _symlink("real.txt", ok / "alias.txt")
+
+    dest = bans.stage_package_copy(pkg, tmp_path / "staged")
+
+    assert (dest / "skills" / "ok" / "alias.txt").is_symlink()
+    assert (dest / "skills" / "ok" / "real.txt").is_file()

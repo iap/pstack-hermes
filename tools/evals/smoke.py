@@ -116,7 +116,9 @@ def check_plugin_doctor(root: Path, hermes: str) -> dict:
     check for reasons unrelated to the package. Staging the allowlist top
     level (bans.stage_package_copy) mirrors an installed package. The
     detail line comes from stdout (the doctor verdict), not the combined
-    tail, so a host-install stderr warning cannot masquerade as the result.
+    tail, so a host-install stderr warning cannot masquerade as the result
+    on success; on failure the last stderr line is surfaced instead, since
+    a hermes that dies before doctor speaks reports only there.
     """
     name, tier = "plugin_doctor", "deterministic"
     try:
@@ -134,6 +136,18 @@ def check_plugin_doctor(root: Path, hermes: str) -> dict:
          if "OK:" in line or "ERROR" in line or "manifest:" in line),
         lines[-1] if lines else "no output",
     )
+    if proc.returncode != 0 and "ERROR" not in interesting:
+        # A hermes that dies before doctor speaks (env activation, import
+        # traceback, repair instruction) reports only on stderr; surface
+        # its last line instead of an unrelated stdout line or "no output".
+        # Successful runs keep ignoring stderr: the host-install warning
+        # there is not the doctor verdict.
+        stderr_lines = [line.strip() for line in proc.stderr.splitlines() if line.strip()]
+        if stderr_lines:
+            has_verdict = any(key in interesting for key in ("OK:", "manifest:"))
+            interesting = (
+                f"{interesting} | {stderr_lines[-1]}" if has_verdict else stderr_lines[-1]
+            )
     status = "pass" if proc.returncode == 0 else "fail"
     return result(name, tier, status, f"rc={proc.returncode} {interesting[:300]}")
 

@@ -594,6 +594,53 @@ def test_readme_skill_catalog_flags_row_count_mismatch(tmp_path):
     assert any("row 'Workflow' claims 25" in p for p in problems), problems
 
 
+def test_readme_skill_catalog_rejects_swapped_groups(tmp_path):
+    rows = (
+        "| Mode | 1 | `correct` |\n"
+        "| Workflow | 1 | `poteto-mode` |\n"
+    )
+    root = _skill_tree(
+        tmp_path,
+        ["poteto-mode", "correct"],
+        _readme_catalog(2, 1, 0, rows),
+    )
+    problems = check_docs.check_readme_skill_catalog(root)
+
+    assert any("not an on-disk mode skill" in p and "correct" in p for p in problems), problems
+    assert any("not an on-disk workflow skill" in p and "poteto-mode" in p for p in problems), problems
+
+
+def test_readme_skill_catalog_rejects_wrapped_stale_count(tmp_path):
+    rows = "| Mode | 1 | `poteto-mode` |\n| Workflow | 1 | `correct` |\n"
+    readme = (
+        "as 2 Markdown skills: one mode skill, 1 workflow skills,\n"
+        "and 0 principles. all 2 skills are discovered.\n"
+        "50\nsingle-level skills under `skills/<name>/SKILL.md`.\n\n"
+        "## What ships\n\n| Group | Count | Skills |\n|---|---|---|\n"
+        + rows
+        + "\n## Customizing skills\n"
+    )
+    root = _skill_tree(tmp_path, ["poteto-mode", "correct"], readme)
+    problems = check_docs.check_readme_skill_catalog(root)
+
+    assert any("single-level count claims 50" in p for p in problems), problems
+
+
+def test_readme_skill_catalog_accepts_wrapped_valid_counts(tmp_path):
+    rows = "| Mode | 1 | `poteto-mode` |\n| Workflow | 1 | `correct` |\n"
+    readme = (
+        "as 2 Markdown skills: one mode skill, 1 workflow skills,\n"
+        "and 0 principles. all 2\nskills are discovered.\n"
+        "2\nsingle-level skills under `skills/<name>/SKILL.md`.\n\n"
+        "## What ships\n\n| Group | Count | Skills |\n|---|---|---|\n"
+        + rows
+        + "\n## Customizing skills\n"
+    )
+    root = _skill_tree(tmp_path, ["poteto-mode", "correct"], readme)
+
+    assert check_docs.check_readme_skill_catalog(root) == []
+
+
 VOCAB_MAP_BLOCK = """<!-- VOCAB-MAP-BEGIN -->
 ```json
 {

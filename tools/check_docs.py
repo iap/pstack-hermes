@@ -481,8 +481,12 @@ def check_readme_skill_catalog(root: Path = ROOT) -> list[str]:
     }
 
     text = _read(readme)
+    # Count claims are prose and wrap across lines; search a
+    # whitespace-normalized copy so a wrap right after a number cannot make
+    # a stale claim unmatchable (and silently skipped below).
+    flat = re.sub(r"\s+", " ", text)
     problems: list[str] = []
-    header = README_SKILL_HEADER_RE.search(text)
+    header = README_SKILL_HEADER_RE.search(flat)
     if not header:
         problems.append("README.md: skill-count header missing")
     else:
@@ -501,8 +505,10 @@ def check_readme_skill_catalog(root: Path = ROOT) -> list[str]:
         ("discovered", README_SKILL_DISCOVERED_RE),
         ("single-level", README_SKILL_SINGLE_RE),
     ):
-        match = pattern.search(text)
-        if match and int(match.group(1)) != expected["total"]:
+        match = pattern.search(flat)
+        if not match:
+            problems.append(f"README.md: {label} skill count claim missing")
+        elif int(match.group(1)) != expected["total"]:
             problems.append(
                 f"README.md: {label} count claims {match.group(1)} skills, "
                 f"skills/ has {expected['total']}"
@@ -512,6 +518,7 @@ def check_readme_skill_catalog(root: Path = ROOT) -> list[str]:
         return problems + ["README.md: '## What ships' catalog section missing"]
     section = text.split("## What ships", 1)[1].split("\n## ", 1)[0]
     documented: list[str] = []
+    documented_by_kind: dict[str, set[str]] = {"mode": set(), "workflow": set(), "principle": set()}
     kind_counts: dict[str, int] = {"mode": 0, "workflow": 0, "principle": 0}
     for line in section.splitlines():
         if not line.startswith("|"):
@@ -543,11 +550,28 @@ def check_readme_skill_catalog(root: Path = ROOT) -> list[str]:
             for name in names
         ]
         documented.extend(normalized)
+        documented_by_kind[kind].update(normalized)
         kind_counts[kind] += len(normalized)
-    for name in sorted(set(documented) - set(disk)):
-        problems.append(f"README.md: catalog lists {name!r} but no such skill is on disk")
-    for name in sorted(set(disk) - set(documented)):
-        problems.append(f"README.md: skill {name!r} is missing from the catalog")
+    # Membership per group, not just totals: swapping two skills between
+    # rows keeps every global set and count unchanged but puts each name
+    # in the wrong row, which this comparison rejects.
+    expected_by_kind = {
+        "mode": set(mode),
+        "workflow": set(workflow),
+        "principle": set(principles),
+    }
+    for kind, want in expected_by_kind.items():
+        got = documented_by_kind[kind]
+        for name in sorted(got - want):
+            problems.append(
+                f"README.md: catalog {kind} row lists {name!r}, "
+                f"which is not an on-disk {kind} skill"
+            )
+        for name in sorted(want - got):
+            problems.append(
+                f"README.md: on-disk {kind} skill {name!r} "
+                f"is missing from the catalog {kind} row(s)"
+            )
     for name in sorted(documented):
         if documented.count(name) > 1:
             problems.append(f"README.md: catalog lists {name!r} more than once")
