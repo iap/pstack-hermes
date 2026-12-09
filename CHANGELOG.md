@@ -11,6 +11,21 @@ All notable changes to the pstack-hermes port tooling will be documented in this
   fitting verifier (or an honest generated-input fallback), and leaves a
   project-local skill with scope, toolchain checks, evidence, and a coverage
   record.
+- Watch upstream pstack model names for drift, opening an issue when a shipped
+  panel slug disappears upstream (#341).
+
+### Changed
+- Agent docs consolidated: `.github/CODEOWNERS`, the post-attribution footer
+  policy, and the Qodo + CodeRabbit gate SSOT merged into
+  `docs/agent/bot-reviews.md` (#345).
+- Repository triage labels are `P0`-`P3` and `docs/agent/dev-ops.md` documents
+  per-OS hazards (#342).
+
+### Fixed
+- Merge gate (`tools/pr_merge_gate.py`): a clean CodeRabbit check with no review
+  object now counts, checks are bound to the pull request, and CodeRabbit is
+  limited to one full review requested after Qodo (#348, #349).
+- `LICENSE`/README drop the numeric id from the noreply copyright email (#344).
 
 ## [0.17.0] - 2026-12-07
 
