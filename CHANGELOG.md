@@ -5,6 +5,12 @@ All notable changes to the pstack-hermes port tooling will be documented in this
 ## [0.17.0] - 2026-12-07
 
 ### Added
+- Ported `create-formal-verification-skill` from `cursor/plugins@a19705b`
+  (`pstack/skills/create-formal-verification-skill/SKILL.md`), adapted to
+  Hermes. It chooses the strongest verification target, picks the lowest-cost
+  fitting verifier (or an honest generated-input fallback), and leaves a
+  project-local skill with scope, toolchain checks, evidence, and a coverage
+  record.
 - Ported `correct` from `cursor/plugins@a19705b` (`pstack/skills/correct/SKILL.md`),
   adapted to this repo's existing enforcement levers. It turns repeated agent
   mistakes into architecture, types/lint/CI, tests, and only then docs, proving
