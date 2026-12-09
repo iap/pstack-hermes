@@ -460,3 +460,100 @@ def test_synthetic_combined_failure_survives_same_named_real_context():
     synthetic = {"context": "combined status", "state": "failure", "_synthetic": True}
     problems = gate.evaluate([CR_CLEAN, real, synthetic], BODY_CLEAN)
     assert any("check failed: combined status (FAILURE)" in p for p in problems)
+
+
+def _comment(login, body, created="2026-01-01T00:00:00Z"):
+    return {"user": {"login": login}, "body": body, "created_at": created}
+
+
+def test_trigger_times_counts_human_requests_only():
+    comments = [
+        _comment("iap", "@coderabbitai full review", "2026-01-01T01:00:00Z"),
+        _comment("iap", "@coderabbitai review", "2026-01-01T02:00:00Z"),
+        _comment("coderabbitai[bot]", "@coderabbitai review"),  # bot reply
+        _comment("qodo-code-review[bot]", "@coderabbitai review"),
+        _comment("iap", "```\n@coderabbitai review\n```"),  # quoted in a fence
+        _comment("iap", "@coderabbitai resolve"),  # a command, not a request
+        _comment("iap", "@coderabbitai rate limit"),
+    ]
+    assert gate._trigger_times(comments) == [
+        ("2026-01-01T01:00:00Z", True),
+        ("2026-01-01T02:00:00Z", False),
+    ]
+
+
+def test_trigger_times_ignores_quotes_and_accepts_both_handles():
+    comments = [
+        _comment("iap", "> @coderabbitai review"),  # block quote
+        _comment("iap", "please run @coderabbitai review"),  # prose
+        _comment("iap", "@coderabbit review"),  # short handle
+        _comment("iap", "@coderabbitai full review --use-credits"),  # documented flag
+    ]
+    assert gate._trigger_times(comments) == [
+        ("2026-01-01T00:00:00Z", False),
+        ("2026-01-01T00:00:00Z", True),
+    ]
+
+
+def test_trigger_regex_is_not_catastrophic():
+    # A long flag run with trailing junk must not backtrack exponentially. Run
+    # it in a subprocess with a deadline so a regression fails instead of
+    # hanging the suite.
+    import subprocess
+    import sys
+
+    gate_path = ROOT / "tools" / "pr_merge_gate.py"
+    code = (
+        "import importlib.util;"
+        f"spec=importlib.util.spec_from_file_location('g', {str(gate_path)!r});"
+        "g=importlib.util.module_from_spec(spec);spec.loader.exec_module(g);"
+        "g._trigger_times([{'user':{'login':'iap'},"
+        "'body':'@coderabbitai review'+' --a'*60+' !'}]);"
+        "print('ok')"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, timeout=20
+    )
+    assert result.returncode == 0 and "ok" in result.stdout
+
+
+def test_rate_limited_full_review_retry_is_not_counted():
+    comments = [
+        _comment("iap", "@coderabbitai full review", "2026-01-01T01:00:00Z"),
+        _comment("coderabbitai[bot]", "Review rate limited. More available in 10 minutes",
+                 "2026-01-01T01:01:00Z"),
+        _comment("iap", "@coderabbitai full review", "2026-01-01T01:30:00Z"),
+    ]
+    triggers = gate._trigger_times(comments)
+    assert gate._count_full_reviews(triggers, comments) == 1
+    # Without the rate-limit reply between them, both count.
+    assert gate._count_full_reviews(triggers, comments[:1] + comments[2:]) == 2
+
+
+def test_first_qodo_time_ignores_non_review_comments():
+    comments = [
+        _comment("qodo-code-review[bot]", "Your Qodo trial ends soon", "2026-01-01T00:00:00Z"),
+        _comment("qodo-code-review[bot]", "<h3>Code Review by Qodo</h3>", "2026-01-01T01:00:00Z"),
+        _comment("qodo-code-review[bot]", "<h3>Code Review by Qodo</h3>", "2026-01-01T02:00:00Z"),
+    ]
+    assert gate._first_qodo_time(comments) == "2026-01-01T01:00:00Z"
+
+
+def test_second_full_review_blocks():
+    problems = gate.evaluate([CR_CLEAN], BODY_CLEAN, coderabbit_full_reviews=2)
+    assert any("full review requested 2 times" in p for p in problems)
+    assert gate.evaluate([CR_CLEAN], BODY_CLEAN, coderabbit_full_reviews=1) == []
+
+
+def test_trigger_out_of_order_blocks():
+    problems = gate.evaluate([CR_CLEAN], BODY_CLEAN, coderabbit_trigger_out_of_order=True)
+    assert any("before Qodo reviewed" in p for p in problems)
+
+
+def test_no_qodo_trigger_is_waived_by_override():
+    no_qodo = gate.evaluate([CR_CLEAN], BODY_CLEAN, coderabbit_trigger_no_qodo=True)
+    assert any("Qodo has not reviewed" in p for p in no_qodo)
+    assert gate.evaluate(
+        [CR_CLEAN], BODY_CLEAN, coderabbit_trigger_no_qodo=True, qodo_no_review=True
+    ) == []
+
