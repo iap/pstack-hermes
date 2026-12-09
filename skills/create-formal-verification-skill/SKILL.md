@@ -41,7 +41,7 @@ If the repo has a statechart or diagram skill, use it to read the design. Otherw
 
 ## 4. Generate the verify skill
 
-Write `verify-<project>-<area>-formal/SKILL.md` under the harness skills directory (`%LOCALAPPDATA%\hermes\skills\` on Hermes), using the project's identity in the name so two repos that verify the same area do not overwrite each other. If that skill already exists, read and update it rather than replacing it blindly. Use `skill_manage` only for local or tap skills, never a stock plugin skill.
+Write `verify-<project>-<area>-formal/SKILL.md` under the harness skills directory (`$HERMES_HOME/skills/`; on Windows the default is `%LOCALAPPDATA%\hermes\skills\`), using the project's identity in the name so two repos that verify the same area do not overwrite each other. If that skill already exists, read and update it rather than replacing it blindly. Use `skill_manage` only for local or tap skills, never a stock plugin skill.
 
 Give it frontmatter (`name` matching the directory and a description naming the area and when to use it) and these sections, grounded in the real repo with no placeholders:
 
