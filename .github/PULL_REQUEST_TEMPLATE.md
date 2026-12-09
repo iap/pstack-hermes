@@ -65,14 +65,14 @@ exact-command exception; no per-PR attribution checkbox.
 <!-- Qodo runs automatically on open/reopen/ready. CodeRabbit is manual.
      See docs/agent/bot-reviews.md and CONTRIBUTING.md "Bot review gate". -->
 - [ ] Qodo [bot] findings triaged (fixed or answered with evidence) on this head
-- [ ] CodeRabbit requested (`@coderabbitai full review` / `review`) and clean on this head (`commit.oid == headRefOid`)
+- [ ] CodeRabbit requested (`@coderabbitai full review` / `review`) and clean on this head (review on the head or an accepted ancestor, or a clean check with no review object - see bot-reviews.md "SHA check")
 - [ ] All Bot 1 + Bot 2 review threads resolved (per-bot triggers fired; cross-repo-conflict dismissals closed by maintainer resolution; `@coderabbitai resolve` as a whole comment after every CodeRabbit finding is fixed/answered)
 - [ ] No `skipping` / `pending` CodeRabbit check
 - [ ] Round ledger comment updated (round, head SHA, bot, open findings, action, status)
 <!-- Before merge, every review thread must be resolved. Agents must not resolve
      threads themselves (maintainer or bot resolves). Outdated threads are still
      closed by the maintainer or bot after confirming on the thread that the
-     finding no longer applies to the current head (commit.oid == headRefOid). -->
+     finding no longer applies to the current head (see bot-reviews.md "SHA check"). -->
 <!-- Cross-check: exactly one in-thread reply with evidence per finding; no
      double (standalone + in-thread) replies; no untagged replies left open. -->
 
