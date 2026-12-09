@@ -60,3 +60,25 @@ def test_generated_node_modules_are_skipped(tmp_path):
 
     assert scanned == ["skills/ok/SKILL.md"]
     assert bans.find_violations(tmp_path) == []
+
+
+def test_stage_package_copy_excludes_scratch_and_node_modules(tmp_path):
+    pkg = tmp_path / "pkg"
+    (pkg / "skills" / "ok").mkdir(parents=True)
+    (pkg / "skills" / "ok" / "SKILL.md").write_text("hello", encoding="utf-8")
+    vendor = pkg / "skills" / "ok" / "scripts" / "node_modules" / "dep"
+    vendor.mkdir(parents=True)
+    (vendor / "index.js").write_text("// dep", encoding="utf-8")
+    (pkg / "plugin.json").write_text("{}", encoding="utf-8")
+    (pkg / ".pytest-tmp").mkdir()
+    (pkg / ".pytest-tmp" / "junk.txt").write_text("scratch", encoding="utf-8")
+    (pkg / "tools").mkdir()
+    (pkg / "tools" / "validate.py").write_text("# tooling", encoding="utf-8")
+
+    dest = bans.stage_package_copy(pkg, tmp_path / "staged")
+
+    assert (dest / "plugin.json").is_file()
+    assert (dest / "skills" / "ok" / "SKILL.md").is_file()
+    assert not (dest / ".pytest-tmp").exists()
+    assert not (dest / "tools").exists()
+    assert not (dest / "skills" / "ok" / "scripts" / "node_modules").exists()

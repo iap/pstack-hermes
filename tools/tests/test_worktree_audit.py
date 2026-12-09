@@ -8,10 +8,24 @@ AUDIT = ROOT / "skills" / "poteto-mode" / "scripts" / "worktree-audit.sh"
 
 
 def _bash_available() -> bool:
-    """Probe bash functionally; a Windows WSL launcher may exist but not work."""
+    """Probe bash functionally, the way the tests actually invoke it.
+
+    A bare `bash -c "exit 0"` passes under a Windows WSL launcher, but WSL
+    bash receives a Windows path (`C:\\...`) verbatim as an argument and
+    cannot open it, so every script invocation fails with a mangled path.
+    Require bash to read the audit script through a path argv, exactly as
+    `_audit` passes it: Git Bash/MSYS and native POSIX bash can, WSL cannot
+    (those tests run on the POSIX CI lane; here they skip instead of failing).
+    """
     try:
         proc = subprocess.run(
             ["bash", "-c", "exit 0"], capture_output=True, timeout=10
+        )
+        if proc.returncode != 0:
+            return False
+        proc = subprocess.run(
+            ["bash", "-c", 'test -r "$1"', "bash-probe", str(AUDIT)],
+            capture_output=True, timeout=10,
         )
     except (OSError, subprocess.TimeoutExpired):
         return False
@@ -23,7 +37,10 @@ def _bash_available() -> bool:
 # launcher may exist but the POSIX script is covered on Ubuntu.
 pytestmark = [
     pytest.mark.needs_bash,
-    pytest.mark.skipif(not _bash_available(), reason="bash not available"),
+    pytest.mark.skipif(
+        not _bash_available(),
+        reason="bash cannot run the audit script via a path argument (WSL launcher on Windows?)",
+    ),
 ]
 
 

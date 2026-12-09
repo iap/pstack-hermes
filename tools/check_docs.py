@@ -25,6 +25,9 @@ broke:
 8. Gate claims in `CONTRIBUTING.md` have matching Verification boxes in the
    PR template.
 9. Shipped skills do not hardcode a trunk branch such as `main`.
+10. The README skill counts and catalog match the `skills/` tree on disk
+    (they drifted when `correct` and `create-formal-verification-skill`
+    landed without a table update).
 
 Exit codes: 0 clean; 1 drift found; 2 unreadable input.
 """
@@ -447,6 +450,117 @@ def check_model_map(root: Path = ROOT) -> list[str]:
     return problems
 
 
+README_SKILL_HEADER_RE = re.compile(
+    r"as (\d+) Markdown skills: one mode skill, (\d+) workflow skills,\s*and (\d+) principles"
+)
+README_SKILL_DISCOVERED_RE = re.compile(r"all (\d+)\s+skills are discovered")
+README_SKILL_SINGLE_RE = re.compile(r"(\d+) single-level skills under")
+
+
+def check_readme_skill_catalog(root: Path = ROOT) -> list[str]:
+    """README skill counts and the 'What ships' catalog must match skills/.
+
+    Principles are catalogued by their bare name (`laziness-protocol`); the
+    directory on disk carries the `principle-` prefix, normalized here.
+    """
+    readme = root / "README.md"
+    if not readme.is_file():
+        return ["README.md: missing"]
+    skills_dir = root / "skills"
+    if not skills_dir.is_dir():
+        return ["skills/: missing (cannot cross-check the README catalog)"]
+    disk = sorted(p.parent.name for p in skills_dir.glob("*/SKILL.md"))
+    principles = [s for s in disk if s.startswith("principle-")]
+    mode = [s for s in disk if s == "poteto-mode"]
+    workflow = [s for s in disk if s not in principles and s not in mode]
+    expected = {
+        "total": len(disk),
+        "workflow": len(workflow),
+        "principles": len(principles),
+        "mode": len(mode),
+    }
+
+    text = _read(readme)
+    problems: list[str] = []
+    header = README_SKILL_HEADER_RE.search(text)
+    if not header:
+        problems.append("README.md: skill-count header missing")
+    else:
+        claimed = {
+            "total": int(header.group(1)),
+            "workflow": int(header.group(2)),
+            "principles": int(header.group(3)),
+        }
+        for key, count in claimed.items():
+            if count != expected[key]:
+                problems.append(
+                    f"README.md: skill-count header claims {count} {key} skill(s), "
+                    f"skills/ has {expected[key]}"
+                )
+    for label, pattern in (
+        ("discovered", README_SKILL_DISCOVERED_RE),
+        ("single-level", README_SKILL_SINGLE_RE),
+    ):
+        match = pattern.search(text)
+        if match and int(match.group(1)) != expected["total"]:
+            problems.append(
+                f"README.md: {label} count claims {match.group(1)} skills, "
+                f"skills/ has {expected['total']}"
+            )
+
+    if "## What ships" not in text:
+        return problems + ["README.md: '## What ships' catalog section missing"]
+    section = text.split("## What ships", 1)[1].split("\n## ", 1)[0]
+    documented: list[str] = []
+    kind_counts: dict[str, int] = {"mode": 0, "workflow": 0, "principle": 0}
+    for line in section.splitlines():
+        if not line.startswith("|"):
+            continue
+        cells = [cell.strip() for cell in line.strip("|").split("|")]
+        if len(cells) != 3 or cells[0] in {"Group", "---"}:
+            continue
+        group = cells[0]
+        if group == "Mode":
+            kind = "mode"
+        elif group == "Workflow":
+            kind = "workflow"
+        elif group.startswith("Principles"):
+            kind = "principle"
+        else:
+            continue
+        try:
+            stated = int(cells[1])
+        except ValueError:
+            problems.append(f"README.md: catalog row {group!r} has a non-numeric count {cells[1]!r}")
+            continue
+        names = BACKTICK_PATH_RE.findall(cells[2])
+        if stated != len(names):
+            problems.append(
+                f"README.md: catalog row {group!r} claims {stated} skill(s) but lists {len(names)}"
+            )
+        normalized = [
+            f"principle-{name}" if kind == "principle" and not name.startswith("principle-") else name
+            for name in names
+        ]
+        documented.extend(normalized)
+        kind_counts[kind] += len(normalized)
+    for name in sorted(set(documented) - set(disk)):
+        problems.append(f"README.md: catalog lists {name!r} but no such skill is on disk")
+    for name in sorted(set(disk) - set(documented)):
+        problems.append(f"README.md: skill {name!r} is missing from the catalog")
+    for name in sorted(documented):
+        if documented.count(name) > 1:
+            problems.append(f"README.md: catalog lists {name!r} more than once")
+            break
+    for kind, count in kind_counts.items():
+        want = expected["principles"] if kind == "principle" else expected[kind]
+        if count != want:
+            problems.append(
+                f"README.md: catalog lists {count} {kind} skill(s), skills/ has {want}"
+            )
+    return problems
+
+
 VOCAB_DOC = Path("docs") / "hermes-vocabulary.md"
 VOCAB_BANS = Path("tools") / "bans.py"
 VOCAB_VALIDATE = Path("tools") / "validate.py"
@@ -732,6 +846,7 @@ CHECKS = (
     ("validate stage order matches code", check_validate_stage_order),
     ("PR template gate claims match its boxes", check_pr_template_claims),
     ("shipped skills avoid hardcoded trunk branches", check_default_branch_refs),
+    ("README skill catalog matches skills on disk", check_readme_skill_catalog),
 )
 
 

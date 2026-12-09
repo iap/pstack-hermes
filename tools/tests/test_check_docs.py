@@ -522,6 +522,78 @@ def test_model_map_flags_duplicate_rows_that_could_hide_a_stale_slug(tmp_path):
     assert any("duplicate row" in p for p in problems)
 
 
+def _skill_tree(tmp_path, skill_names, readme):
+    for name in skill_names:
+        _write(tmp_path / "skills" / name / "SKILL.md", "# skill\n")
+    _write(tmp_path / "README.md", readme)
+    return tmp_path
+
+
+def _readme_catalog(total, workflow_count, principles_count, rows):
+    return (
+        f"as {total} Markdown skills: one mode skill, {workflow_count} workflow skills,\n"
+        f"and {principles_count} principles. all {total} skills are discovered.\n"
+        f"{total} single-level skills under `skills/<name>/SKILL.md`.\n\n"
+        "## What ships\n\n| Group | Count | Skills |\n|---|---|---|\n"
+        + rows
+        + "\n## Customizing skills\n"
+    )
+
+
+def test_readme_skill_catalog_matches_disk(tmp_path):
+    rows = (
+        "| Mode | 1 | `poteto-mode` |\n"
+        "| Workflow | 1 | `correct` |\n"
+        "| Principles - Core | 1 | `foo` |\n"
+    )
+    root = _skill_tree(
+        tmp_path,
+        ["poteto-mode", "correct", "principle-foo"],
+        _readme_catalog(3, 1, 1, rows),
+    )
+    assert check_docs.check_readme_skill_catalog(root) == []
+
+
+def test_readme_skill_catalog_flags_stale_header_count(tmp_path):
+    rows = "| Mode | 1 | `poteto-mode` |\n| Workflow | 1 | `correct` |\n"
+    root = _skill_tree(
+        tmp_path,
+        ["poteto-mode", "correct"],
+        _readme_catalog(50, 1, 0, rows),
+    )
+    problems = check_docs.check_readme_skill_catalog(root)
+
+    assert any("header claims 50 total" in p for p in problems), problems
+    assert any("discovered count claims 50" in p for p in problems), problems
+
+
+def test_readme_skill_catalog_flags_skill_missing_from_table(tmp_path):
+    rows = "| Mode | 1 | `poteto-mode` |\n| Workflow | 1 | `correct` |\n"
+    root = _skill_tree(
+        tmp_path,
+        ["poteto-mode", "correct", "create-formal-verification-skill"],
+        _readme_catalog(3, 2, 0, rows),
+    )
+    problems = check_docs.check_readme_skill_catalog(root)
+
+    assert any(
+        "create-formal-verification-skill" in p and "missing from the catalog" in p
+        for p in problems
+    ), problems
+
+
+def test_readme_skill_catalog_flags_row_count_mismatch(tmp_path):
+    rows = "| Mode | 1 | `poteto-mode` |\n| Workflow | 25 | `correct` |\n"
+    root = _skill_tree(
+        tmp_path,
+        ["poteto-mode", "correct"],
+        _readme_catalog(2, 1, 0, rows),
+    )
+    problems = check_docs.check_readme_skill_catalog(root)
+
+    assert any("row 'Workflow' claims 25" in p for p in problems), problems
+
+
 VOCAB_MAP_BLOCK = """<!-- VOCAB-MAP-BEGIN -->
 ```json
 {

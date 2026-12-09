@@ -91,6 +91,35 @@ def test_live_delegate_tolerates_non_object_session_config(monkeypatch):
     assert check["status"] == "fail"
 
 
+def test_plugin_doctor_stages_package_and_reports_stdout_verdict(tmp_path, monkeypatch):
+    root = tmp_path / "checkout"
+    (root / "skills" / "ok").mkdir(parents=True)
+    (root / "skills" / "ok" / "SKILL.md").write_text("x", encoding="utf-8")
+    (root / "plugin.json").write_text("{}", encoding="utf-8")
+    (root / ".pytest-tmp").mkdir()
+    captured = {}
+
+    def fake_run(argv, **kwargs):
+        captured["argv"] = argv
+        staged = Path(argv[argv.index("doctor") + 1])
+        captured["staged_entries"] = sorted(p.name for p in staged.iterdir())
+        return subprocess.CompletedProcess(
+            argv, 0,
+            "Plugin Doctor: staged\n  manifest: pstack 0.18.0\n  OK: discovery passed\n",
+            "install out of sync warning",
+        )
+
+    monkeypatch.setattr(smoke.subprocess, "run", fake_run)
+    entry = smoke.check_plugin_doctor(root, "hermes")
+
+    assert entry["status"] == "pass", entry
+    assert "OK: discovery passed" in entry["detail"]
+    assert "out of sync" not in entry["detail"]
+    staged_arg = captured["argv"][captured["argv"].index("doctor") + 1]
+    assert staged_arg != str(root)
+    assert ".pytest-tmp" not in captured["staged_entries"]
+
+
 def test_seed_home_check_detects_baseline_contamination(tmp_path):
     active = tmp_path / "active"
     active.mkdir()

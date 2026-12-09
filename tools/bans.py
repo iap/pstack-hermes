@@ -8,6 +8,7 @@ not just .md/.json/.txt.
 
 from __future__ import annotations
 
+import shutil
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -41,6 +42,28 @@ PACKAGE_TOP_LEVEL: frozenset[str] = frozenset({
     "plugin.json", "README.md", "LICENSE",
     "skills", "config", "assets",
 })
+
+
+def stage_package_copy(pkg: Path, dest: Path) -> Path:
+    """Copy only the package top-level entries from *pkg* into *dest*.
+
+    Doctor/install tooling copies whatever tree it is pointed at, so
+    in-tree scratch (``.pytest-tmp``, ``.venv``, caches, ``node_modules``)
+    must not ride along: a locked scratch directory otherwise fails a
+    doctor run for reasons unrelated to the package. *dest* is created
+    (parents included) and should be empty or not yet exist.
+    """
+    dest.mkdir(parents=True, exist_ok=True)
+    for entry in sorted(PACKAGE_TOP_LEVEL):
+        src = pkg / entry
+        if not src.is_file() and not src.is_dir():
+            continue
+        target = dest / entry
+        if src.is_dir():
+            shutil.copytree(src, target, ignore=shutil.ignore_patterns("node_modules"))
+        else:
+            shutil.copy2(src, target)
+    return dest
 
 
 def is_package_path(rel: Path) -> bool:
