@@ -72,24 +72,28 @@ Stop spawning when the remaining work is one file or one command.
     exists but belongs to another session (you did not create it and did not set
     its upstream), require explicit user permission before fast-forwarding it.
   - Fetch the PR head into its tracking ref
-    (`git fetch --no-prune --no-prune-tags <remote> +refs/heads/<branch>:refs/remotes/<remote>/<branch>`).
+    (`git fetch --no-prune --no-prune-tags <remote> +refs/heads/<branch>:refs/remotes/<remote>/<branch>`)
+    and set `<pr-ref>=refs/remotes/<remote>/<branch>`.
     In a single-branch clone this updates the ref but not `<remote>.fetch`, so
     add the refspec
     (`git config --add remote.<remote>.fetch +refs/heads/<branch>:refs/remotes/<remote>/<branch>`)
     only when the config is yours to change; otherwise stop and report.
   - If `git config --get-all remote.<remote>.url` lists more than one URL,
-    worktrees share the remote name with different URLs, so the fetch could
-    overwrite their tracking ref: fetch into an isolated ref
-    (`git fetch <url> +refs/heads/<branch>:refs/pr-heads/<branch>`) or stop and
-    report.
+    worktrees share the remote name with different URLs, so that fetch could
+    overwrite their tracking ref: instead fetch into an isolated ref
+    (`git fetch <url> +refs/heads/<branch>:refs/pr-heads/<branch>`) and set
+    `<pr-ref>=refs/pr-heads/<branch>`, or stop and report.
   - Re-check `git worktree list` immediately before updating: another session can
     claim the branch during the fetch, and moving a checked-out branch would
     desync its index. If ownership changed, stop and report.
-  - If the local owning branch exists, ensure it has an upstream
-    (`git branch --set-upstream-to=refs/remotes/<remote>/<branch>` when missing),
-    then fast-forward it; if that is not a clean fast-forward, stop and report.
-    If it does not exist, create it with tracking
-    (`git branch --track <owning-branch> refs/remotes/<remote>/<branch>`).
+  - If the local owning branch exists, fast-forward it to `<pr-ref>`; ensure it
+    has an upstream first
+    (`git branch --set-upstream-to=<pr-ref> <owning-branch>`, passing the branch
+    explicitly - without it the command retargets the checked-out branch; skip
+    this when `<pr-ref>` is isolated), and if the fast-forward is not clean, stop
+    and report. If it does not exist, create it from `<pr-ref>` with tracking
+    (`git branch --track <owning-branch> <pr-ref>`, or `git branch` without
+    `--track` for an isolated ref).
   - Then add a worktree on that owning branch (`git worktree add <dir> <owning-branch>`).
 - **Cleanup audit is not read-only.** `worktree-audit.sh` walks every linked
   worktree and fetches shared remote-tracking refs. Do not run it while a
