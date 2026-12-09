@@ -81,14 +81,22 @@ def _walk_is_staged(root: Path, start: Path, raw: str) -> bool:
     Each component is checked before ``..`` cancels it, so a hop such as
     ``tools/..`` is seen even though normalization would erase it: the
     staged tree omits ``tools/``, so a preserved link through it dangles
-    even when the final target is staged. *root* and *start* are absolute
-    lexical (non-resolving) paths sharing the *pkg*-as-given prefix.
+    even when the final target is staged. Directory symlinks encountered
+    mid-walk are spliced in physically (their relative target components
+    are walked next), so ``up/tools/...`` with ``up -> ../..`` is checked
+    as the root-level ``tools`` hop it really is. *root* and *start* are
+    absolute lexical (non-resolving) paths sharing the *pkg*-as-given
+    prefix. Expansion is capped; a walk needing more splices than the cap
+    is a link loop and reports False.
     """
     try:
         stack = list(start.relative_to(root).parts)
     except ValueError:
         return False
-    for part in Path(raw).parts:
+    pending = list(Path(raw).parts)
+    expansions = 0
+    while pending:
+        part = pending.pop(0)
         if part == "..":
             if not stack:
                 return False
@@ -99,6 +107,16 @@ def _walk_is_staged(root: Path, start: Path, raw: str) -> bool:
             if (not stack and part not in PACKAGE_TOP_LEVEL) or part in STAGE_IGNORE_NAMES:
                 return False
             stack.append(part)
+            walked = root.joinpath(*stack)
+            if walked.is_symlink():
+                expansions += 1
+                if expansions > 40:
+                    return False
+                stack.pop()
+                target = os.readlink(walked)
+                if os.path.isabs(target):
+                    return False
+                pending = list(Path(target).parts) + pending
     return True
 
 
@@ -116,14 +134,18 @@ def _reject_symlink_loops(candidates: list[Path]) -> None:
         for _ in range(41):
             if not current.is_symlink():
                 break
-            key = os.path.normpath(os.path.abspath(current))
+            # Key and next hop are computed from the physical parent, so a
+            # link through a symlinked directory (dir/../a.txt with
+            # dir -> deep/nested) resolves to the file it really names
+            # instead of lexically collapsing back onto the link itself.
+            key = os.path.join(os.path.realpath(current.parent), current.name)
             if key in seen:
                 raise ValueError(f"symlink loop involving {candidate}; refusing to stage")
             seen.add(key)
             raw = os.readlink(current)
             if os.path.isabs(raw):
                 break  # absolute targets are rejected by the caller-side check
-            current = Path(os.path.abspath(current.parent / raw))
+            current = Path(os.path.join(os.path.realpath(current.parent), raw))
         else:
             raise ValueError(
                 f"symlink chain from {candidate} exceeds 40 links (loop?); refusing to stage"

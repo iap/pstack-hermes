@@ -208,6 +208,50 @@ def test_stage_package_copy_rejects_symlink_loop(tmp_path):
     assert not dest.exists()
 
 
+def test_stage_package_copy_rejects_link_through_dir_link_to_unstaged(tmp_path):
+    pkg = tmp_path / "pkg"
+    ok = pkg / "skills" / "ok"
+    ok.mkdir(parents=True)
+    (ok / "real.txt").write_text("real", encoding="utf-8")
+    (pkg / "plugin.json").write_text("{}", encoding="utf-8")
+    (pkg / "tools").mkdir()
+    # up -> ../.. makes up/tools the unstaged root tools/ at lookup time,
+    # even though the lexical walk only sees nested names.
+    _symlink("../..", ok / "up")
+    _symlink("up/tools/../skills/ok/real.txt", ok / "alias.txt")
+    dest = tmp_path / "staged"
+
+    with pytest.raises(ValueError, match="not staged content"):
+        bans.stage_package_copy(pkg, dest)
+
+    assert not dest.exists()
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="dir/../a.txt through a symlinked dir is a genuine loop under Windows path "
+    "semantics (verified: unresolved on win32); the false-positive case is POSIX-only",
+)
+def test_stage_package_copy_accepts_link_through_symlinked_directory(tmp_path):
+    pkg = tmp_path / "pkg"
+    ok = pkg / "skills" / "ok"
+    nested = ok / "deep" / "nested"
+    nested.mkdir(parents=True)
+    (ok / "deep" / "a.txt").write_text("real", encoding="utf-8")
+    (pkg / "plugin.json").write_text("{}", encoding="utf-8")
+    try:
+        (ok / "dir").symlink_to("deep/nested", target_is_directory=True)
+    except OSError:
+        pytest.skip("symlink creation not permitted on this host")
+    _symlink("dir/../a.txt", ok / "a.txt")
+    dest = tmp_path / "staged"
+
+    bans.stage_package_copy(pkg, dest)
+
+    assert (dest / "skills" / "ok" / "a.txt").is_symlink()
+    assert (dest / "skills" / "ok" / "deep" / "a.txt").is_file()
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="junctions are Windows-only")
 def test_stage_package_copy_rejects_junction(tmp_path):
     pkg = tmp_path / "pkg"
