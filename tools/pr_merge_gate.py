@@ -9,8 +9,9 @@ Green CI is not the merge gate. The repository requires all of:
 - every review thread resolved;
 - CI green, local gates passing.
 
-This tool checks the machine-readable half: the check runs, the latest
-CodeRabbit review's commit, the head named by the latest Qodo comment, the
+This tool checks the machine-readable half: the check runs, the CodeRabbit
+verdict on the head (its latest review's commit, or a clean check when no
+review object follows), the head named by the latest Qodo comment, the
 unchecked boxes in the PR body's ``## Bot review (gate)`` section, unresolved
 review threads, and that the round-ledger comment names the current head
 (same-repo PRs only; the ledger workflow does not publish for forks). Qodo
@@ -42,6 +43,9 @@ from pathlib import Path
 
 # GitHub's app slug for CodeRabbit. A matching check *name* is not proof.
 CODERABBIT_APP = "coderabbitai"
+# The review check's own name. CodeRabbit also publishes separate pre-merge
+# checks from the same app; only this one proves a review ran.
+CODERABBIT_REVIEW_CHECK = "coderabbit"
 
 # A finished check with one of these conclusions fails the gate.
 FAILING = {
@@ -270,6 +274,7 @@ def evaluate(
     """
     problems: list[str] = []
     coderabbit_seen = False
+    coderabbit_clean = False
 
     def _latest_key(entry: dict) -> tuple[int, str]:
         # Order by creation, never completion: an older run that finishes late
@@ -336,15 +341,29 @@ def evaluate(
                 problems.append(
                     "CodeRabbit check is a no-op or rate-limit response, not a verdict"
                 )
+            elif (
+                name.casefold() == CODERABBIT_REVIEW_CHECK
+                and entry.get("_pr_bound", True)
+            ):
+                # The review check itself, a real SUCCESS from the bot's app
+                # (not a no-op), and bound to this pull request: the head has a
+                # clean CodeRabbit verdict even if no review object follows.
+                coderabbit_clean = True
 
     if not coderabbit_seen:
         problems.append("no CodeRabbit check on this head; request `@coderabbitai full review`")
 
     if head_sha is not None:
         if coderabbit_review is None:
-            problems.append(
-                "no CodeRabbit review found; a check run alone is not a verdict"
-            )
+            # CodeRabbit only publishes a review object when it has something
+            # to say, so a clean pass can leave none behind. Trust that pass
+            # only when the head's CodeRabbit check is a real success from the
+            # bot's app (provenance and no-op guards above) and nothing is left
+            # unresolved; otherwise a bare check is still not a verdict.
+            if not (coderabbit_clean and unresolved_threads == 0):
+                problems.append(
+                    "no CodeRabbit review found; a check run alone is not a verdict"
+                )
         else:
             reviewed = str(coderabbit_review.get("commit_id") or "")
             # A clean incremental pass can complete without publishing a new
@@ -515,6 +534,33 @@ def _ledger_applies(head_repo: str | None, repo: str) -> bool:
     return head_repo is not None and head_repo.casefold() == repo.casefold()
 
 
+def _bind_runs_to_pr(runs: list[dict], pr_number: int | None) -> None:
+    """Mark each check run with ``_pr_bound`` when it belongs to this PR.
+
+    Check runs are commit-scoped, so a shared head SHA does not prove the same
+    diff was reviewed. Association comes from the run's ``pull_requests``
+    numbers when present; forks omit that array, so fall back to CodeRabbit's
+    PR-scoped ``details_url``. An ambiguous or missing association fails closed.
+    """
+    link = (
+        re.compile(rf"/pull/{int(pr_number)}(?:[/?#]|$)")
+        if isinstance(pr_number, int)
+        else None
+    )
+    for entry in runs:
+        prs = entry.get("pull_requests")
+        numbers = {
+            item.get("number")
+            for item in (prs if isinstance(prs, list) else [])
+            if isinstance(item, dict)
+        }
+        if numbers:
+            bound = numbers == {pr_number}
+        else:
+            bound = bool(link and link.search(str(entry.get("details_url") or "")))
+        entry["_pr_bound"] = bound
+
+
 def fetch(
     pr: int, repo: str
 ) -> tuple[
@@ -636,6 +682,11 @@ def fetch(
     ledger_required = _ledger_applies(head_repo, repo)
     if not ledger_required:
         ledger_head = None
+
+    # A check run is commit-scoped, so bind a CodeRabbit check to THIS pull
+    # request before it can stand in for a review verdict; two PRs sharing a
+    # head commit but targeting different bases would otherwise share a verdict.
+    _bind_runs_to_pr(runs, pull_obj.get("number") if isinstance(pull_obj, dict) else None)
 
     return (
         runs + status_entries(status_pages),
