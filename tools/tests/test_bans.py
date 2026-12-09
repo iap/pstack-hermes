@@ -1,5 +1,9 @@
 """The shared banned-construct scanner: one source of truth for validate + CI gate."""
 
+import os
+import subprocess
+import sys
+
 import bans
 import pytest
 
@@ -125,10 +129,50 @@ def test_stage_package_copy_rejects_escaping_symlink(tmp_path):
     (pkg / "plugin.json").write_text("{}", encoding="utf-8")
     outside = tmp_path / "outside.txt"
     outside.write_text("secret", encoding="utf-8")
-    _symlink(outside, pkg / "skills" / "ok" / "link.txt")
+    link = pkg / "skills" / "ok" / "link.txt"
+    _symlink(os.path.relpath(outside, link.parent), link)
     dest = tmp_path / "staged"
 
     with pytest.raises(ValueError, match="outside the package"):
+        bans.stage_package_copy(pkg, dest)
+
+    assert not dest.exists()
+
+
+def test_stage_package_copy_rejects_absolute_symlink(tmp_path):
+    pkg = tmp_path / "pkg"
+    ok = pkg / "skills" / "ok"
+    ok.mkdir(parents=True)
+    (ok / "real.txt").write_text("real", encoding="utf-8")
+    (pkg / "plugin.json").write_text("{}", encoding="utf-8")
+    _symlink(ok / "real.txt", ok / "abslink.txt")
+    dest = tmp_path / "staged"
+
+    with pytest.raises(ValueError, match="absolute symlink"):
+        bans.stage_package_copy(pkg, dest)
+
+    assert not dest.exists()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="junctions are Windows-only")
+def test_stage_package_copy_rejects_junction(tmp_path):
+    pkg = tmp_path / "pkg"
+    ok = pkg / "skills" / "ok"
+    ok.mkdir(parents=True)
+    (ok / "SKILL.md").write_text("x", encoding="utf-8")
+    (pkg / "plugin.json").write_text("{}", encoding="utf-8")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.txt").write_text("secret", encoding="utf-8")
+    created = subprocess.run(
+        ["cmd", "/c", "mklink", "/J", str(ok / "junction"), str(outside)],
+        capture_output=True, text=True,
+    )
+    if created.returncode != 0:
+        pytest.skip(f"junction creation unavailable: {created.stderr.strip()}")
+    dest = tmp_path / "staged"
+
+    with pytest.raises(ValueError, match="junction"):
         bans.stage_package_copy(pkg, dest)
 
     assert not dest.exists()

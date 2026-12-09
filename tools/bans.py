@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import os
 import shutil
+import stat
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -56,31 +58,79 @@ STAGE_IGNORE_NAMES = (
 )
 
 
-def _reject_escaping_symlinks(pkg: Path, entries: list[Path]) -> None:
-    """Refuse symlinks that resolve outside *pkg*.
+def _is_junction(path: Path) -> bool:
+    """True for a Windows directory junction (a reparse point that is not a symlink).
 
-    Internal links are preserved as links by the copy; a link escaping the
-    package would otherwise flatten outside content into the staged tree
-    (or silently validate bytes an install never receives).
+    `Path.is_junction()` only exists on Python 3.12+, and on 3.11
+    `is_symlink()` is False for junctions while `copytree` follows them
+    even with `symlinks=True`, so detect the reparse attribute directly.
+    """
+    if sys.platform != "win32":
+        return False
+    try:
+        attrs = os.lstat(path).st_file_attributes
+    except (OSError, AttributeError):
+        return False
+    reparse = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x0400)
+    return bool(attrs & reparse) and not path.is_symlink()
+
+
+def _reject_escaping_symlinks(pkg: Path, entries: list[Path]) -> None:
+    """Refuse links that staging cannot safely relocate.
+
+    Rejected before anything is created: Windows junctions (always
+    absolute, followed by the copy even with `symlinks=True`), absolute
+    symlink targets (inside the package or not — preserved unchanged they
+    would validate the live checkout instead of the staged tree), links
+    resolving outside *pkg*, and links resolving to content that is not
+    staged (outside the allowlist top level or under ignored scratch).
+    Relative links to staged content are preserved as links by the copy.
     """
     root = pkg.resolve()
     candidates: list[Path] = []
     for entry in entries:
+        if _is_junction(entry):
+            raise ValueError(
+                f"junction {entry} is not supported in staging; "
+                "replace it with real directories or a relative symlink"
+            )
         if entry.is_symlink():
             candidates.append(entry)
         if entry.is_dir() and not entry.is_symlink():
             for dirpath, dirnames, filenames in os.walk(entry):
                 dirnames[:] = [d for d in dirnames if d not in STAGE_IGNORE_NAMES]
+                for name in list(dirnames):
+                    candidate = Path(dirpath) / name
+                    if _is_junction(candidate):
+                        raise ValueError(
+                            f"junction {candidate} is not supported in staging; "
+                            "replace it with real directories or a relative symlink"
+                        )
                 for name in dirnames + filenames:
                     candidate = Path(dirpath) / name
                     if candidate.is_symlink():
                         candidates.append(candidate)
     for candidate in candidates:
+        raw = os.readlink(candidate)
+        if os.path.isabs(raw):
+            raise ValueError(
+                f"absolute symlink {candidate} -> {raw}; refusing to stage "
+                "(symlink targets must be relative and stay inside the package)"
+            )
         target = candidate.resolve()
         if target != root and not target.is_relative_to(root):
             raise ValueError(
                 f"symlink {candidate} resolves outside the package ({target}); "
                 "refusing to stage a copy containing outside content"
+            )
+        parts = target.relative_to(root).parts
+        if parts and (
+            parts[0] not in PACKAGE_TOP_LEVEL
+            or any(part in STAGE_IGNORE_NAMES for part in parts)
+        ):
+            raise ValueError(
+                f"symlink {candidate} resolves to {target}, which is not staged content; "
+                "refusing to stage a dangling or out-of-package link"
             )
 
 
@@ -93,7 +143,8 @@ def stage_package_copy(pkg: Path, dest: Path) -> Path:
     fails a doctor run for reasons unrelated to the package. *dest* is
     created (parents included) and should be empty or not yet exist;
     a destination inside a copied entry is rejected before anything is
-    created, as is any symlink resolving outside *pkg*.
+    created, as are junctions, absolute symlinks, and symlinks resolving
+    outside *pkg* or to unstaged content.
     """
     entries = [
         pkg / entry
