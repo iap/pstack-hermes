@@ -58,9 +58,9 @@ Reuse the operational standards in `create-verification-skill` for evidence, cle
 
 ## 5. Prove it before handoff
 
-Follow the generated skill as the next agent would, on a scratch change that breaks the property in real code. It must catch the break. Then revert and confirm the check is back to baseline.
+Follow the generated skill as the next agent would, on a scratch change that breaks the property **in the artifact the verifier actually consumes**. For a standalone model or proof, demonstrate the expected violation in that model/proof and state explicitly that this does not validate conformance of the implementation. For a real-code checker or the generated-input fallback, run against an isolated implementation change. Capture the expected violation, not merely a nonzero exit, then revert and confirm the unchanged baseline passes.
 
-If the toolchain is unavailable, run the fallback end to end and record exactly what was not verified. A verify skill that was never run is a draft, not a deliverable. If it misses the break, fix the skill or the verification, not the scratch change.
+If the toolchain is unavailable, run the fallback end to end and record exactly what was not verified. A verify skill that was never run is a draft, not a deliverable. If it misses the expected violation, fix the skill or the verification, not the scratch change.
 
 ## 6. Hand off
 
