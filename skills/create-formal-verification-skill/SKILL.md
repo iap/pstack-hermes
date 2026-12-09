@@ -41,7 +41,7 @@ If the repo has a statechart or diagram skill, use it to read the design. Otherw
 
 ## 4. Generate the verify skill
 
-Write `verify-<area>-formal/SKILL.md` under the harness skills directory (`%LOCALAPPDATA%\hermes\skills\` on Hermes). Use `skill_manage` only for local or tap skills, never a stock plugin skill.
+Write `verify-<project>-<area>-formal/SKILL.md` under the harness skills directory (`%LOCALAPPDATA%\hermes\skills\` on Hermes), using the project's identity in the name so two repos that verify the same area do not overwrite each other. If that skill already exists, read and update it rather than replacing it blindly. Use `skill_manage` only for local or tap skills, never a stock plugin skill.
 
 Give it frontmatter (`name` matching the directory and a description naming the area and when to use it) and these sections, grounded in the real repo with no placeholders:
 
@@ -58,7 +58,7 @@ Reuse the operational standards in `create-verification-skill` for evidence, cle
 
 ## 5. Prove it before handoff
 
-Follow the generated skill as the next agent would, on a scratch change that breaks the property **in the artifact the verifier actually consumes**. For a standalone model or proof, demonstrate the expected violation in that model/proof and state explicitly that this does not validate conformance of the implementation. For a real-code checker or the generated-input fallback, run against an isolated implementation change. Capture the expected violation, not merely a nonzero exit, then revert and confirm the unchanged baseline passes.
+Follow the generated skill as the next agent would, on a scratch change that breaks the property **in the artifact the verifier actually consumes**. For a standalone model or proof, demonstrate the expected violation in that model/proof and state explicitly that this does not validate conformance of the implementation. For a real-code checker or the generated-input fallback, run against an isolated implementation change. Capture the expected violation, not merely a nonzero exit, then revert and compare with the recorded baseline. Require a pass only when the baseline originally passed; if the baseline already has a real counterexample, record it and keep it as a finding rather than weakening the check to get green.
 
 If the toolchain is unavailable, run the fallback end to end and record exactly what was not verified. A verify skill that was never run is a draft, not a deliverable. If it misses the expected violation, fix the skill or the verification, not the scratch change.
 
