@@ -290,7 +290,11 @@ Qodo config: optional repo-level Qodo/PR-Agent config may live at `.pr_agent.tom
 
 > [!TIP]
 > **Draft content first.**
-> Write draft messages/content in a separate location (local file, branch, or draft PR) before publishing or pushing to the public git provider. Keep it technical, short, and essential — only on-scope context relations. Cross-check and verify the content to ensure no false positive/negative on the post messages (good or bad for public and human/bot reviewer). If posting as an open/draft PR, add a note for the reviewer so they can read it clearly.
+> Write messages and PR text in a scratch file or draft before publishing. Keep
+> it short and technical, limited to what the change actually did. Re-read it once
+> to drop or fix any claim you did not verify - a wrong "verified" is worse than a
+> missing detail. On an open/draft PR, add a note telling reviewers what to check
+> first.
 
 The [PR template](.github/PULL_REQUEST_TEMPLATE.md) asks for pasted output
 for the gates the change needs: validate exit 0 with `git status` showing
