@@ -173,27 +173,18 @@ def _trigger_times(comments: list[dict]) -> list[tuple[str, bool]]:
     """(created_at, is_full) for each CodeRabbit review request by a human.
 
     Bot authors are excluded: CodeRabbit's own replies, Qodo, and any `*[bot]`
-    account. A command only counts when it stands alone on a plain line - not
-    inside a fence or a block quote, and not embedded in prose - and only the
-    first command in a comment counts.
+    account. Only a comment that is exactly the command (ignoring surrounding
+    whitespace) counts, so quoted, fenced, block-quoted, and in-prose mentions
+    are ignored - the command is meant to be posted on its own.
     """
     out: list[tuple[str, bool]] = []
     for comment in comments:
         login = _login(comment)
         if not login or login.endswith("[bot]") or login in QODO_LOGINS:
             continue
-        in_fence = False
-        for line in str(comment.get("body") or "").splitlines():
-            stripped = line.strip()
-            if stripped.startswith("```") or stripped.startswith("~~~"):
-                in_fence = not in_fence
-                continue
-            if in_fence or stripped.startswith(">"):
-                continue
-            match = CODERABBIT_TRIGGER_RE.match(stripped)
-            if match:
-                out.append((str(comment.get("created_at") or ""), bool(match.group(1))))
-                break
+        match = CODERABBIT_TRIGGER_RE.match(str(comment.get("body") or "").strip())
+        if match:
+            out.append((str(comment.get("created_at") or ""), bool(match.group(1))))
     return out
 
 
