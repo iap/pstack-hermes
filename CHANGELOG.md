@@ -5,6 +5,10 @@ All notable changes to the pstack-hermes port tooling will be documented in this
 ## [0.17.0] - 2026-12-07
 
 ### Added
+- Ported `correct` from `cursor/plugins@a19705b` (`pstack/skills/correct/SKILL.md`),
+  adapted to this repo's existing enforcement levers. It turns repeated agent
+  mistakes into architecture, types/lint/CI, tests, and only then docs, proving
+  each new check against a real past mistake.
 - Ported `benchmark-checklist` from `cursor/plugins@a19705b`
   (`pstack/skills/benchmark-checklist/SKILL.md`), adapted to Hermes. It vets a
   performance number before it is reported: limiter, tuning, physical limits,
