@@ -59,9 +59,14 @@ STALE = {"STALE"}
 CODERABBIT_LOGINS = frozenset({"coderabbitai[bot]"})
 QODO_LOGINS = frozenset({"qodo-code-review[bot]", "qodo-code-review"})
 QODO_COMMIT_RE = re.compile(r"github\.com/[^/\s]+/[^/\s]+/commit/([0-9a-f]{40})")
-# A human's CodeRabbit review request. `resolve`, `rate limit`, `resume` and
-# `approve` are commands too, but they are not review requests.
-CODERABBIT_TRIGGER_RE = re.compile(r"@coderabbitai\s+(full\s+)?review\b", re.IGNORECASE)
+# A human's CodeRabbit review request: the command alone on a line (outside a
+# fence or block quote), with either documented handle and optional --flags.
+# `resolve`, `rate limit`, `resume` and `approve` are commands too, but they are
+# not review requests.
+CODERABBIT_TRIGGER_RE = re.compile(
+    r"^@coderabbit(?:ai)?\s+(full\s+)?review(?:\s+--[a-z][\w-]*(?:=\S+|\s+\S+)?)*\s*$",
+    re.IGNORECASE,
+)
 NOOP_CHECK_MARKERS = (
     "no files to review",
     "review limit reached",
@@ -164,27 +169,60 @@ def _latest_qodo_commit(comments: list[dict]) -> str | None:
     return max(found)[2] if found else None
 
 
-def _strip_code_fences(text: str) -> str:
-    """Drop fenced code blocks so a quoted command is not counted as a trigger."""
-    return re.sub(r"```.*?```", "", text, flags=re.DOTALL)
-
-
 def _trigger_times(comments: list[dict]) -> list[tuple[str, bool]]:
     """(created_at, is_full) for each CodeRabbit review request by a human.
 
     Bot authors are excluded: CodeRabbit's own replies, Qodo, and any `*[bot]`
-    account. A request inside a fenced block is treated as quoted, not sent.
+    account. A command only counts when it stands alone on a plain line - not
+    inside a fence or a block quote, and not embedded in prose - and only the
+    first command in a comment counts.
     """
     out: list[tuple[str, bool]] = []
     for comment in comments:
         login = _login(comment)
         if not login or login.endswith("[bot]") or login in QODO_LOGINS:
             continue
-        body = _strip_code_fences(str(comment.get("body") or ""))
-        match = CODERABBIT_TRIGGER_RE.search(body)
-        if match:
-            out.append((str(comment.get("created_at") or ""), bool(match.group(1))))
+        in_fence = False
+        for line in str(comment.get("body") or "").splitlines():
+            stripped = line.strip()
+            if stripped.startswith("```") or stripped.startswith("~~~"):
+                in_fence = not in_fence
+                continue
+            if in_fence or stripped.startswith(">"):
+                continue
+            match = CODERABBIT_TRIGGER_RE.match(stripped)
+            if match:
+                out.append((str(comment.get("created_at") or ""), bool(match.group(1))))
+                break
     return out
+
+
+def _count_full_reviews(triggers: list[tuple[str, bool]], comments: list[dict]) -> int:
+    """Full-review requests that consumed a slot.
+
+    A rate-limited request consumes no slot, so a full-review trigger preceded
+    by a CodeRabbit rate-limit reply (and no earlier uncounted trigger) is a
+    retry, not a second review.
+    """
+    full_times = sorted(t for t, is_full in triggers if is_full and t)
+    rate_limits = sorted(
+        str(comment.get("created_at") or "")
+        for comment in comments
+        if _login(comment) in CODERABBIT_LOGINS
+        and any(
+            marker in str(comment.get("body") or "").casefold()
+            for marker in ("rate limit", "limit reached", "reviews will be available")
+        )
+    )
+    count = 0
+    previous: str | None = None
+    for when in full_times:
+        if previous is not None and any(previous < rl < when for rl in rate_limits):
+            pass  # retry after a rate-limited attempt: no slot consumed
+        else:
+            count += 1
+        previous = when
+    return count
 
 
 def _first_qodo_time(comments: list[dict]) -> str | None:
@@ -228,7 +266,8 @@ def evaluate(
     qodo_no_review: bool = False,
     ledger_required: bool = True,
     coderabbit_full_reviews: int | None = None,
-    coderabbit_trigger_before_qodo: bool = False,
+    coderabbit_trigger_out_of_order: bool = False,
+    coderabbit_trigger_no_qodo: bool = False,
 ) -> list[str]:
     """Return the blocking problems; empty means the machine-checkable gate is clean.
 
@@ -338,10 +377,15 @@ def evaluate(
             f"CodeRabbit full review requested {coderabbit_full_reviews} times; "
             "the budget is one per PR"
         )
-    if coderabbit_trigger_before_qodo:
+    if coderabbit_trigger_out_of_order:
         problems.append(
             "CodeRabbit was requested before Qodo reviewed this PR; "
             "handle Qodo's findings first"
+        )
+    if coderabbit_trigger_no_qodo and not qodo_no_review:
+        problems.append(
+            "CodeRabbit was requested but Qodo has not reviewed; wait for Qodo "
+            "or record `Qodo: no review` (--allow-no-qodo-review on a fork)"
         )
     section = bot_section(body)
     if section is None:
@@ -484,7 +528,7 @@ def fetch(
     pr: int, repo: str
 ) -> tuple[
     list[dict], str, int, str | None, str | None, dict | None, bool, str | None, bool,
-    bool, int, bool,
+    bool, int, bool, bool,
 ]:
     """Read the head's check runs and the PR body through `gh`."""
     view = subprocess.run(
@@ -572,14 +616,13 @@ def fetch(
     # check run per head, so the trigger comments (not check runs) are the only
     # countable record.
     triggers = _trigger_times(comments)
-    coderabbit_full_reviews = sum(1 for _, is_full in triggers if is_full)
+    coderabbit_full_reviews = _count_full_reviews(triggers, comments)
     first_trigger = min((t for t, _ in triggers if t), default=None)
     qodo_first = _first_qodo_time(comments)
-    coderabbit_trigger_before_qodo = (
-        bool(first_trigger)
-        and not qodo_no_review
-        and (qodo_first is None or first_trigger < qodo_first)
+    coderabbit_trigger_out_of_order = bool(
+        first_trigger and qodo_first and first_trigger < qodo_first
     )
+    coderabbit_trigger_no_qodo = bool(first_trigger and qodo_first is None)
 
     reviews_obj = gh_json(
         ["gh", "api", "--paginate", "--slurp", f"repos/{repo}/pulls/{pr}/reviews?per_page=100"]
@@ -615,7 +658,8 @@ def fetch(
         qodo_no_review,
         ledger_required,
         coderabbit_full_reviews,
-        coderabbit_trigger_before_qodo,
+        coderabbit_trigger_out_of_order,
+        coderabbit_trigger_no_qodo,
     )
 
 
@@ -657,7 +701,8 @@ def main(argv: list[str] | None = None) -> int:
             qodo_no_review = False
             ledger_required = False
             coderabbit_full_reviews = None
-            coderabbit_trigger_before_qodo = False
+            coderabbit_trigger_out_of_order = False
+            coderabbit_trigger_no_qodo = False
         else:
             (
                 runs,
@@ -671,7 +716,8 @@ def main(argv: list[str] | None = None) -> int:
                 qodo_no_review,
                 ledger_required,
                 coderabbit_full_reviews,
-                coderabbit_trigger_before_qodo,
+                coderabbit_trigger_out_of_order,
+                coderabbit_trigger_no_qodo,
             ) = fetch(args.pr, args.repo)
     except (OSError, RuntimeError, json.JSONDecodeError) as exc:
         print(f"merge-gate: cannot read PR #{args.pr}: {exc}", file=sys.stderr)
@@ -690,7 +736,8 @@ def main(argv: list[str] | None = None) -> int:
         qodo_no_review=qodo_no_review,
         ledger_required=ledger_required,
         coderabbit_full_reviews=coderabbit_full_reviews,
-        coderabbit_trigger_before_qodo=coderabbit_trigger_before_qodo,
+        coderabbit_trigger_out_of_order=coderabbit_trigger_out_of_order,
+        coderabbit_trigger_no_qodo=coderabbit_trigger_no_qodo,
     )
     if offline and not args.allow_incomplete:
         problems.append(

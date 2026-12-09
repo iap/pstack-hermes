@@ -482,6 +482,32 @@ def test_trigger_times_counts_human_requests_only():
     ]
 
 
+def test_trigger_times_ignores_quotes_and_accepts_both_handles():
+    comments = [
+        _comment("iap", "> @coderabbitai review"),  # block quote
+        _comment("iap", "please run @coderabbitai review"),  # prose
+        _comment("iap", "@coderabbit review"),  # short handle
+        _comment("iap", "@coderabbitai full review --profile chill"),  # flags
+    ]
+    assert gate._trigger_times(comments) == [
+        ("2026-01-01T00:00:00Z", False),
+        ("2026-01-01T00:00:00Z", True),
+    ]
+
+
+def test_rate_limited_full_review_retry_is_not_counted():
+    comments = [
+        _comment("iap", "@coderabbitai full review", "2026-01-01T01:00:00Z"),
+        _comment("coderabbitai[bot]", "Review rate limited. More available in 10 minutes",
+                 "2026-01-01T01:01:00Z"),
+        _comment("iap", "@coderabbitai full review", "2026-01-01T01:30:00Z"),
+    ]
+    triggers = gate._trigger_times(comments)
+    assert gate._count_full_reviews(triggers, comments) == 1
+    # Without the rate-limit reply between them, both count.
+    assert gate._count_full_reviews(triggers, comments[:1] + comments[2:]) == 2
+
+
 def test_first_qodo_time_ignores_non_review_comments():
     comments = [
         _comment("qodo-code-review[bot]", "Your Qodo trial ends soon", "2026-01-01T00:00:00Z"),
@@ -497,7 +523,15 @@ def test_second_full_review_blocks():
     assert gate.evaluate([CR_CLEAN], BODY_CLEAN, coderabbit_full_reviews=1) == []
 
 
-def test_trigger_before_qodo_blocks():
-    problems = gate.evaluate([CR_CLEAN], BODY_CLEAN, coderabbit_trigger_before_qodo=True)
+def test_trigger_out_of_order_blocks():
+    problems = gate.evaluate([CR_CLEAN], BODY_CLEAN, coderabbit_trigger_out_of_order=True)
     assert any("before Qodo reviewed" in p for p in problems)
+
+
+def test_no_qodo_trigger_is_waived_by_override():
+    no_qodo = gate.evaluate([CR_CLEAN], BODY_CLEAN, coderabbit_trigger_no_qodo=True)
+    assert any("Qodo has not reviewed" in p for p in no_qodo)
+    assert gate.evaluate(
+        [CR_CLEAN], BODY_CLEAN, coderabbit_trigger_no_qodo=True, qodo_no_review=True
+    ) == []
 
