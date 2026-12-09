@@ -15,7 +15,7 @@
 
 ## What you installed
 
-A **method package**: 51 instructions-for-the-agent skills (27 workflow/mode +
+A **method package**: 52 instructions-for-the-agent skills (28 workflow/mode +
 24 `principle-*`) plus the validator tooling that keeps them honest. It is
 not a service, a daemon, or an autopilot — it changes how the agent works
 on a task you give it.
