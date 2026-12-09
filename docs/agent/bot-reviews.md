@@ -71,7 +71,7 @@ Observed on #210/#211 (Nov 2026), superseded by #235.
 
 ## Gate (merge requires ALL)
 
-- CodeRabbit clean on the **current head commit** (`commit.oid == headRefOid`).
+- CodeRabbit clean on the **current head** (`commit.oid == headRefOid` when a review object exists; a clean `success` check from the `coderabbitai` app with zero unresolved threads counts when it does not).
 - Every Qodo finding fixed or answered (with evidence).
 - Every review thread resolved.
 - CI green + local gates pass.
@@ -184,8 +184,8 @@ this order:
 5. **Wait for the verdict.** Never trigger while the check is `pending` or
    `in_progress`, or merely because it is slow - except the confirmed pause
    recovery pair in the table or the single rate-limit/cause-fixed retry.
-   Confirm the review's
-   `commit.oid == headRefOid` before trusting it.
+   Confirm the verdict is current for the head
+   (see [SHA check](#sha-check) below).
 6. **Budget and escalation.** See the request budget above: one `full review` per
    PR, one `review` retry per head SHA. A second rate-limit or pause on the same
    head SHA escalates to the maintainer.
@@ -216,7 +216,8 @@ one check run per head, so triggers are inferred from comments:
    cycles per head SHA; a further re-review request on that head escalates.
 3. Request CodeRabbit on the current head after the capacity check
    (`full review` first pass / rebase / force-push / large diff; `review` for
-   small fix push). Confirm `commit.oid == headRefOid`.
+   small fix push). Confirm the verdict is current for the head
+   ([SHA check](#sha-check)).
 4. Triage CodeRabbit. Every round that fixes findings requires one CodeRabbit
    request after all fixes are pushed. Check every new Qodo head for an automatic
    re-review; if one is unpublished, use the same bounded wait before step 3. A
@@ -422,10 +423,14 @@ query($owner:String!,$repo:String!,$pr:Int!){
 `latestReviews` returns the latest review per author, so a current bot verdict
 cannot be pushed out of the window by later reviews from someone else.
 
-**SHA check.** A CodeRabbit thread or verdict is current only when its
-`commit.oid` equals `headRefOid`. A different `commit.oid` (or an
-`originalCommit.oid` behind the head) is stale and is not clean. Qodo's open-PR
-review is recorded at its own commit and is not a current-head verdict.
+**SHA check.** A CodeRabbit review thread is current only when its
+`commit.oid` equals `headRefOid`. A review verdict is current in three cases:
+its review object sits on the head; its review object sits on an ancestor and
+the head's own CodeRabbit check is a real `success`; or no review object exists
+but a real `success` check from the `coderabbitai` app on the head has zero
+unresolved threads. Any other `commit.oid` (or an `originalCommit.oid` behind
+the head) is stale and is not clean. Qodo's open-PR review is recorded at its
+own commit and is not a current-head verdict.
 Re-request CodeRabbit on the new head; never post a Qodo trigger in the
 automatic setup.
 

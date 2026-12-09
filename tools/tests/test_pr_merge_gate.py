@@ -236,6 +236,91 @@ def test_coderabbit_review_on_an_ancestor_passes_with_a_clean_head_check():
     ) == []
 
 
+def test_coderabbit_clean_check_without_review_object_passes():
+    # CodeRabbit can finish clean without publishing a review object; a real
+    # SUCCESS check from its app plus zero unresolved threads is a verdict.
+    head = "a" * 40
+    assert gate.evaluate(
+        [CR_CLEAN], BODY_CLEAN, head_sha=head, ledger_head=head, unresolved_threads=0
+    ) == []
+
+
+def test_coderabbit_clean_check_without_review_object_blocks_on_unresolved():
+    head = "a" * 40
+    problems = gate.evaluate(
+        [CR_CLEAN], BODY_CLEAN, head_sha=head, ledger_head=head, unresolved_threads=1
+    )
+    assert any("no CodeRabbit review found" in p for p in problems)
+
+
+def test_coderabbit_clean_check_without_review_object_blocks_unknown_threads():
+    # unresolved_threads None (e.g. offline) cannot prove clean: fail closed.
+    head = "a" * 40
+    problems = gate.evaluate([CR_CLEAN], BODY_CLEAN, head_sha=head, ledger_head=head)
+    assert any("no CodeRabbit review found" in p for p in problems)
+
+
+def test_coderabbit_noop_check_without_review_object_blocks():
+    head = "a" * 40
+    problems = gate.evaluate(
+        [CR_CLEAN | {"output": {"title": "Review limit reached"}}],
+        BODY_CLEAN, head_sha=head, ledger_head=head, unresolved_threads=0,
+    )
+    assert any("no-op or rate-limit" in p for p in problems)
+    assert any("no CodeRabbit review found" in p for p in problems)
+
+
+def test_coderabbit_clean_and_skipped_runs_still_block():
+    # A clean run must not mask a separate non-clean CodeRabbit identity.
+    head = "a" * 40
+    problems = gate.evaluate(
+        [CR_CLEAN, run("CodeRabbit Review", "skipped")],
+        BODY_CLEAN, head_sha=head, ledger_head=head, unresolved_threads=0,
+    )
+    assert any("not clean" in p for p in problems)
+
+
+def test_coderabbit_non_review_check_does_not_clear():
+    # Only the review check named `CodeRabbit` proves a review ran; a passing
+    # pre-merge check from the same app must not satisfy the fallback.
+    head = "a" * 40
+    problems = gate.evaluate(
+        [run("CodeRabbit Pre-Merge Checks", "success")],
+        BODY_CLEAN, head_sha=head, ledger_head=head, unresolved_threads=0,
+    )
+    assert any("no CodeRabbit review found" in p for p in problems)
+
+
+def test_coderabbit_check_from_another_pr_does_not_clear():
+    # A commit-scoped check not bound to this PR (number + base) fails closed.
+    head = "a" * 40
+    problems = gate.evaluate(
+        [CR_CLEAN | {"_pr_bound": False}],
+        BODY_CLEAN, head_sha=head, ledger_head=head, unresolved_threads=0,
+    )
+    assert any("no CodeRabbit review found" in p for p in problems)
+
+
+def test_bind_runs_to_pr_prefers_numbers_then_details_url():
+    link = "https://app.coderabbit.ai/change-stack/iap/pstack-hermes/pull/348"
+    runs = [
+        {"name": "CodeRabbit", "pull_requests": [{"number": 348}], "details_url": ""},
+        {"name": "CodeRabbit", "pull_requests": [{"number": 349}], "details_url": ""},
+        {"name": "CodeRabbit", "pull_requests": [], "details_url": link},
+        # ambiguous association (this PR plus another) fails even with a link
+        {"name": "CodeRabbit", "pull_requests": [{"number": 348}, {"number": 350}],
+         "details_url": link},
+    ]
+    gate._bind_runs_to_pr(runs, 348)
+    assert [r["_pr_bound"] for r in runs] == [True, False, True, False]
+
+
+def test_bind_runs_to_pr_empty_without_link_fails_closed():
+    runs = [{"name": "CodeRabbit", "pull_requests": []}]
+    gate._bind_runs_to_pr(runs, 348)
+    assert runs[0]["_pr_bound"] is False
+
+
 def test_coderabbit_noop_check_blocks_but_quoted_phrase_does_not():
     head = "a" * 40
     review = {"commit_id": head, "body": "summary"}
