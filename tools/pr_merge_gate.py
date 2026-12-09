@@ -64,7 +64,7 @@ QODO_COMMIT_RE = re.compile(r"github\.com/[^/\s]+/[^/\s]+/commit/([0-9a-f]{40})"
 # `resolve`, `rate limit`, `resume` and `approve` are commands too, but they are
 # not review requests.
 CODERABBIT_TRIGGER_RE = re.compile(
-    r"^@coderabbit(?:ai)?\s+(full\s+)?review(?:\s+--[a-z][\w-]*(?:=\S+|\s+\S+)?)*\s*$",
+    r"^@coderabbit(?:ai)?\s+(full\s+)?review(?:\s+--[\w-]+(?:=\S+)?)*\s*$",
     re.IGNORECASE,
 )
 NOOP_CHECK_MARKERS = (

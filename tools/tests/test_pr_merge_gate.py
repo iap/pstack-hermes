@@ -487,12 +487,18 @@ def test_trigger_times_ignores_quotes_and_accepts_both_handles():
         _comment("iap", "> @coderabbitai review"),  # block quote
         _comment("iap", "please run @coderabbitai review"),  # prose
         _comment("iap", "@coderabbit review"),  # short handle
-        _comment("iap", "@coderabbitai full review --profile chill"),  # flags
+        _comment("iap", "@coderabbitai full review --profile=chill"),  # flags
     ]
     assert gate._trigger_times(comments) == [
         ("2026-01-01T00:00:00Z", False),
         ("2026-01-01T00:00:00Z", True),
     ]
+
+
+def test_trigger_regex_is_not_catastrophic():
+    # A long flag run with trailing junk must not backtrack exponentially.
+    body = "@coderabbitai review" + " --a" * 40 + " !"
+    assert gate._trigger_times([_comment("iap", body)]) == []
 
 
 def test_rate_limited_full_review_retry_is_not_counted():
