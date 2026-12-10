@@ -81,7 +81,7 @@ Stop spawning when the remaining work is one file or one command.
   - If `git config --get-all remote.<remote>.url` lists more than one URL,
     worktrees share the remote name with different URLs, so that fetch could
     overwrite their tracking ref: instead fetch into an isolated ref
-    (`git fetch --no-tags <url> +refs/heads/<branch>:refs/pr-heads/<branch>`) and set
+    (`git fetch --no-tags --no-prune --no-prune-tags <url> +refs/heads/<branch>:refs/pr-heads/<branch>`) and set
     `<pr-ref>=refs/pr-heads/<branch>`, or stop and report.
   - Re-check `git worktree list` immediately before updating: another session can
     claim the branch during the fetch, and moving a checked-out branch would
