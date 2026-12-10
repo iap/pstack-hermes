@@ -56,7 +56,10 @@ const AUTOMATION_TOKENS = [
 ] as const;
 const isReviewBotCheck = (check: T.Check): boolean =>
   AUTOMATION_TOKENS.some((token) => check.name.toLowerCase().includes(token));
-const skippedReviewBot = (row: T.PrSnapshot): boolean => {
+const skippedReviewBot = (
+  row: T.PrSnapshot,
+  coderabbitOptional = false
+): boolean => {
   if (row.kind !== "open") return false;
   const byName = new Map<string, T.Check[]>();
   for (const check of row.ci.all) {
@@ -64,8 +67,12 @@ const skippedReviewBot = (row: T.PrSnapshot): boolean => {
   }
   return [...byName.values()].some((group) => {
     const bot = group.find(isReviewBotCheck);
+    if (
+      bot === undefined ||
+      (coderabbitOptional && bot.name.toLowerCase().includes("coderabbit"))
+    )
+      return false;
     return (
-      bot !== undefined &&
       group.some((check) => check.kind === "skipped") &&
       !group.some(
         (check) =>
@@ -196,11 +203,13 @@ const ciBlocker = (row: T.PrSnapshot): T.MergeBlocker | null => {
 };
 function gateReason(
   row: T.PrSnapshot,
-  allowDraft: boolean
+  allowDraft: boolean,
+  coderabbitOptional = false
 ): T.MergeGateReason | null {
   if (row.kind === "merged") return null;
   if (row.kind === "closed") return "closed-without-merge";
-  if (skippedReviewBot(row)) return "review-automation-skipped";
+  if (skippedReviewBot(row, coderabbitOptional))
+    return "review-automation-skipped";
   if (row.facts.isDraft && !allowDraft) return "draft-pr";
   return row.facts.reviewDecision === "CHANGES_REQUESTED"
     ? "changes-requested"
@@ -208,9 +217,10 @@ function gateReason(
 }
 function gateBlocker(
   row: T.PrSnapshot,
-  allowDraft: boolean
+  allowDraft: boolean,
+  coderabbitOptional = false
 ): T.MergeBlocker | null {
-  const reason = gateReason(row, allowDraft);
+  const reason = gateReason(row, allowDraft, coderabbitOptional);
   return reason === null ||
     (reason === "draft-pr" &&
       row.kind === "open" &&
@@ -220,7 +230,8 @@ function gateBlocker(
 }
 function readyContribution(
   row: T.PrSnapshot,
-  allowDraft: boolean
+  allowDraft: boolean,
+  coderabbitOptional = false
 ): T.ReadyPr | T.MergedPr | null {
   if (row.kind === "merged")
     return {
@@ -233,7 +244,7 @@ function readyContribution(
     row.ci.kind !== "ci-clean" ||
     row.threads.length !== 0 ||
     conflictBlocker(row) !== null ||
-    gateReason(row, allowDraft) !== null
+    gateReason(row, allowDraft, coderabbitOptional) !== null
   )
     return null;
   const reviewDecision = row.facts.reviewDecision;
@@ -264,18 +275,19 @@ function waitReason(row: T.PrSnapshot): T.PrWaitReason | null {
 }
 export function classifyPr(
   row: T.PrSnapshot,
-  allowDraft = false
+  allowDraft = false,
+  coderabbitOptional = false
 ): T.PrDecision {
   for (const blocker of [
     conflictBlocker(row),
     threadBlocker(row),
     ciBlocker(row),
-    gateBlocker(row, allowDraft),
+    gateBlocker(row, allowDraft, coderabbitOptional),
   ])
     if (blocker !== null) return { kind: "blocker", blocker };
   const reason = waitReason(row);
   if (reason) return { kind: "waiting", frontier: row.context, reason };
-  const ready = readyContribution(row, allowDraft);
+  const ready = readyContribution(row, allowDraft, coderabbitOptional);
   if (ready === null) throw new Error("snapshot has no classified decision");
   return ready.kind === "merged-pr"
     ? { kind: "merged", pr: ready }
@@ -283,7 +295,8 @@ export function classifyPr(
 }
 export function selectTierMajorStackDecision(
   rows: T.NonEmpty<T.PrSnapshot>,
-  allowDraft = false
+  allowDraft = false,
+  coderabbitOptional = false
 ): T.StackDecision {
   for (const tier of [conflictBlocker, threadBlocker, ciBlocker])
     for (const row of rows) {
@@ -300,7 +313,7 @@ export function selectTierMajorStackDecision(
   }
   const prs = nonEmpty(
     rows
-      .map((row) => readyContribution(row, allowDraft))
+      .map((row) => readyContribution(row, allowDraft, coderabbitOptional))
       .filter((row): row is T.ReadyPr | T.MergedPr => row !== null)
   );
   if (prs === null || prs.length !== rows.length)
@@ -503,8 +516,16 @@ export async function runSimple(args: {
       );
     const decision =
       args.mode === "single"
-        ? classifyPr(complete[0], args.options.allowDraft)
-        : selectTierMajorStackDecision(complete, args.options.allowDraft);
+        ? classifyPr(
+            complete[0],
+            args.options.allowDraft,
+            args.options.coderabbitOptional
+          )
+        : selectTierMajorStackDecision(
+            complete,
+            args.options.allowDraft,
+            args.options.coderabbitOptional
+          );
     if (decision.kind === "blocker")
       return {
         kind: "terminal",
@@ -707,7 +728,11 @@ export function evaluateQueue(
   }
   const rows = nonEmpty(active);
   if (rows === null) throw new Error("active queue cannot be empty");
-  const decision = selectTierMajorStackDecision(rows, options.allowDraft);
+  const decision = selectTierMajorStackDecision(
+    rows,
+    options.allowDraft,
+    options.coderabbitOptional
+  );
   if (decision.kind === "blocker")
     return { kind: "blocker", state, blocker: decision.blocker };
   const frontier = rows[0].context;

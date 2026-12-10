@@ -33,9 +33,8 @@ BODY_CLEAN = """# Pull request
 
 ## Bot review (gate)
 - [x] Qodo [bot] findings triaged (fixed or answered with evidence) on this head
-- [x] CodeRabbit approval recorded (automatic approvals; owner-optional review)
+- [x] CodeRabbit feedback triaged when a review ran (owner-optional)
 - [x] All Bot 1 + Bot 2 review threads resolved
-- [x] No `skipping` / `pending` CodeRabbit check
 - [x] Round ledger comment updated
 """
 
@@ -79,7 +78,7 @@ def test_failed_check_blocks():
 
 
 def test_unchecked_bot_box_blocks():
-    body = BODY_CLEAN.replace("- [x] CodeRabbit approval", "- [ ] CodeRabbit approval")
+    body = BODY_CLEAN.replace("- [x] CodeRabbit feedback triaged", "- [ ] CodeRabbit feedback triaged")
     problems = gate.evaluate([CR_CLEAN], body)
     assert any("bot-review box unchecked" in p for p in problems)
 
@@ -200,7 +199,7 @@ def test_unresolved_threads_block_when_reported():
 def test_ledger_head_mismatch_blocks_and_match_passes():
     head = "a" * 40
     assert gate.evaluate(
-        [CR_CLEAN], BODY_CLEAN, ledger_head=head, head_sha=head
+        [CR_CLEAN], BODY_CLEAN, ledger_head=head, head_sha=head, qodo_commit=head
     ) == []
     problems = gate.evaluate(
         [CR_CLEAN], BODY_CLEAN, ledger_head="b" * 40, head_sha=head
@@ -243,7 +242,7 @@ def test_fork_pr_ignores_ledger_but_checks_qodo_head():
     # Ledger mismatch is not checked for forks ...
     assert gate.evaluate(
         [CR_CLEAN], BODY_CLEAN, head_sha=head, ledger_required=False,
-        ledger_head="b" * 40,
+        ledger_head="b" * 40, qodo_commit=head,
     ) == []
     # ... but Qodo coverage of the current head still is.
     problems = gate.evaluate(
@@ -424,3 +423,24 @@ def test_reviewed_head_uses_footer_not_first_link():
     # Only the footer names the reviewed head; the earlier mention does not.
     assert gate._reviewed_head_of(comments[0]["body"]) == b
     assert gate._latest_qodo_commit(comments) == b
+
+
+def test_absent_qodo_coverage_blocks_without_waiver():
+    head = "a" * 40
+    problems = gate.evaluate(
+        [CR_CLEAN], BODY_CLEAN, head_sha=head, ledger_head=head,
+    )
+    assert any("Qodo review is on none" in p for p in problems)
+    # A head-specific waiver (ledger timeout or fork override) passes.
+    assert gate.evaluate(
+        [CR_CLEAN], BODY_CLEAN, head_sha=head, ledger_head=head, qodo_no_review=True,
+    ) == []
+
+
+def test_legacy_template_body_still_attests():
+    legacy = BODY_CLEAN.replace(
+        "- [x] CodeRabbit feedback triaged when a review ran (owner-optional)",
+        "- [x] CodeRabbit requested (`@coderabbitai full review` / `review`) and clean on this head\n"
+        "- [x] No `skipping` / `pending` CodeRabbit check",
+    )
+    assert gate.evaluate([CR_CLEAN], legacy) == []

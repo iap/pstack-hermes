@@ -62,27 +62,25 @@ contributor-facing short form and must stay consistent with this file.
 
 ## Bot-authored PRs (dependabot)
 
-CodeRabbit skips PRs authored by a bot without an assigned review seat: its
-"Review skipped" note asks an org admin to assign a seat to the bot. Until a
-seat is assigned, re-requests and cooldowns cannot change that - do not spend
-review cycles retrying. The merge gate still applies: a `skipping` CodeRabbit
-check is never clean, and there is no waiver for bot PRs. After an org admin
-assigns the bot a seat, a fresh review request is allowed. Otherwise the
-remedy is to land the identical change in an ordinary (human-authored) PR from
-a normal branch, run the full gate on it, then close the bot PR as superseded
-with a pointer to the new PR.
+CodeRabbit reviews are owner-optional, so a bot-authored PR needs no
+CodeRabbit review seat to merge: Bot 1 (Qodo) + CI + the unresolved-threads
+check carry it, exactly like a human PR with no requested review. Do not
+spend review cycles on unseated bot authors; assign a seat only if the
+CODEOWNER wants a CodeRabbit review on bot PRs.
 
 Observed on #210/#211 (Nov 2026), superseded by #235.
 
 ## Gate (merge requires ALL)
 
-- CodeRabbit clean on the **current head** (`commit.oid == headRefOid` when a review object exists; a clean `success` check from the `coderabbitai` app with zero unresolved threads counts when it does not).
-- Every Qodo finding fixed or answered (with evidence).
+- Every finding from either bot fixed or answered (with evidence). When an
+  owner-requested CodeRabbit review ran, its findings drain like Qodo's;
+  automatic approval is recorded separately and never substitutes for this.
 - Every review thread resolved.
-- CI green + local gates pass.
-- CodeRabbit check is **not** `skipping` and not `pending`.
+- CI green + local gates pass. No check pending or failed.
 
-Green CI alone is insufficient. `skipping` = no verdict (not clean). `neutral` = not clean. `pending` = not clean.
+Green CI alone is insufficient. A `skipping` CodeRabbit check means no
+review was requested (owner-optional) and never blocks by itself; `pending`
+and `failed` checks always block.
 
 One merge gate: ALL findings from both bots resolved - Bot 1 threads closed
 via their own triggers, Bot 2 threads (when an owner-requested review ran)
@@ -298,8 +296,10 @@ evidence. Common failure modes:
    comment. Keep evidence in the thread only; delete/retract the standalone one.
 2. **Untagged reply** - reply posted without `@qodo`/`@coderabbitai resolve`;
    bot never acted; thread still open. Fix by re-posting the trigger correctly.
-3. **Stale verdict** - bot's reviewed commit != `headRefOid`; re-request on
-   the current head.
+3. **Stale verdict** - bot's reviewed commit != `headRefOid`; a stale
+   verdict cannot certify the new head, but its findings still need triage
+   and resolution. A fresh CodeRabbit review requires a new CODEOWNER
+   request; never re-request routinely.
 4. **Outdated but unresolved** - thread marked outdated; resolve via the button
    (above) so it stops blocking the gate.
 
@@ -397,8 +397,13 @@ when one ran, confirm its verdict is current for the head before trusting
 it, and never re-request one on a new head unless the CODEOWNER asks again.
 Qodo's open-PR review is recorded at its own commit and is not a
 current-head verdict. Never post a Qodo trigger in the automatic setup.
-Re-request CodeRabbit on the new head; never post a Qodo trigger in the
-automatic setup.
+To verify an owner-requested review that posted only a check run (no new
+review object): confirm the `coderabbit` check from the `coderabbitai` app
+on this PR and head concluded `success` and is not a no-op or rate-limit
+response (Tooling check-runs query below), and that no review threads
+remain unresolved. Neither an old review object nor a standalone pre-merge
+check proves current coverage, and when no review was requested no
+fallback verdict is needed.
 
 Reply in the same thread:
 

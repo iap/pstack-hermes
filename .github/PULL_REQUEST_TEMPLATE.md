@@ -65,9 +65,8 @@ exact-command exception; no per-PR attribution checkbox.
 <!-- Qodo runs automatically on open/reopen/ready. CodeRabbit approvals are automatic; reviews run only on CODEOWNER request.
      See docs/agent/bot-reviews.md and CONTRIBUTING.md "Bot review gate". -->
 - [ ] Qodo [bot] findings triaged (fixed or answered with evidence) on this head
-- [ ] CodeRabbit approval recorded (automatic approvals; a review runs only on CODEOWNER request - see bot-reviews.md "SHA check")
+- [ ] CodeRabbit feedback triaged when a review ran (owner-optional; automatic approval needs no attestation)
 - [ ] All Bot 1 + Bot 2 review threads resolved (per-bot triggers fired; cross-repo-conflict dismissals closed by maintainer resolution; `@coderabbitai resolve` as a whole comment after every CodeRabbit finding is fixed/answered)
-- [ ] No `skipping` / `pending` CodeRabbit check
 - [ ] Round ledger comment updated (round, head SHA, bot, open findings, action, status)
 <!-- Before merge, every review thread must be resolved. Agents must not resolve
      threads themselves (maintainer or bot resolves). Outdated threads are still

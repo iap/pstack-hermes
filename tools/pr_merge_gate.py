@@ -73,11 +73,17 @@ CHECKED_RE = re.compile(r"^\s*[-*]\s*\[[xX]\]\s*(.+?)\s*$", re.MULTILINE)
 # Every attestation the template asks for, keyed by a distinctive fragment.
 # Deleting a box must fail the gate, so presence is checked separately from
 # whether the box is ticked.
-REQUIRED_BOXES = {
+REQUIRED_BOXES: dict[str, str | tuple[str, ...]] = {
     "Qodo findings triaged": "qodo [bot] findings triaged",
-    "CodeRabbit approval recorded": "coderabbit approval",
+    # One CodeRabbit attestation. The legacy needles keep PRs opened from the
+    # previous template valid during the rollout; they attest triage, never
+    # approval - live checks carry the truth either way.
+    "CodeRabbit feedback triaged": (
+        "coderabbit feedback triaged",
+        "coderabbit requested",
+        "coderabbit approval",
+    ),
     "all Bot 1 + Bot 2 threads resolved": "review threads resolved",
-    "no skipping/pending CodeRabbit check": "no `skipping` / `pending` coderabbit check",
     "round ledger updated": "round ledger comment updated",
 }
 
@@ -242,9 +248,10 @@ def evaluate(
                 )
 
     if head_sha is not None:
-        if qodo_commit and qodo_commit != head_sha and not qodo_no_review:
+        if qodo_commit != head_sha and not qodo_no_review:
+            named = qodo_commit[:8] if qodo_commit else "none"
             problems.append(
-                f"Qodo review is on {qodo_commit[:8]} != head {head_sha[:8]}; "
+                f"Qodo review is on {named} != head {head_sha[:8]}; "
                 "wait for its re-review, record `Qodo: no review on <head>` "
                 "(same-repo), or pass --allow-no-qodo-review (fork)"
             )
@@ -259,9 +266,10 @@ def evaluate(
         checked_text = [box.casefold() for box in checked]
         unchecked_text = [box.casefold() for box in unchecked]
         for label, needle in REQUIRED_BOXES.items():
-            if any(needle in box for box in checked_text):
+            needles = (needle,) if isinstance(needle, str) else needle
+            if any(n in box for n in needles for box in checked_text):
                 continue
-            if not any(needle in box for box in unchecked_text):
+            if not any(n in box for n in needles for box in unchecked_text):
                 problems.append(f"bot-review attestation missing: {label}")
         for box in unchecked:
             problems.append(f"bot-review box unchecked: {box}")

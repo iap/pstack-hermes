@@ -48,6 +48,7 @@ describe("parseArgs", () => {
         timeout: 0,
         maxQueryErrors: 5,
         allowDraft: false,
+        coderabbitOptional: false,
       },
     });
   });
@@ -79,6 +80,7 @@ describe("parseArgs", () => {
       timeout: 0,
       maxQueryErrors: 3,
       allowDraft: true,
+      coderabbitOptional: false,
     });
     expect(parsed.pretty).toBe(true);
   });

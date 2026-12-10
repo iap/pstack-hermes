@@ -283,7 +283,7 @@ adaptation ledgers in `docs/`.
 3. When CodeRabbit has reviewed (owner-requested) or Qodo re-reviews a fix head, reply in-thread to all findings with evidence (fix or justify). Continue until CodeRabbit's CI flow/check completes successfully. The maintainer or bot resolves the threads.
 4. **Merge only when every finding from either bot is triaged** (fixed or answered with evidence; late Qodo findings on the same head drain in the closure round; CodeRabbit reviews are owner-optional and an approval never replaces this gate), every review thread is resolved, and CI + local gates pass. Green CI alone is insufficient. Treat "skipping"/"neutral"/"pending" as not clean.
 5. Reply to findings with comments explaining what/why (not just resolving). Cross-check for false positives before applying fixes.
-6. **Bot-authored PRs** (e.g. dependabot) cannot get a CodeRabbit verdict without a bot review seat; the check stays `skipping`. Do not waive the gate, and do not retry while the seat is missing: either have an org admin assign the bot a seat and request a fresh review, or land the identical change in an ordinary PR, pass the full gate, and close the bot PR as superseded. See `docs/agent/bot-reviews.md`.
+6. **Bot-authored PRs** (e.g. dependabot) need no CodeRabbit review seat: reviews are owner-optional, so Bot 1 (Qodo) + CI carry them like any PR with no requested review. Assign a seat only if the CODEOWNER wants CodeRabbit reviews on bot PRs. See `docs/agent/bot-reviews.md`.
 
 Qodo config: optional repo-level Qodo/PR-Agent config may live at `.pr_agent.toml` or `.qodo/pr-agent.toml`; this repo ships none. If added, keep it to a one-line pointer here and in `AGENTS.md`. See `docs/agent/bot-reviews.md`.
 

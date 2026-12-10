@@ -291,6 +291,22 @@ it("blocks READY when a review-bot check is skipped", async () => {
   });
 });
 
+it("reports READY when CodeRabbit is optional and its check skipped", async () => {
+  const snapshot = await readSnapshot({
+    reader: fakeReader({
+      fastPath: {
+        kind: "checks",
+        checks: [passingCheck("ci"), skippedCheck("CodeRabbit")],
+      },
+    }),
+    context: context(14),
+    pendingHistory: "include",
+    allowDraft: false,
+  });
+
+  expect(classifyPr(snapshot, false, true)).toMatchObject({ kind: "ready" });
+});
+
 it("still reports READY when an unrelated check is skipped", async () => {
   const snapshot = await readSnapshot({
     reader: fakeReader({
