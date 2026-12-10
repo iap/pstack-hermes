@@ -791,7 +791,6 @@ def test_walkthrough_does_not_double_count():
 
 
 def test_head_push_time_from_events():
-    created = "2026-01-01T01:00:00Z"
     force = [
         {"event": "head_ref_force_pushed", "commit_id": "b" * 40,
          "created_at": "2026-01-01T02:00:00Z"},
@@ -802,16 +801,13 @@ def test_head_push_time_from_events():
         {"event": "commented", "created_at": "2026-01-01T01:30:00Z"},
     ]
     # Latest force-push naming this SHA is when it became the head.
-    assert gate._head_push_time(force, "a" * 40, created, 5) == "2026-01-01T04:00:00Z"
-    # A synchronize-shaped record must not be trusted: the REST feed has none.
+    assert gate._head_push_time(force, "a" * 40) == "2026-01-01T04:00:00Z"
+    # Ordinary pushes publish no record: unknown, stamps nothing. A
+    # synchronize-shaped record must not be trusted either (the REST feed
+    # has none), and a retargeted single-commit list proves no opening head.
+    assert gate._head_push_time([], "a" * 40) is None
     sync_only = [
         {"event": "synchronize", "commit_id": "a" * 40, "created_at": "2026-01-01T03:00:00Z"}
     ]
-    assert gate._head_push_time(sync_only, "a" * 40, created, 5) is None
-    # Single-commit PR, no force-push events: initial head at PR creation.
-    assert gate._head_push_time([], "a" * 40, created, 1) == created
-    assert gate._head_push_time(sync_only, "a" * 40, created, 1) == created
-    # Any force-push history, or a multi-commit PR: association unproven.
-    assert gate._head_push_time(force, "c" * 40, created, 1) is None
-    assert gate._head_push_time([], "a" * 40, created, 5) is None
-    assert gate._head_push_time([], "a" * 40, created, None) is None
+    assert gate._head_push_time(sync_only, "a" * 40) is None
+    assert gate._head_push_time(force, "c" * 40) is None

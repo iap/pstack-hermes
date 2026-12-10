@@ -309,36 +309,29 @@ def _head_qodo_time(comments: list[dict], head_sha: str) -> str | None:
     return min(times) if times else None
 
 
-def _head_push_time(
-    events: list[dict], head_sha: str, pr_created_at: str, commit_count: int | None
-) -> str | None:
+def _head_push_time(events: list[dict], head_sha: str) -> str | None:
     """When this exact SHA became the PR head, from GitHub's own records.
 
-    The REST issue-events feed has no `synchronize` records (verified on
-    #347/#356: normal pushes emit nothing there), so the only head-update
-    evidence available is `head_ref_force_pushed` events, which carry the
-    new commit's SHA and timestamp. The latest such event naming this SHA
-    is when it became the head. PR creation counts as the push time only
-    with independent evidence the head never changed: a single-commit PR
-    with no force-push events. Anything else is unknown - the committer
-    date is not proof (a commit created locally before an older head's
-    legitimate request would misattribute it), and unknown stamps nothing.
+    The REST issue-events feed has no `synchronize` records and no
+    opening-head record (verified on #347/#356), and the current commit
+    list describes the diff against the current base, not head history -
+    a retargeted PR can show one commit that was not the opening head.
+    The only head-update evidence the feed publishes is
+    `head_ref_force_pushed`, which carries the new commit's SHA and
+    timestamp: the latest such event naming this SHA is when it became
+    the head. Ordinary pushes publish no record, so their push time is
+    unknown and stamps no prematurity (the coverage gate still applies);
+    the committer date is never proof.
     """
     force_times = []
-    any_force = False
     for event in events:
         if event.get("event") != "head_ref_force_pushed":
             continue
-        any_force = True
         if str(event.get("commit_id") or "") == head_sha:
             when = str(event.get("created_at") or "")
             if when:
                 force_times.append(when)
-    if force_times:
-        return max(force_times)
-    if commit_count == 1 and not any_force:
-        return pr_created_at or None
-    return None
+    return max(force_times) if force_times else None
 
 
 def _premature_trigger(
@@ -821,13 +814,7 @@ def fetch(
             events_obj if isinstance(events_obj, list) else [events_obj]  # type: ignore[assignment]
         )
         events = [e for page in event_pages for e in (page or [])]
-        commits_obj = gh_json(
-            ["gh", "api", f"repos/{repo}/pulls/{pr}/commits?per_page=100"]
-        )
-        commit_count = len(commits_obj) if isinstance(commits_obj, list) else None
-        push_time = _head_push_time(
-            events, sha, str(pull_obj.get("created_at") or ""), commit_count
-        )
+        push_time = _head_push_time(events, sha)
     except Exception:
         push_time = None
     coderabbit_trigger_out_of_order = _premature_trigger(
