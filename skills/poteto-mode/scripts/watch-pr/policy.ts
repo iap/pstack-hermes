@@ -69,7 +69,9 @@ const skippedReviewBot = (
     const bot = group.find(isReviewBotCheck);
     if (
       bot === undefined ||
-      (coderabbitOptional && bot.name.toLowerCase().includes("coderabbit"))
+      // Exact-name exemption only: a lookalike check merely containing
+      // "coderabbit" in its name must not clear the watcher.
+      (coderabbitOptional && bot.name.trim().toLowerCase() === "coderabbit")
     )
       return false;
     return (

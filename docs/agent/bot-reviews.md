@@ -85,10 +85,11 @@ and `failed` checks always block.
 Stale changes-requested verdicts: the machine gate does not read review
 decisions, so a superseded `CHANGES_REQUESTED` from an earlier round does not
 block `pr_merge_gate.py` — but GitHub branch rules and watch-pr still see it.
-When findings are fixed and threads resolved, ask the CODEOWNER to dismiss the
-stale review (or approve) rather than re-requesting a routine review; record
-the dismissal in the ledger. Under approval-only, fixes are not re-reviewed
-unless the owner asks again.
+When findings are fixed and threads resolved, ask the CODEOWNER to dismiss
+*that specific review* (an approval from someone else does not supersede
+another reviewer's blocking verdict) rather than re-requesting a routine
+review; record the dismissal in the ledger. Under approval-only, fixes are
+not re-reviewed unless the owner asks again.
 
 One merge gate: ALL findings from both bots resolved - Bot 1 threads closed
 via their own triggers, Bot 2 threads (when an owner-requested review ran)

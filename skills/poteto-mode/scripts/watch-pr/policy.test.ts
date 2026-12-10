@@ -338,6 +338,25 @@ it("reports READY when CodeRabbit is optional and its check skipped", async () =
   expect(classifyPr(snapshot, false, true)).toMatchObject({ kind: "ready" });
 });
 
+it("still blocks on a lookalike skipped check despite --coderabbit-optional", async () => {
+  const snapshot = await readSnapshot({
+    reader: fakeReader({
+      fastPath: {
+        kind: "checks",
+        checks: [passingCheck("ci"), skippedCheck("FakeCodeRabbit")],
+      },
+    }),
+    context: context(15),
+    pendingHistory: "include",
+    allowDraft: false,
+  });
+
+  expect(classifyPr(snapshot, false, true)).toMatchObject({
+    kind: "blocker",
+    blocker: { kind: "merge-gate", reason: "review-automation-skipped" },
+  });
+});
+
 it("still reports READY when an unrelated check is skipped", async () => {
   const snapshot = await readSnapshot({
     reader: fakeReader({
