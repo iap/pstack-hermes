@@ -94,6 +94,33 @@ def _is_absolute_or_rooted(target: str) -> bool:
     return len(stripped) >= 2 and stripped[0].isalpha() and stripped[1] == ":"
 
 
+def _is_ignored_name(name: str) -> bool:
+    """True when *name* is generated scratch staging omits.
+
+    One matcher for candidate collection, traversal, the staged-content
+    walk, and the copy callback, so Windows case variants (NODE_MODULES)
+    are treated exactly like the copy excludes them. Exact on
+    case-sensitive filesystems, case-folded on Windows where the
+    filesystem itself folds case.
+    """
+    if sys.platform == "win32":
+        return name.lower() in _STAGE_IGNORE_NAMES_FOLDED
+    return name in STAGE_IGNORE_NAMES
+
+
+_STAGE_IGNORE_NAMES_FOLDED = frozenset(name.lower() for name in STAGE_IGNORE_NAMES)
+
+
+def _top_level_matches(name: str) -> bool:
+    """True when *name* is an allowlisted top-level entry under this fs's lookup."""
+    if sys.platform == "win32":
+        return name.lower() in _PACKAGE_TOP_LEVEL_FOLDED
+    return name in PACKAGE_TOP_LEVEL
+
+
+_PACKAGE_TOP_LEVEL_FOLDED = frozenset(name.lower() for name in PACKAGE_TOP_LEVEL)
+
+
 def _walk_is_staged(root: Path, start: Path, *raw_parts: str) -> bool:
     """True when every name a relative link walk enters is staged content.
 
@@ -125,7 +152,7 @@ def _walk_is_staged(root: Path, start: Path, *raw_parts: str) -> bool:
         elif part == ".":
             continue
         else:
-            if (not stack and part not in PACKAGE_TOP_LEVEL) or part in STAGE_IGNORE_NAMES:
+            if (not stack and not _top_level_matches(part)) or _is_ignored_name(part):
                 return False
             stack.append(part)
             walked = root.joinpath(*stack)
@@ -191,15 +218,25 @@ def _reject_directory_cycles(pkg: Path, entries: list[Path]) -> None:
         st = path.stat()
         return (st.st_dev, st.st_ino)
 
+    checked: set[tuple[int, int]] = set()
+
     def walk(directory: Path, active: frozenset) -> None:
+        # Enumerate the *resolved* directory, not the accumulated alias
+        # path: iterdir through a long alias chain can exceed the
+        # filesystem symlink-lookup limit and silently skip the closing
+        # edge of a ring. Identity (dev, ino) is resolved-location based,
+        # so ancestor detection is unaffected. Fully checked identities
+        # are memoized so alias fan-out cannot re-walk subtrees
+        # exponentially; only the active path counts as an ancestor, so
+        # acyclic sibling links (assets/shared -> ../skills) stay valid.
         try:
             children = sorted(directory.iterdir())
         except OSError:
             return
         for child in children:
-            if child.name in STAGE_IGNORE_NAMES:
+            if _is_ignored_name(child.name):
                 continue
-            if child.is_symlink():
+            if child.is_symlink() or child.is_dir():
                 if not child.is_dir():
                     continue
                 try:
@@ -211,23 +248,16 @@ def _reject_directory_cycles(pkg: Path, entries: list[Path]) -> None:
                         f"directory link {child} re-enters an enclosing directory; "
                         "refusing to stage a cyclic package tree"
                     )
-                walk(child, active | {target_id})
-            elif child.is_dir():
-                try:
-                    walk(child, active | {identity(child)})
-                except OSError:
+                if target_id in checked:
                     continue
+                walk(child.resolve(), active | {target_id})
+                checked.add(target_id)
 
-    root_identities = set()
-    for entry in entries:
-        if entry.is_dir() and not entry.is_symlink():
-            try:
-                root_identities.add(identity(entry))
-            except OSError:
-                continue
-    for entry in entries:
-        if entry.is_dir() and not entry.is_symlink():
-            walk(entry, frozenset(root_identities))
+    # Start at the package root and visit only its allowlisted children,
+    # top-level directory links included: assets -> . re-enters the root
+    # the walk started from, while assets -> skills/ok enters an
+    # unvisited directory and stays valid.
+    walk(pkg, frozenset({identity(pkg)}))
 
 
 def _reject_escaping_symlinks(pkg: Path, entries: list[Path]) -> None:
@@ -254,7 +284,7 @@ def _reject_escaping_symlinks(pkg: Path, entries: list[Path]) -> None:
             candidates.append(entry)
         if entry.is_dir() and not entry.is_symlink():
             for dirpath, dirnames, filenames in os.walk(entry):
-                dirnames[:] = [d for d in dirnames if d not in STAGE_IGNORE_NAMES]
+                dirnames[:] = [d for d in dirnames if not _is_ignored_name(d)]
                 for name in list(dirnames):
                     candidate = Path(dirpath) / name
                     if _is_junction(candidate):
@@ -263,7 +293,7 @@ def _reject_escaping_symlinks(pkg: Path, entries: list[Path]) -> None:
                             "replace it with real directories or a relative symlink"
                         )
                 for name in dirnames + filenames:
-                    if name in STAGE_IGNORE_NAMES:
+                    if _is_ignored_name(name):
                         # copytree omits ignored names wholesale; validating
                         # an ignored dangling link would let excluded
                         # scratch veto staging.
@@ -305,6 +335,18 @@ def _reject_escaping_symlinks(pkg: Path, entries: list[Path]) -> None:
             target = candidate.resolve()
         except RuntimeError as exc:
             raise ValueError(f"symlink {candidate} cannot be resolved ({exc}); refusing to stage") from exc
+        if not target.exists():
+            # Non-strict resolve() happily returns an in-package path for a
+            # dangling target; preserved unchanged it would stage as a
+            # broken link and doctor would validate a tree that differs
+            # from the source. Retained links must be followable. (Checked
+            # on the resolved target: Path.exists() on the link itself
+            # normalizes `..` before following on win32 and reports valid
+            # `../../` targets as missing.)
+            raise ValueError(
+                f"symlink {candidate} -> {raw} cannot be followed in the source tree; "
+                "refusing to stage a dangling link"
+            )
         if target != root and not target.is_relative_to(root):
             raise ValueError(
                 f"symlink {candidate} resolves outside the package ({target}); "
@@ -312,8 +354,8 @@ def _reject_escaping_symlinks(pkg: Path, entries: list[Path]) -> None:
             )
         parts = target.relative_to(root).parts
         if parts and (
-            parts[0] not in PACKAGE_TOP_LEVEL
-            or any(part in STAGE_IGNORE_NAMES for part in parts)
+            not _top_level_matches(parts[0])
+            or any(_is_ignored_name(part) for part in parts)
         ):
             raise ValueError(
                 f"symlink {candidate} resolves to {target}, which is not staged content; "

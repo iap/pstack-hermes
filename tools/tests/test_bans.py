@@ -294,7 +294,9 @@ def test_stage_package_copy_ignores_dangling_ignored_name_link(tmp_path):
     bans.stage_package_copy(pkg, dest)
 
     assert (dest / "skills" / "ok" / "SKILL.md").is_file()
-    assert not (dest / "skills" / "ok" / "node_modules").exists()
+    staged_link = dest / "skills" / "ok" / "node_modules"
+    assert not staged_link.exists()
+    assert not staged_link.is_symlink()
 
 
 def test_stage_package_copy_accepts_link_to_package_readme(tmp_path):
@@ -364,6 +366,39 @@ def test_stage_package_copy_rejects_ancestor_directory_link(tmp_path):
         bans.stage_package_copy(pkg, dest)
 
     assert not dest.exists()
+
+
+def test_stage_package_copy_rejects_dangling_symlink(tmp_path):
+    pkg = tmp_path / "pkg"
+    ok = pkg / "skills" / "ok"
+    ok.mkdir(parents=True)
+    (ok / "SKILL.md").write_text("x", encoding="utf-8")
+    (pkg / "plugin.json").write_text("{}", encoding="utf-8")
+    _symlink("missing.txt", ok / "alias.txt")
+    dest = tmp_path / "staged"
+
+    with pytest.raises(ValueError, match="cannot be followed"):
+        bans.stage_package_copy(pkg, dest)
+
+    assert not dest.exists()
+
+
+def test_stage_package_copy_accepts_acyclic_sibling_dir_link(tmp_path):
+    pkg = tmp_path / "pkg"
+    (pkg / "skills" / "ok").mkdir(parents=True)
+    (pkg / "skills" / "ok" / "SKILL.md").write_text("x", encoding="utf-8")
+    (pkg / "plugin.json").write_text("{}", encoding="utf-8")
+    assets = pkg / "assets"
+    assets.mkdir()
+    try:
+        (assets / "shared").symlink_to("../skills", target_is_directory=True)
+    except OSError:
+        pytest.skip("symlink creation not permitted on this host")
+    dest = tmp_path / "staged"
+
+    bans.stage_package_copy(pkg, dest)
+
+    assert (dest / "skills" / "ok" / "SKILL.md").is_file()
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="junctions are Windows-only")
