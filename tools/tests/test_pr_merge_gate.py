@@ -830,3 +830,42 @@ def test_reviewed_head_uses_footer_not_first_link():
     assert gate._head_qodo_time(comments, a) is None
     assert gate._head_qodo_time(comments, b) == "2026-01-01T01:00:00Z"
     assert gate._latest_qodo_commit(comments) == b
+
+
+def test_total_review_budget_counts_incrementals():
+    comments = [
+        _comment("iap", "@coderabbitai full review", "2026-01-01T01:00:00Z"),
+        _comment("coderabbitai[bot]", "Full review finished.", "2026-01-01T01:10:00Z"),
+        _comment("iap", "@coderabbitai review", "2026-01-01T02:00:00Z"),
+        _comment("coderabbitai[bot]", "Review finished.", "2026-01-01T02:10:00Z"),
+    ]
+    assert gate._count_reviews(gate._trigger_times(comments), comments) == (1, 2)
+    comments += [
+        _comment("iap", "@coderabbitai review", "2026-01-01T03:00:00Z"),
+        _comment("coderabbitai[bot]", "Review finished.", "2026-01-01T03:10:00Z"),
+    ]
+    full, total = gate._count_reviews(gate._trigger_times(comments), comments)
+    assert (full, total) == (1, 3)
+    problems = gate.evaluate(
+        [CR_CLEAN], BODY_CLEAN, coderabbit_full_reviews=full,
+        coderabbit_reviews_total=total,
+    )
+    assert any("reviews requested 3 times" in p for p in problems)
+    # The ledger-approved exception waives the total budget only.
+    assert gate.evaluate(
+        [CR_CLEAN], BODY_CLEAN, coderabbit_full_reviews=full,
+        coderabbit_reviews_total=total, extra_review_approved=True,
+    ) == []
+
+
+def test_ledger_extra_review_marker_is_head_specific_and_manual_only():
+    head = "a" * 40
+    body = (
+        "<!-- round-ledger -->\n<!-- round-ledger:auto:start -->\n"
+        "- Extra review approved on " + head + "\n<!-- round-ledger:auto:end -->\n"
+        "<!-- round-ledger:manual -->\n- Extra review approved on " + head + "\n"
+    )
+    assert gate._ledger_extra_review_approved(head, [_ledger_comment(body)])
+    assert not gate._ledger_extra_review_approved("b" * 40, [_ledger_comment(body)])
+    auto_only = body.replace("<!-- round-ledger:manual -->\n", "")
+    assert not gate._ledger_extra_review_approved(head, [_ledger_comment(auto_only)])

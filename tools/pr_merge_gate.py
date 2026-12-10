@@ -234,17 +234,19 @@ def _classify_bot_reply(body: str) -> str | None:
     return None
 
 
-def _count_full_reviews(triggers: list[tuple[str, bool]], comments: list[dict]) -> int:
-    """Full-review requests that consumed a slot.
+def _count_reviews(
+    triggers: list[tuple[str, bool]], comments: list[dict]
+) -> tuple[int, int]:
+    """(answered full reviews, answered reviews of either kind).
 
     Events are paired in time order over *all* review requests, full and
     incremental alike: a request opens a slot, a rate-limit reply closes
     the most recent open request without consuming it (a retry then opens a
     fresh slot), and an answered reply closes the most recent open request
-    and consumes it - incrementing the count only when that request was a
-    full review. An answer therefore cannot spend a full-review slot for an
-    incremental request, and a request that was never answered consumes no
-    slot at all.
+    and consumes it. An answer therefore cannot spend a full-review slot
+    for an incremental request, and a request that was never answered
+    consumes no slot at all. Both counts are returned so the two-trigger
+    budget (finding: extra reviews must not pass silently) is enforceable.
     """
     events: list[tuple[str, int, str, bool]] = []
     for when, is_full in triggers:
@@ -260,7 +262,8 @@ def _count_full_reviews(triggers: list[tuple[str, bool]], comments: list[dict]) 
         if kind is not None:
             events.append((when, 1, kind, False))
     events.sort(key=lambda e: (e[0], e[1]))
-    count = 0
+    full_count = 0
+    total_count = 0
     stack: list[bool] = []
     for _when, _order, kind, is_full in events:
         if kind == "trigger":
@@ -269,10 +272,16 @@ def _count_full_reviews(triggers: list[tuple[str, bool]], comments: list[dict]) 
             if stack:
                 stack.pop()
         else:  # answered
-            if stack and stack.pop():
-                count += 1
-    return count
+            if stack:
+                total_count += 1
+                if stack.pop():
+                    full_count += 1
+    return full_count, total_count
 
+
+def _count_full_reviews(triggers: list[tuple[str, bool]], comments: list[dict]) -> int:
+    """Answered full-review requests (see _count_reviews)."""
+    return _count_reviews(triggers, comments)[0]
 
 def _qodo_reviewed_head(comments: list[dict], head_sha: str) -> bool:
     """True when a Qodo code-review comment names the current head.
@@ -407,6 +416,8 @@ def evaluate(
     qodo_no_review: bool = False,
     ledger_required: bool = True,
     coderabbit_full_reviews: int | None = None,
+    coderabbit_reviews_total: int | None = None,
+    extra_review_approved: bool = False,
     coderabbit_trigger_out_of_order: bool = False,
     coderabbit_trigger_no_qodo: bool = False,
 ) -> list[str]:
@@ -533,6 +544,17 @@ def evaluate(
             f"CodeRabbit full review requested {coderabbit_full_reviews} times; "
             "the budget is one per PR"
         )
+    if (
+        coderabbit_reviews_total is not None
+        and coderabbit_reviews_total > 2
+        and not extra_review_approved
+    ):
+        problems.append(
+            f"CodeRabbit reviews requested {coderabbit_reviews_total} times; "
+            "the budget is two per PR (one full review, one incremental) - "
+            "record `Extra review approved on <head>` in the ledger for a "
+            "maintainer-authorized exception"
+        )
     if coderabbit_trigger_out_of_order and not qodo_no_review:
         problems.append(
             "Qodo findings on the current head not drained before the "
@@ -657,11 +679,8 @@ def _ledger_head(comments: list[dict]) -> str | None:
     return None
 
 
-def _ledger_no_qodo(head: str, comments: list[dict]) -> bool:
-    """True when the ledger's manual section records `Qodo: no review on <head>`."""
-    if not head:
-        return False
-    pattern = re.compile(rf"Qodo:\s*no review on\s*`?{re.escape(head)}`?", re.IGNORECASE)
+def _ledger_manual_matches(pattern: re.Pattern[str], comments: list[dict]) -> bool:
+    """True when the ledger comment's manual section matches `pattern`."""
     for comment in comments:
         author = str((comment.get("user") or {}).get("login") or "")
         body_text = str(comment.get("body") or "")
@@ -671,6 +690,29 @@ def _ledger_no_qodo(head: str, comments: list[dict]) -> bool:
         if marker and pattern.search(manual):
             return True
     return False
+
+
+def _ledger_no_qodo(head: str, comments: list[dict]) -> bool:
+    """True when the ledger's manual section records `Qodo: no review on <head>`."""
+    if not head:
+        return False
+    pattern = re.compile(rf"Qodo:\s*no review on\s*`?{re.escape(head)}`?", re.IGNORECASE)
+    return _ledger_manual_matches(pattern, comments)
+
+
+def _ledger_extra_review_approved(head: str, comments: list[dict]) -> bool:
+    """True when the ledger records a maintainer-approved extra review trigger.
+
+    `Extra review approved on <head>` in the manual section authorizes one
+    review request beyond the two-trigger budget; it never waives the
+    merge gate itself.
+    """
+    if not head:
+        return False
+    pattern = re.compile(
+        rf"Extra review approved on\s*`?{re.escape(head)}`?", re.IGNORECASE
+    )
+    return _ledger_manual_matches(pattern, comments)
 
 
 def _ledger_applies(head_repo: str | None, repo: str) -> bool:
@@ -712,7 +754,7 @@ def fetch(
     pr: int, repo: str
 ) -> tuple[
     list[dict], str, int, str | None, str | None, dict | None, bool, str | None, bool,
-    bool, int, bool, bool,
+    bool, int, bool, bool, int, bool,
 ]:
     """Read the head's check runs and the PR body through `gh`."""
     view = subprocess.run(
@@ -813,7 +855,10 @@ def fetch(
     # timestamp-proven only (a request between this head's push and its Qodo
     # review); missing coverage alone is the waiver-aware no-review path.
     triggers = _trigger_times(comments)
-    coderabbit_full_reviews = _count_full_reviews(triggers, comments)
+    coderabbit_full_reviews, coderabbit_reviews_total = _count_reviews(
+        triggers, comments
+    )
+    extra_review_approved = _ledger_extra_review_approved(sha, comments)
     first_trigger = min((t for t, _ in triggers if t), default=None)
     qodo_reviewed = _qodo_reviewed_head(comments, sha)
     push_time: str | None = None
@@ -864,6 +909,8 @@ def fetch(
         coderabbit_full_reviews,
         coderabbit_trigger_out_of_order,
         coderabbit_trigger_no_qodo,
+        coderabbit_reviews_total,
+        extra_review_approved,
     )
 
 
@@ -907,6 +954,8 @@ def main(argv: list[str] | None = None) -> int:
             coderabbit_full_reviews = None
             coderabbit_trigger_out_of_order = False
             coderabbit_trigger_no_qodo = False
+            coderabbit_reviews_total = None
+            extra_review_approved = False
         else:
             (
                 runs,
@@ -922,6 +971,8 @@ def main(argv: list[str] | None = None) -> int:
                 coderabbit_full_reviews,
                 coderabbit_trigger_out_of_order,
                 coderabbit_trigger_no_qodo,
+                coderabbit_reviews_total,
+                extra_review_approved,
             ) = fetch(args.pr, args.repo)
     except (OSError, RuntimeError, json.JSONDecodeError) as exc:
         print(f"merge-gate: cannot read PR #{args.pr}: {exc}", file=sys.stderr)
@@ -940,6 +991,8 @@ def main(argv: list[str] | None = None) -> int:
         qodo_no_review=qodo_no_review,
         ledger_required=ledger_required,
         coderabbit_full_reviews=coderabbit_full_reviews,
+        coderabbit_reviews_total=coderabbit_reviews_total,
+        extra_review_approved=extra_review_approved,
         coderabbit_trigger_out_of_order=coderabbit_trigger_out_of_order,
         coderabbit_trigger_no_qodo=coderabbit_trigger_no_qodo,
     )

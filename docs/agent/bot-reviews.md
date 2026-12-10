@@ -155,7 +155,12 @@ Request budget: at most two review triggers per PR - one `full review` (the
 first request, after Qodo's findings are drained) and one incremental `review`
 after batched fixes (or for a pause recovery pair). After the second trigger,
 never trigger again: reply in-thread with evidence, resolve every outstanding
-thread, and merge when the gate is clean or on maintainer judgement. Bot 1
+thread, and merge when the gate is clean or on maintainer judgement. Sole
+exception: a verified fix pushed after the cap leaves the head without a
+verdict - stop and escalate; the maintainer may approve one additional
+incremental review (after batching fixes and draining Bot 1 on that head) by
+recording `Extra review approved on <head>` in the ledger. That approval
+authorizes the request, never a merge around the gate. Bot 1
 still auto-reviews every head, so fix pushes are never unreviewed. A
 rate-limited request consumes no slot, so retry the **same** command once
 after the reported ETA; a second rate-limit on the same head SHA escalates. A
@@ -240,7 +245,9 @@ one check run per head, so triggers are inferred from comments:
    re-reviews automatically on every new head, so a late Qodo review usually
    lands after CodeRabbit is already resolved - triage it here, in the same
    closure round, instead of restarting the sequence. Every round that fixes
-   findings requires one CodeRabbit request after all fixes are pushed. A
+   findings requires one CodeRabbit request after all fixes are pushed -
+   within the two-trigger budget above; after the cap, escalate (or use the
+   ledger-approved exception) instead of triggering. A
    new head starts the bounded Qodo wait again before step 3 (step 2); a
    late finding on the same head never re-opens it.
 5. Merge only when all gate conditions hold.
@@ -317,7 +324,7 @@ trigger; missing it leaves the thread open, which blocks the merge gate.
 | Bot | To dismiss a finding | Trigger | Auto-resolves thread? |
 |---|---|---|---|
 | Qodo | Address it explicitly in plain language: `@qodo <reason>` (e.g. `@qodo false positive: ...`, `@qodo this is intentional: ...`) | Plain language at the start of the reply | Yes — Qodo classifies the dismissal (chat labels observed 2026-11-05 from Qodo's chat doc: False positive / Rejected / Deferred / Intentional; portal may show Fix later / Not specified), strikethroughs the finding, and, for ordinary findings, resolves + collapses the thread. Exception: when a cross-repo conflict is dismissed because its relationship is wrong or outdated, Qodo keeps the thread open so the relationship link remains visible. If no label is accepted, rephrase in plain language; escalate as open issue if still unresolved |
-| CodeRabbit | Reply with evidence, then post `@coderabbitai resolve` as a **whole comment** (no other text) — as a reply in the thread it resolves only that thread; as a top-level PR comment it resolves **all** CodeRabbit threads on the PR | `@coderabbitai resolve` (whole comment) | Yes — per-thread when posted as a reply; all threads at once when posted top-level. `@coderabbitai approve` resolves all + submits approval (automatic approvals are enabled; a clean review also approves itself). Both must be whole comments |
+| CodeRabbit | Reply with evidence, then post `@coderabbitai resolve` as a **whole comment** (no other text) — as a reply in the thread it resolves only that thread; as a top-level PR comment it resolves **all** CodeRabbit threads on the PR | `@coderabbitai resolve` (whole comment) | Yes — per-thread when posted as a reply; all threads at once when posted top-level. `@coderabbitai approve` resolves all + submits approval (automatic approvals are enabled; a clean review also approves itself). Both must be whole comments. Caution: with automatic approvals enabled, top-level `resolve`/`approve` can also submit an approval once its conditions hold - verify the current-head verdict and pre-merge checks first, prefer in-thread `resolve` for routine cleanup, and never treat an approval as a substitute for the merge gate |
 | GitHub (outdated) | When a push moves the lines, GitHub marks the thread `outdated` | "Resolve conversation" button / `resolvePullRequestReviewThread` GraphQL | Manual (maintainer or bot) |
 
 Rules:
