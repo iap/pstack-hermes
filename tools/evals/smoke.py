@@ -42,7 +42,7 @@ DETERMINISTIC = (
     ("trajectory_negative", "deterministic"),
     ("activation_fixture", "deterministic"),
 )
-LIVE = (("activation", "live"), ("delegate", "live"))
+LIVE = (("activation", "live"), ("delegate", "live"), ("delegate_routing", "live"))
 
 
 def select_checks(live: bool, model: str | None) -> list[tuple[str, str]]:
@@ -264,6 +264,110 @@ def live_activation(root: Path, active: Path, hermes: str, model: str) -> dict:
     return result(name, tier, status, f"rc={proc.returncode} verbatim_quote={matched}")
 
 
+def _delegate_child_model(home: Path) -> tuple[str, str]:
+    """(child model or "unknown", error detail) from the seeded session DB."""
+    db = home / "state.db"
+    try:
+        has_db = db.is_file()
+    except OSError as exc:
+        return "unknown", f"session record unreadable: {exc}"
+    if not has_db:
+        return "unknown", ""
+    try:
+        with contextlib.closing(sqlite3.connect(f"file:{db}?mode=ro", uri=True)) as conn:
+            parent = conn.execute(
+                "SELECT id FROM sessions WHERE source='oneshot' ORDER BY started_at DESC LIMIT 1"
+            ).fetchone()
+            children = conn.execute(
+                "SELECT model, model_config FROM sessions WHERE source='subagent' ORDER BY started_at DESC"
+            ).fetchall()
+        if parent:
+            for child_name, config in children:
+                try:
+                    meta = json.loads(config or "{}")
+                except (TypeError, ValueError):
+                    continue
+                if not isinstance(meta, dict):
+                    continue
+                if meta.get("_delegate_from") == parent[0] and child_name:
+                    return child_name, ""
+    except sqlite3.Error as exc:
+        return "unknown", f"session record unreadable: {exc}"
+    return "unknown", ""
+
+
+def _seeded_delegation_model(home: Path) -> str | None:
+    try:
+        data = yaml.safe_load((home / "config.yaml").read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    delegation = data.get("delegation")
+    if not isinstance(delegation, dict):
+        return None
+    model = delegation.get("model")
+    return model if isinstance(model, str) and model.strip() else None
+
+
+def live_delegate_routing(root: Path, active: Path, hermes: str, model: str) -> dict:
+    """Pin-check the stock delegation contract (#359): a per-task `model`
+    request must NOT change the child - it runs on the effective delegation
+    model (seeded `delegation.model`, else the parent `-m` model). Fails if
+    Hermes ever starts honoring per-task pins, so the docs caveat stays
+    honest."""
+    name, tier = "delegate_routing", "live"
+    decoy = f"{model}:routing-probe"
+    prompt = (
+        "Use delegate_task exactly once with "
+        f"tasks=[{{'goal': 'Reply with exactly CHILD_OK and nothing else.', 'model': '{decoy}'}}]. "
+        "Then report the child reply in one line."
+    )
+    with tempfile.TemporaryDirectory(prefix="pstack-smoke-routing-") as tmp:
+        home = Path(tmp)
+        try:
+            run.seed_home(home, active, register_checkout_skills=False, skills_root=root)
+            expected = _seeded_delegation_model(home) or model
+            env = {**os.environ, "HERMES_HOME": str(home), "HERMES_SUPERVISED_CHILD": "1"}
+            proc = subprocess.run(
+                [hermes, "-z", prompt, "-m", model],
+                capture_output=True, text=True, timeout=500, env=env,
+            )
+        except (OSError, RuntimeError, yaml.YAMLError, subprocess.TimeoutExpired) as exc:
+            return result(name, tier, "error", f"delegate runner error: {exc}")
+        if is_runner_error(proc.stdout + proc.stderr):
+            hit = runner_error_line(proc.stdout + proc.stderr)
+            return result(name, tier, "error", f"rc={proc.returncode} provider/timeout: {hit[:300]}")
+        calls = trajectory.load_tool_calls(home / "state.db")
+        delegate_calls = (
+            [c for c in calls if c.get("name") == "delegate_task"]
+            if calls is not None
+            else []
+        )
+        pinned = False
+        if len(delegate_calls) == 1:
+            tasks = delegate_calls[0].get("args", {}).get("tasks")
+            if (
+                isinstance(tasks, list)
+                and len(tasks) == 1
+                and isinstance(tasks[0], dict)
+            ):
+                pinned = tasks[0].get("model") == decoy
+        if not pinned:
+            return result(
+                name, tier, "error",
+                f"probe inconclusive: recorded delegate_task call missing or omits pinned model (requested={decoy})",
+            )
+        child_model, db_error = _delegate_child_model(home)
+        if db_error:
+            status = "fail"
+            detail = db_error
+        else:
+            status = "pass" if proc.returncode == 0 and child_model == expected else "fail"
+            detail = f"rc={proc.returncode} requested={decoy} effective={expected} child={child_model}"
+    return result(name, tier, status, detail)
+
+
 def live_delegate(root: Path, active: Path, hermes: str, model: str) -> dict:
     name, tier = "delegate", "live"
     prompt = "Use delegate_task exactly once with a trivial read-only goal: ask the child to reply with OK. Then report the child reply in one line."
@@ -281,34 +385,9 @@ def live_delegate(root: Path, active: Path, hermes: str, model: str) -> dict:
         if is_runner_error(proc.stdout + proc.stderr):
             hit = runner_error_line(proc.stdout + proc.stderr)
             return result(name, tier, "error", f"rc={proc.returncode} provider/timeout: {hit[:300]}")
-        db = home / "state.db"
-        child_model = "unknown"
-        try:
-            has_db = db.is_file()
-        except OSError as exc:
-            return result(name, tier, "error", f"session record unreadable: {exc}")
-        if has_db:
-            try:
-                with contextlib.closing(sqlite3.connect(f"file:{db}?mode=ro", uri=True)) as conn:
-                    parent = conn.execute(
-                        "SELECT id FROM sessions WHERE source='oneshot' ORDER BY started_at DESC LIMIT 1"
-                    ).fetchone()
-                    children = conn.execute(
-                        "SELECT model, model_config FROM sessions WHERE source='subagent' ORDER BY started_at DESC"
-                    ).fetchall()
-                if parent:
-                    for child_name, config in children:
-                        try:
-                            meta = json.loads(config or "{}")
-                        except (TypeError, ValueError):
-                            continue
-                        if not isinstance(meta, dict):
-                            continue
-                        if meta.get("_delegate_from") == parent[0] and child_name:
-                            child_model = child_name
-                            break
-            except sqlite3.Error as exc:
-                return result(name, tier, "fail", f"session record unreadable: {exc}")
+        child_model, db_error = _delegate_child_model(home)
+        if db_error:
+            return result(name, tier, "fail", db_error)
     status = "pass" if proc.returncode == 0 and child_model != "unknown" else "fail"
     return result(name, tier, status, f"rc={proc.returncode} child_model={child_model}")
 
@@ -364,6 +443,8 @@ def main(argv: list[str] | None = None) -> int:
             entry = live_activation(root, active, args.hermes, args.model)
         elif name == "delegate":
             entry = live_delegate(root, active, args.hermes, args.model)
+        elif name == "delegate_routing":
+            entry = live_delegate_routing(root, active, args.hermes, args.model)
         else:
             entry = result(name, tier, "fail", "unknown check")
         results.append(entry)
