@@ -608,11 +608,26 @@ def test_rate_limited_full_review_retry_is_not_counted():
         _comment("coderabbitai[bot]", "Review rate limited. More available in 10 minutes",
                  "2026-01-01T01:01:00Z"),
         _comment("iap", "@coderabbitai full review", "2026-01-01T01:30:00Z"),
+        _comment("coderabbitai[bot]", "Full review finished.",
+                 "2026-01-01T01:40:00Z"),
     ]
     triggers = gate._trigger_times(comments)
     assert gate._count_full_reviews(triggers, comments) == 1
-    # Without the rate-limit reply between them, both count.
-    assert gate._count_full_reviews(triggers, comments[:1] + comments[2:]) == 2
+    # Without the rate-limit reply, the first trigger stays open (no slot
+    # consumed) and only the answered retry counts.
+    assert gate._count_full_reviews(triggers, comments[:1] + comments[2:]) == 1
+
+
+def test_unanswered_full_review_does_not_consume_a_slot():
+    comments = [
+        _comment("iap", "@coderabbitai full review", "2026-01-01T01:00:00Z"),
+        _comment("iap", "@coderabbitai full review", "2026-01-01T02:00:00Z"),
+        _comment("coderabbitai[bot]", "Full review finished.",
+                 "2026-01-01T02:10:00Z"),
+    ]
+    triggers = gate._trigger_times(comments)
+    # The first trigger was never answered; only the second consumed a slot.
+    assert gate._count_full_reviews(triggers, comments) == 1
 
 
 def test_first_qodo_time_ignores_non_review_comments():
@@ -632,7 +647,29 @@ def test_second_full_review_blocks():
 
 def test_trigger_out_of_order_blocks():
     problems = gate.evaluate([CR_CLEAN], BODY_CLEAN, coderabbit_trigger_out_of_order=True)
-    assert any("before Qodo reviewed" in p for p in problems)
+    assert any("current head not drained" in p for p in problems)
+
+
+def test_qodo_reviewed_head_is_head_specific():
+    head = "a" * 40
+    comments = [
+        _comment("qodo-code-review[bot]",
+                 "<h3>Code Review by Qodo</h3> github.com/x/y/commit/" + "b" * 40,
+                 "2026-01-01T01:00:00Z"),
+    ]
+    # A review of an older head does not cover the current head.
+    assert not gate._qodo_reviewed_head(comments, head)
+    comments.append(
+        _comment("qodo-code-review[bot]",
+                 "<h3>Code Review by Qodo</h3> github.com/x/y/commit/" + head,
+                 "2026-01-01T02:00:00Z")
+    )
+    assert gate._qodo_reviewed_head(comments, head)
+    # A non-review Qodo comment naming the head does not count either.
+    non_review = [
+        _comment("qodo-code-review[bot]", "see commit/" + head, "2026-01-01T01:00:00Z")
+    ]
+    assert not gate._qodo_reviewed_head(non_review, head)
 
 
 def test_no_qodo_trigger_is_waived_by_override():
@@ -642,3 +679,154 @@ def test_no_qodo_trigger_is_waived_by_override():
         [CR_CLEAN], BODY_CLEAN, coderabbit_trigger_no_qodo=True, qodo_no_review=True
     ) == []
 
+
+def test_incremental_answer_does_not_spend_full_slot():
+    comments = [
+        _comment("iap", "@coderabbitai full review", "2026-01-01T01:00:00Z"),
+        _comment("iap", "@coderabbitai review", "2026-01-01T02:00:00Z"),
+        _comment("coderabbitai[bot]", "Review finished.", "2026-01-01T02:10:00Z"),
+    ]
+    assert gate._count_full_reviews(gate._trigger_times(comments), comments) == 0
+    # A later answered full review still consumes exactly one slot.
+    comments += [
+        _comment("iap", "@coderabbitai full review", "2026-01-01T03:00:00Z"),
+        _comment("coderabbitai[bot]", "Full review finished.", "2026-01-01T03:10:00Z"),
+    ]
+    assert gate._count_full_reviews(gate._trigger_times(comments), comments) == 1
+
+
+def test_resolve_ack_does_not_spend_full_slot():
+    comments = [
+        _comment("iap", "@coderabbitai full review", "2026-01-01T01:00:00Z"),
+        _comment(
+            "coderabbitai[bot]",
+            "Action performed\n\nComments resolved. Approval is disabled; enable "
+            "`reviews.auto_approvals.enabled` to allow explicit top-level "
+            "`@coderabbitai resolve` or `@coderabbitai approve` commands.",
+            "2026-01-01T01:30:00Z",
+        ),
+        _comment("coderabbitai[bot]", "Review triggered.", "2026-01-01T01:31:00Z"),
+    ]
+    assert gate._count_full_reviews(gate._trigger_times(comments), comments) == 0
+    # The later real completion still counts the open full request once.
+    comments.append(
+        _comment("coderabbitai[bot]", "Full review finished.", "2026-01-01T02:00:00Z")
+    )
+    assert gate._count_full_reviews(gate._trigger_times(comments), comments) == 1
+
+
+def test_completion_mentioning_rate_limit_still_counts():
+    comments = [
+        _comment("iap", "@coderabbitai full review", "2026-01-01T01:00:00Z"),
+        _comment(
+            "coderabbitai[bot]",
+            "Full review finished. Note: PR reviews are subject to rate limits; "
+            "see the rate-limit policy for details.",
+            "2026-01-01T01:10:00Z",
+        ),
+    ]
+    assert gate._count_full_reviews(gate._trigger_times(comments), comments) == 1
+
+
+def test_premature_trigger_window():
+    push = "2026-01-01T01:00:00Z"
+    qodo = "2026-01-01T02:00:00Z"
+    # Before the head existed: an older head's request, never premature.
+    assert not gate._premature_trigger([("2026-01-01T00:30:00Z", True)], push, qodo)
+    # Between push and Qodo's review of this head: premature.
+    assert gate._premature_trigger([("2026-01-01T01:30:00Z", True)], push, qodo)
+    assert gate._premature_trigger([("2026-01-01T01:59:59Z", False)], push, qodo)
+    # After Qodo published: fine. No Qodo review: not provable here.
+    assert not gate._premature_trigger([("2026-01-01T02:30:00Z", True)], push, qodo)
+    assert not gate._premature_trigger([("2026-01-01T01:30:00Z", True)], push, None)
+    assert not gate._premature_trigger([("2026-01-01T01:30:00Z", True)], None, qodo)
+    assert not gate._premature_trigger([], push, qodo)
+
+
+def test_head_qodo_time_picks_earliest_naming_review():
+    head = "a" * 40
+    comments = [
+        _comment("qodo-code-review[bot]",
+                 "<h3>Code Review by Qodo</h3> github.com/x/y/commit/" + head,
+                 "2026-01-01T02:00:00Z"),
+        _comment("qodo-code-review[bot]",
+                 "<h3>Code Review by Qodo</h3> github.com/x/y/commit/" + "b" * 40,
+                 "2026-01-01T01:00:00Z"),
+        _comment("qodo-code-review[bot]",
+                 "<h3>Code Review by Qodo</h3> github.com/x/y/commit/" + head,
+                 "2026-01-01T03:00:00Z"),
+    ]
+    assert gate._head_qodo_time(comments, head) == "2026-01-01T02:00:00Z"
+    assert gate._head_qodo_time(comments, "c" * 40) is None
+
+
+def test_waiver_covers_premature_and_missing():
+    # The maintainer-authorized timeout (ledger marker, or the fork
+    # --allow-no-qodo-review override merged into qodo_no_review) waives
+    # both missing coverage and a premature request; without it, both block.
+    assert gate.evaluate(
+        [CR_CLEAN], BODY_CLEAN, coderabbit_trigger_no_qodo=True, qodo_no_review=True
+    ) == []
+    assert gate.evaluate(
+        [CR_CLEAN], BODY_CLEAN, coderabbit_trigger_out_of_order=True, qodo_no_review=True
+    ) == []
+    problems = gate.evaluate([CR_CLEAN], BODY_CLEAN, coderabbit_trigger_out_of_order=True)
+    assert any("current head not drained" in p for p in problems)
+
+
+def test_walkthrough_does_not_double_count():
+    comments = [
+        _comment("iap", "@coderabbitai full review", "2026-01-01T01:00:00Z"),
+        _comment("iap", "@coderabbitai full review", "2026-01-01T02:00:00Z"),
+        _comment(
+            "coderabbitai[bot]",
+            "<!-- coderabbit-ai-generated:v1 -->\n\n## Actionable comments\n",
+            "2026-01-01T02:05:00Z",
+        ),
+        _comment("coderabbitai[bot]", "Full review finished.", "2026-01-01T02:10:00Z"),
+    ]
+    # The walkthrough summary does not close the stale first request; only
+    # the second full review consumed a slot.
+    assert gate._count_full_reviews(gate._trigger_times(comments), comments) == 1
+
+
+def test_head_push_time_from_events():
+    force = [
+        {"event": "head_ref_force_pushed", "commit_id": "b" * 40,
+         "created_at": "2026-01-01T02:00:00Z"},
+        {"event": "head_ref_force_pushed", "commit_id": "a" * 40,
+         "created_at": "2026-01-01T03:00:00Z"},
+        {"event": "head_ref_force_pushed", "commit_id": "a" * 40,
+         "created_at": "2026-01-01T04:00:00Z"},
+        {"event": "commented", "created_at": "2026-01-01T01:30:00Z"},
+    ]
+    # Latest force-push naming this SHA is when it became the head.
+    assert gate._head_push_time(force, "a" * 40) == "2026-01-01T04:00:00Z"
+    # Ordinary pushes publish no record: unknown, stamps nothing. A
+    # synchronize-shaped record must not be trusted either (the REST feed
+    # has none), and a retargeted single-commit list proves no opening head.
+    assert gate._head_push_time([], "a" * 40) is None
+    sync_only = [
+        {"event": "synchronize", "commit_id": "a" * 40, "created_at": "2026-01-01T03:00:00Z"}
+    ]
+    assert gate._head_push_time(sync_only, "a" * 40) is None
+    assert gate._head_push_time(force, "c" * 40) is None
+
+
+def test_reviewed_head_uses_footer_not_first_link():
+    a, b = "a" * 40, "b" * 40
+    comments = [
+        _comment(
+            "qodo-code-review[bot]",
+            "<h3>Code Review by Qodo</h3> mentions github.com/x/y/commit/" + a
+            + " then footer github.com/x/y/commit/" + b,
+            "2026-01-01T01:00:00Z",
+        )
+    ]
+    # Only the footer names the reviewed head; the earlier mention does not.
+    assert gate._reviewed_head_of(comments[0]["body"]) == b
+    assert not gate._qodo_reviewed_head(comments, a)
+    assert gate._qodo_reviewed_head(comments, b)
+    assert gate._head_qodo_time(comments, a) is None
+    assert gate._head_qodo_time(comments, b) == "2026-01-01T01:00:00Z"
+    assert gate._latest_qodo_commit(comments) == b

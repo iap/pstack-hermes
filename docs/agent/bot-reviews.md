@@ -48,11 +48,18 @@ contributor-facing short form and must stay consistent with this file.
    request follows the Qodo triage, never precedes it. Never treat a Qodo
    verdict as a current-head ship gate: that role belongs to CodeRabbit below.
 2. **CodeRabbit** is manual (`.coderabbit.yaml` sets `auto_review.enabled: false`).
-   Post exactly one CodeRabbit request per head SHA, and only after every Qodo
-   finding on that head is fixed or answered with evidence and any Qodo
-   re-review for that head has been published and triaged (or its bounded wait
-   expired). Never request before the Qodo triage. Command choice, capacity
-   check, and the single-retry exceptions are in
+   Post exactly one CodeRabbit request per head SHA, and only after Bot 1 is
+   drained on the current head: every Qodo finding on that head fixed or
+   answered with evidence, with its re-review published and triaged (or the
+   bounded wait expired and ledgered). The gate proves an early request by
+   timestamps - a trigger between this head's push (GitHub head-update
+   events when they exist, never the committer date) and its Qodo review
+   (creation time, the sound bound for in-place edits). A ledgered timeout, or the fork
+   `--allow-no-qodo-review` override, waives both missing coverage and a
+   premature request; without either, both block. Findings that arrive
+   later on the same head drain in the closure round (step 4 of the Round
+   loop) - late arrival does not restart the sequence. Command choice,
+   capacity check, and the single-retry exceptions are in
    [Trigger discipline](#trigger-discipline-anti-spam).
 
 ## Bot-authored PRs (dependabot)
@@ -193,8 +200,8 @@ this order:
 Known limits of the machine check (the rest stays human) - CodeRabbit rewrites
 one check run per head, so triggers are inferred from comments:
 
-- A full-review retry after a rate-limit reply is exempted heuristically; an
-  unrelated capacity notice between two full reviews could be miscounted.
+- Only answered `full review` requests count against the budget: a
+  rate-limited trigger or one that was never answered consumes no slot.
 - A Qodo review that arrives after the documented timeout can look
   out-of-order retroactively; the ledger's `Qodo: no review` marker is the
   waiver.
@@ -218,12 +225,13 @@ one check run per head, so triggers are inferred from comments:
    (`full review` first pass / rebase / force-push / large diff; `review` for
    small fix push). Confirm the verdict is current for the head
    ([SHA check](#sha-check)).
-4. Triage CodeRabbit. Every round that fixes findings requires one CodeRabbit
-   request after all fixes are pushed. Check every new Qodo head for an automatic
-   re-review; if one is unpublished, use the same bounded wait before step 3. A
-   follow-up that explicitly asks for one opens the same wait. Return to step 2
-   to triage any new Qodo findings before step 3. Do not repeat a bounded wait
-   already completed for a re-review.
+4. Closure: drain both bots' remaining findings on the current head. Qodo
+   re-reviews automatically on every new head, so a late Qodo review usually
+   lands after CodeRabbit is already resolved - triage it here, in the same
+   closure round, instead of restarting the sequence. Every round that fixes
+   findings requires one CodeRabbit request after all fixes are pushed. A
+   new head starts the bounded Qodo wait again before step 3 (step 2); a
+   late finding on the same head never re-opens it.
 5. Merge only when all gate conditions hold.
 
 Use the same [Qodo polling procedure](#qodo-polling) for initial reviews and

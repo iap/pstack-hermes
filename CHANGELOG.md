@@ -33,6 +33,15 @@ All notable changes to the pstack-hermes port tooling will be documented in this
   a path argument, so a WSL launcher on Windows skips the bash-dependent
   tests instead of failing on mangled `C:\...` paths (they still run on the
   POSIX CI lane).
+- Bot-review gate is closure-based: Qodo re-reviews every head automatically,
+  so the sequence is drain Bot 1, then trigger Bot 2, then drain both
+  bots' remaining findings in one closure round. The merge gate now checks
+  the current head's Qodo coverage (not the first-ever review) and counts
+  only answered `full review` requests (incremental reviews,
+  walkthrough summaries, and thread-resolution acknowledgments never spend
+  the slot), so retries and bot stalls
+  no longer consume the budget permanently; an early request is proven by
+  timestamps against this head's push and Qodo review.
 
 ## [0.18.0] - 2026-12-09
 
