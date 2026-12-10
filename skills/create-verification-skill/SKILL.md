@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 # Create a verification skill
 
-Every serious project needs a scripted way to drive the real app and prove behavior: launch it, exercise a feature the way a user would, and capture evidence. This skill generates that as a project-local skill in your harness's skills directory (`%LOCALAPPDATA%\hermes\skills\verify-<app>/` on hermes, `.cursor/skills/verify-<app>/` on Cursor) tailored to the repo. You write the generator's output for the next agent, not for a human: it will be read cold, mid-task, by an agent that has never seen the app.
+Every serious project needs a scripted way to drive the real app and prove behavior: launch it, exercise a feature the way a user would, and capture evidence. This skill generates that as a project-local skill in the active hermes profile's skills directory (`$HERMES_HOME/skills/verify-<app>/`; on Windows the default profile root is `%LOCALAPPDATA%\hermes`) tailored to the repo. Resolve the active profile first; a literal default-path write can land where the running profile cannot discover it. You write the generator's output for the next agent, not for a human: it will be read cold, mid-task, by an agent that has never seen the app.
 
 ## 1. Interview the repo, not the user
 

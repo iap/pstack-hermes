@@ -43,7 +43,7 @@ Cross-check across slices before elevating a signal. Patterns seen in 2+ slices 
 
 Mining misses intent that hasn't come up yet. Use the `clarify` tool (structured multi-choice) rather than asking the user to type from scratch.
 
-Shape: one or two questions with 4-6 options each, `allow_multiple: true` for category questions. Start broad ("Which areas matter most?"), then follow up on selected areas with specific options. After the structured rounds, one free-form chat question catches anything the options missed.
+Shape: one or two questions with up to 4 options each (the hermes clarify prompt accepts at most four), `multi_select: true` for category questions. Start broad ("Which areas matter most?"), then follow up on selected areas with specific options. After the structured rounds, one free-form chat question catches anything the options missed.
 
 Don't dump 20 questions.
 
@@ -80,7 +80,7 @@ Show the draft to the user and take feedback. Expect multiple iterations. Cut ru
 
 ### 6. Land it
 
-Work in a worktree off `<base>`, the target repository's default branch (resolve the trunk remote first, then `git symbolic-ref --short refs/remotes/<trunk-remote>/HEAD`; do not assume `origin`). Commit and open a PR. Don't push to `<base>` directly.
+Work in a worktree off `<base>`, the target repository's default branch (resolve the trunk remote first, then `git symbolic-ref --short refs/remotes/<trunk-remote>/HEAD`; do not assume `origin`). Commit and open a PR. Don't push to `<base>` directly. If the user asked for a draft, stop at the draft: publishing mined preferences needs explicit authorization.
 
 ## Guardrails
 
