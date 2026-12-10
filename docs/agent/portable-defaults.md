@@ -23,9 +23,19 @@ operations use `gh` on forge-backed stacks. Missing `gt` under `graphite`
 degrades to github behavior with restacks incomplete, never a hard failure
 and never a substitute invented on the spot. `local`: git-native frontier,
 branch-only - no push or forge command; gateway/tailnet access is manual
-user setup, never auto-installed. Playbooks carry the short form of this
-paragraph because they ship in the release archive without `docs/`; keep
-the short forms identical when this text changes.
+user setup, never auto-installed. Playbooks carry this short form verbatim
+(they ship in the release archive without `docs/`); keep it identical here
+when the policy changes:
+
+> Resolve the stack from the panel `stack` field when present
+> (`graphite`/`github`/`local`); absent means graphite-with-fallback. `gt`
+> owns topology/restacks only when the resolved stack is `graphite` and
+> `gt` is available (never merges or retargets); `github` uses only `gh`,
+> and neither `github` nor `local` invokes `gt`. PR operations use `gh` on
+> forge-backed stacks. Missing `gt` under `graphite` degrades to github
+> behavior (restacks incomplete), never a hard failure. Under `local`, stay
+> branch-only: no push or forge command; when a request has no local
+> equivalent, stop and explain which action is unavailable.
 
 ## Shipped surfaces
 
