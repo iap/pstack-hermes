@@ -59,8 +59,9 @@ skill teaches this redirect; load it before translating a request.
   recorded intent on stock Hermes - a probe requesting
   `subq-savant-latest` per task still ran the child on the configured
   `delegation.model`. Named-route selection is the official opt-in
-  `advanced-delegation` plugin (`model_map` / `profile_routes`, needs
-  Hermes >=0.22.5, per-profile install; tasks pick a route by `option`) -
+  `advanced-delegation` plugin (`model_map` selects a named route with
+  `option`; `profile_routes` selects a profile with `profile`; needs
+  Hermes >=0.22.5, per-profile install) -
   not bundled or enabled by default. Guarded live by the `delegate_routing`
   smoke check (`tools/evals/smoke.py`).
 - Every child starts with **fresh context** - pass what it needs in

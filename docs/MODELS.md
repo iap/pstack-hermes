@@ -124,9 +124,10 @@ configured `subq-savant-1.4`. When the delegation route supplies no model
 set `delegation.model` to an ID the endpoint serves when it differs.
 Panel slugs are therefore recorded intent on stock Hermes. Named-route
 selection exists via the official opt-in `advanced-delegation` plugin
-(`model_map` / `profile_routes` backends, needs Hermes >=0.22.5, installed
-per profile; tasks pick a route by `option`, never a raw slug) - not
-bundled or enabled by default. Guarded live by the `delegate_routing`
+(`model_map` selects a named route with the task's `option`;
+`profile_routes` selects a profile with `profile`; needs Hermes >=0.22.5,
+installed per profile) - not bundled or enabled by default, and never a
+raw slug. Guarded live by the `delegate_routing`
 smoke check (`tools/evals/smoke.py`).
 
 ## Example `pstack-models.json`

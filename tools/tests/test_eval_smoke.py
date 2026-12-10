@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import subprocess
 from pathlib import Path
 
@@ -373,19 +374,36 @@ def test_live_without_model_exits_as_cli_error(capsys):
 
 
 class _RoutingDb:
-    def __init__(self, child):
+    def __init__(self, child, pinned=True):
         self.child = child
+        self.pinned = pinned
 
-    def execute(self, sql):
-        if "source='oneshot'" in sql:
-            return _Rows([("parent-1",)])
-        return _Rows([(self.child, '{"_delegate_from": "parent-1"}')])
+    def execute(self, sql, *args):
+        if "FROM messages" in sql:
+            task = {"goal": "Reply CHILD_OK"}
+            if self.pinned:
+                task["model"] = "parent-model:routing-probe"
+            calls = json.dumps(
+                [
+                    {
+                        "call_id": "c1",
+                        "function": {
+                            "name": "delegate_task",
+                            "arguments": json.dumps({"tasks": [task]}),
+                        },
+                    }
+                ]
+            )
+            return _Rows([("assistant", "", calls, "delegate_task", "c1")])
+        if "subagent" in sql:
+            return _Rows([(self.child, '{"_delegate_from": "parent-1"}')])
+        return _Rows([("parent-1",)])
 
     def close(self):
         pass
 
 
-def _routing_setup(monkeypatch, tmp_path, child_model):
+def _routing_setup(monkeypatch, tmp_path, child_model, pinned=True):
     proc = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
 
     def fake_seed(home, active, **kwargs):
@@ -396,7 +414,9 @@ def _routing_setup(monkeypatch, tmp_path, child_model):
 
     monkeypatch.setattr(smoke.run, "seed_home", fake_seed)
     monkeypatch.setattr(smoke.subprocess, "run", lambda *a, **k: proc)
-    monkeypatch.setattr(smoke.sqlite3, "connect", lambda *a, **k: _RoutingDb(child_model))
+    monkeypatch.setattr(
+        smoke.sqlite3, "connect", lambda *a, **k: _RoutingDb(child_model, pinned)
+    )
     return tmp_path
 
 
@@ -414,3 +434,10 @@ def test_live_delegate_routing_fails_when_child_honors_per_task_pin(monkeypatch,
     check = smoke.live_delegate_routing(Path("root"), Path("active"), "hermes", "parent-model")
     assert check["status"] == "fail"
     assert "child=parent-model:routing-probe" in check["detail"]
+
+
+def test_live_delegate_routing_inconclusive_without_recorded_pin(monkeypatch, tmp_path):
+    _routing_setup(monkeypatch, tmp_path, "eff-model", pinned=False)
+    check = smoke.live_delegate_routing(Path("root"), Path("active"), "hermes", "parent-model")
+    assert check["status"] == "error"
+    assert "inconclusive" in check["detail"]

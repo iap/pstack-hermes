@@ -338,6 +338,26 @@ def live_delegate_routing(root: Path, active: Path, hermes: str, model: str) -> 
         if is_runner_error(proc.stdout + proc.stderr):
             hit = runner_error_line(proc.stdout + proc.stderr)
             return result(name, tier, "error", f"rc={proc.returncode} provider/timeout: {hit[:300]}")
+        calls = trajectory.load_tool_calls(home / "state.db")
+        delegate_calls = (
+            [c for c in calls if c.get("name") == "delegate_task"]
+            if calls is not None
+            else []
+        )
+        pinned = False
+        if len(delegate_calls) == 1:
+            tasks = delegate_calls[0].get("args", {}).get("tasks")
+            if (
+                isinstance(tasks, list)
+                and len(tasks) == 1
+                and isinstance(tasks[0], dict)
+            ):
+                pinned = tasks[0].get("model") == decoy
+        if not pinned:
+            return result(
+                name, tier, "error",
+                f"probe inconclusive: recorded delegate_task call missing or omits pinned model (requested={decoy})",
+            )
         child_model, db_error = _delegate_child_model(home)
         if db_error:
             status = "fail"
