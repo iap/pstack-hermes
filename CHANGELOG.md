@@ -2,6 +2,17 @@
 
 All notable changes to the pstack-hermes port tooling will be documented in this file.
 
+## [0.18.1] - Unreleased
+
+### Fixed
+- `setup-pstack` now creates the `poteto` profile lean
+  (`hermes profile create poteto --no-skills`), installs only this package
+  into it, and falls back to configuring the confirmed default profile when
+  the new profile is declined or creation fails; readiness checks the
+  per-skill state (`config get skills`, platform-aware, route-specific names)
+  and API keys in the default `.env` are called out as not copied.
+  `docs/MODELS.md` matches.
+
 ## [0.18.0] - 2026-12-09
 
 ### Added
