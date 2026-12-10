@@ -110,20 +110,13 @@ issue, not through refs.
 - **One owner per branch and PR.** Only the owner pushes (force or not), edits
   the PR body, replies to review threads, or merges. Hand off with an explicit
   comment plus user confirmation.
-- **One CodeRabbit-review PR at a time.** Never request a CodeRabbit review on
-  a PR you do not own; capacity is repository-wide, so read the current window
-  first ([bot-reviews.md](bot-reviews.md)). The in-flight PR's
-  `pending`/`in_progress` CodeRabbit check is the reservation: record the
-  request in the round ledger (on a fork PR, in the PR conversation), and
-  release it when the check reaches a terminal state. The request response
-  decides whether a reservation exists: a rate-limited or rejected request
-  reserves nothing even if the bucket still reads `pending`. If two requests
-  collide, the check that starts first holds the slot and the other parks; if
-  both are skipped, only the earlier request that is still eligible to retry
-  goes first - when it cannot retry, the next eligible request proceeds. A slot
-  stuck awaiting maintainer escalation (a second pause) may be released only by
-  the maintainer, who records it in the ledger (on a fork PR, in the PR
-  conversation).
+- **One owner-requested CodeRabbit review at a time.** CodeRabbit is
+  approval-only: reviews run solely on CODEOWNER request, never routinely
+  ([bot-reviews.md](bot-reviews.md)). When the owner asks for one, post it only
+  on a PR you own, probe capacity first (`@coderabbitai rate limit`), and record
+  the request and its outcome in the round ledger (on a fork PR, in the PR
+  conversation). One in-flight requested review holds the repo-wide capacity;
+  a rate-limited request reserves nothing.
 - **Shared trunk.** Fetch before you branch or rebase. Never merge trunk into
   another agent's PR or rebase it yourself; leave `master` fast-forwardable for
   the next `git pull --ff-only`.

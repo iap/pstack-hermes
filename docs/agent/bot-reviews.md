@@ -44,9 +44,9 @@ contributor-facing short form and must stay consistent with this file.
    (`@qodo false positive:` / `intentional:` / `rejected:`) never start a wait.
    At most two re-review cycles per head SHA; a further re-review request on that
    head escalates to the maintainer. Triage whatever Qodo raises the same way
-   (same resolve-all gate) **before** requesting CodeRabbit - the CodeRabbit
-   request follows the Qodo triage, never precedes it. Never treat a Qodo
-   verdict as a current-head ship gate: that role belongs to CodeRabbit below.
+   (same resolve-all gate) **before** any CodeRabbit review - a review, when the
+   CODEOWNER asks for one, follows the Qodo triage, never precedes it. Qodo's
+   head coverage is a machine-gate leg; CodeRabbit is approval-only below (step 2).
 2. **CodeRabbit** is approval-only (`.coderabbit.yaml` sets
    `auto_review.enabled: false` and `auto_approvals.enabled: true`). Agents
    never post review commands. `@coderabbitai review` (incremental only -
@@ -81,6 +81,15 @@ Observed on #210/#211 (Nov 2026), superseded by #235.
 Green CI alone is insufficient. A `skipping` CodeRabbit check means no
 review was requested (owner-optional) and never blocks by itself; `pending`
 and `failed` checks always block.
+
+Stale changes-requested verdicts: the machine gate does not read review
+decisions, so a superseded `CHANGES_REQUESTED` from an earlier round does not
+block `pr_merge_gate.py` — but GitHub branch rules and watch-pr still see it.
+When findings are fixed and threads resolved, ask the CODEOWNER to dismiss
+*that specific review* (an approval from someone else does not supersede
+another reviewer's blocking verdict) rather than re-requesting a routine
+review; record the dismissal in the ledger. Under approval-only, fixes are
+not re-reviewed unless the owner asks again.
 
 One merge gate: ALL findings from both bots resolved - Bot 1 threads closed
 via their own triggers, Bot 2 threads (when an owner-requested review ran)
@@ -170,9 +179,10 @@ Known limits of the machine check (the rest stays human):
 ## Round loop
 
 1. Open PR; wait for Qodo's initial automatic review. Bounded wait only (poll with
-   backoff, a few minutes to ~15–20 min): if it never arrives, ledger `Qodo: no review
-   yet` and proceed — no findings means the gate is unaffected. Never wait
-   indefinitely, and never trigger Qodo to force a review.
+   backoff, a few minutes to ~15–20 min): if it never arrives, ledger
+   `Qodo: no review on <head-SHA>` (the gate's waiver form) and proceed. Absent
+   coverage otherwise blocks at the gate. Never wait indefinitely, and never
+   trigger Qodo to force a review.
 2. Triage every Qodo finding (matrix below). Fix valid ones; reply on the rest.
    Any re-review on the new head - automatic or explicitly requested - opens
    the same bounded wait; dismissal replies never do. Triage whatever it raises
@@ -198,12 +208,12 @@ its findings normally appear in PR conversation comments. Finish the bounded
 wait when a current-head comment appears or the wait expires, recording the
 outcome in the ledger. Any finding that arrives later still gates merge.
 
-Wait for Qodo's initial review and CodeRabbit's current-head verdict - poll with
-backoff. Do not assume clean because no comment arrived within an arbitrary
-minute, and do not treat a pre-push "clean" comment as current. The Qodo wait is
-bounded: after several backoff polls (~15–20 min) with no verdict, ledger `Qodo:
-no review yet` and proceed; the verdict to actually wait for is CodeRabbit's, at
-the current head.
+Wait for Qodo's initial review - poll with backoff. Do not assume clean because
+no comment arrived within an arbitrary minute, and do not treat a pre-push
+"clean" comment as current. The Qodo wait is bounded: after several backoff
+polls (~15–20 min) with no verdict, ledger `Qodo: no review on <head-SHA>` and
+proceed. CodeRabbit is approval-only (step 2): no routine verdict is waited
+for; if the CODEOWNER requested one, its currency follows the SHA check below.
 
 ## Triage matrix (adjudication)
 

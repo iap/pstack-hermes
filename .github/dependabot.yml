@@ -6,8 +6,11 @@
 # must stay in lock-step" rule in AGENTS.md guards against by hand. Dependabot
 # understands SHA pins: for the github-actions ecosystem it opens a PR that
 # updates BOTH the SHA and the trailing `# vN` comment, so pins stay exact and
-# current. Review those bumps like any dependency change - the CI gates
-# (build, lint, actionlint, determinism) run on the PR as usual.
+# current. Review those bumps like any dependency change. NOTE: Dependabot
+# PRs may not trigger this repo's workflows at all (issue #271: pull_request
+# runs can fail at startup with zero jobs for the dependabot actor), so do not
+# assume the CI gates (build, lint, actionlint, determinism) ran on the PR -
+# verify locally or after re-dispatch before merging.
 #
 # Grouped per ecosystem so an update lands as ONE reviewable PR rather than N.
 # Groups carry `update-types: [minor, patch]` deliberately: a major bump is not a
