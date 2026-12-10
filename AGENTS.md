@@ -35,8 +35,9 @@ Everything below follows from that rule.
   other worktrees you did not create. Report what you found and work around it.
   Details: [docs/agent/dev-ops.md](docs/agent/dev-ops.md).
 - **Claim before you start; one owner per PR.** Post a claim on the issue,
-  keep one CodeRabbit-review PR in flight across devices (Qodo reviews every
-  PR automatically), and never push to, retarget, or merge another agent's PR.
+  keep at most one owner-requested CodeRabbit review in flight across devices
+  (approval-only; Qodo reviews every PR automatically), and never push to,
+  retarget, or merge another agent's PR.
   Details: [docs/agent/dev-ops.md](docs/agent/dev-ops.md).
 
 ## Do not

@@ -69,7 +69,9 @@ const skippedReviewBot = (
     const bot = group.find(isReviewBotCheck);
     if (
       bot === undefined ||
-      (coderabbitOptional && bot.name.toLowerCase().includes("coderabbit"))
+      // Exact-name exemption only: a lookalike check merely containing
+      // "coderabbit" in its name must not clear the watcher.
+      (coderabbitOptional && bot.name.trim().toLowerCase() === "coderabbit")
     )
       return false;
     return (
@@ -304,7 +306,7 @@ export function selectTierMajorStackDecision(
       if (blocker !== null) return { kind: "blocker", blocker };
     }
   for (const row of rows) {
-    const blocker = gateBlocker(row, allowDraft);
+    const blocker = gateBlocker(row, allowDraft, coderabbitOptional);
     if (blocker !== null) return { kind: "blocker", blocker };
   }
   for (const row of rows) {

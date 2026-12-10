@@ -33,6 +33,17 @@ Remaining triggers:
 - Bugbot or the agentic security review commented → skeptical posture. They catch real bugs and also file non-issues and nitpicks, so assess each on its merits and dismiss noise with a concrete reason instead of churning code. Triage fix / dismiss / ask per `references/bugbot-triage.md`.
 - Broken skill mid-task → fix it in its own PR. Don't block. Don't silently work around it.
 - Long, autonomous, or multi-phase work, or any task the user steps away from to review later ("going to bed", "trust it when i'm back", "loop until X") → a decision trail via the **show-me-your-work** skill. Commit it when stakes need an auditable record. Keep it local otherwise.
+- "What could this break", "blast radius of X", reviewing a diff for elsewhere-effects → the **blast-radius** skill, before it ships. In a read-only Investigation it stays an assessment: report the fact, do not write or run a proof script to manufacture one.
+- The user corrects the same mistake twice, or asks to stop repeating an error → the **correct** skill. Encode the lesson in architecture, types, lint, or tests, docs last.
+- Concurrency, retries, state machines, parsers, or unsafe code where tests reach least, and a proof or model-check beats another test → the **create-formal-verification-skill** skill (and **maintain-verification-skill** to keep a generated verify skill honest).
+- No verification skill exists for this repo or surface, or "make a control skill for this repo" → the **create-verification-skill** skill. Never routed by a diagnostic or read-only task: an assessment never writes a persistent skill.
+- About to report, act on, or compare a measured number (speedup, regression, throughput) → the **benchmark-checklist** skill before reporting it. The perf-issue and hillclimb playbooks also load it.
+- "Automate me", "turn my preferences into a skill", "create or refresh my -mode skill" → the **automate-me** skill (drafts or revises a personal mode skill from how the user works). A request for a draft stops at the draft: committing or opening a PR needs its own authorization.
+- "Recall my work", "catch me up", reconstructing recent context from chat history and live state for a handoff brief → the **recall** skill.
+- "Teach me this", "help me really understand X" → the **teach** skill (runs **how** and **why**, woven into one explanation).
+- Explicit TDD ask, a failing test, or a regression test with an obvious cheap local target → the **tdd** skill. Skip it when the test path is unclear or expensive.
+- Reading or editing any `.ts` or `.tsx` file → the **typescript-best-practices** skill (also path-triggered from its own frontmatter).
+- "Restate that plainly", "in human language, no jargon" → the **bro** skill.
 
 ## Principles
 

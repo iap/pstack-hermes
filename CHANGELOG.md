@@ -2,7 +2,7 @@
 
 All notable changes to the pstack-hermes port tooling will be documented in this file.
 
-## [0.18.1] - Unreleased
+## [0.18.1] - 2026-12-10
 
 ### Fixed
 - `setup-pstack` now creates the `poteto` profile lean
@@ -66,6 +66,22 @@ All notable changes to the pstack-hermes port tooling will be documented in this
 - `benchmark-checklist` wired into the `perf-issue` (baseline acceptance)
   and `hillclimb` (harness freeze) playbooks, so measured numbers are vetted
   before they are trusted.
+- `watch-pr` follow-ups: `--coderabbit-optional` now applies in queued-stack
+  mode, and the Babysit/Shipping playbooks pass it on approval-only repos;
+  the skipped-check render advice no longer tells agents to re-request.
+- Twelve shipped workflow skills (`blast-radius`, `correct`,
+  `create-formal-verification-skill`, `create-verification-skill`,
+  `maintain-verification-skill`, `benchmark-checklist`, `automate-me`,
+  `recall`, `teach`, `tdd`, `typescript-best-practices`, `bro`) are indexed
+  as triggers in `poteto-mode`, so model-uninvokable skills are reachable
+  mid-task instead of only by exact user-typed name.
+
+### Changed
+- Draft-first tip consolidated into `CONTRIBUTING.md` (single canonical
+  copy; the PR-template duplicate was removed).
+- Bot-review docs aligned with the approval-only policy: no routine
+  CodeRabbit verdict wait, `skipping` never blocks by itself, Qodo waiver
+  form matches the gate regex, stale changes-requested path documented.
 
 ## [0.18.0] - 2026-12-09
 
