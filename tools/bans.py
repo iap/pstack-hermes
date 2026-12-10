@@ -176,6 +176,60 @@ def _reject_symlink_loops(candidates: list[Path]) -> None:
             )
 
 
+def _reject_directory_cycles(pkg: Path, entries: list[Path]) -> None:
+    """Refuse links that make included-directory traversal cyclic.
+
+    A single link can resolve fine yet point at an ancestor (or itself
+    through a chain): Hermes Doctor copies the staged tree recursively
+    and would loop forever on such a link. Walk only included entries
+    (top-level allowlist, ignored names pruned); a symlinked directory
+    whose resolved identity is already on the active traversal path is a
+    cycle and is refused before anything is created.
+    """
+
+    def identity(path: Path) -> tuple[int, int]:
+        st = path.stat()
+        return (st.st_dev, st.st_ino)
+
+    def walk(directory: Path, active: frozenset) -> None:
+        try:
+            children = sorted(directory.iterdir())
+        except OSError:
+            return
+        for child in children:
+            if child.name in STAGE_IGNORE_NAMES:
+                continue
+            if child.is_symlink():
+                if not child.is_dir():
+                    continue
+                try:
+                    target_id = identity(child)
+                except OSError:
+                    continue
+                if target_id in active:
+                    raise ValueError(
+                        f"directory link {child} re-enters an enclosing directory; "
+                        "refusing to stage a cyclic package tree"
+                    )
+                walk(child, active | {target_id})
+            elif child.is_dir():
+                try:
+                    walk(child, active | {identity(child)})
+                except OSError:
+                    continue
+
+    root_identities = set()
+    for entry in entries:
+        if entry.is_dir() and not entry.is_symlink():
+            try:
+                root_identities.add(identity(entry))
+            except OSError:
+                continue
+    for entry in entries:
+        if entry.is_dir() and not entry.is_symlink():
+            walk(entry, frozenset(root_identities))
+
+
 def _reject_escaping_symlinks(pkg: Path, entries: list[Path]) -> None:
     """Refuse links that staging cannot safely relocate.
 
@@ -183,8 +237,9 @@ def _reject_escaping_symlinks(pkg: Path, entries: list[Path]) -> None:
     absolute, followed by the copy even with `symlinks=True`), absolute
     symlink targets (inside the package or not — preserved unchanged they
     would validate the live checkout instead of the staged tree), links
-    resolving outside *pkg*, and links resolving to content that is not
-    staged (outside the allowlist top level or under ignored scratch).
+    resolving outside *pkg*, links resolving to content that is not
+    staged (outside the allowlist top level or under ignored scratch),
+    and directory links that make included traversal cyclic.
     Relative links to staged content are preserved as links by the copy.
     """
     root = pkg.resolve()
@@ -301,6 +356,7 @@ def stage_package_copy(pkg: Path, dest: Path) -> Path:
                 "use a temporary directory outside the package"
             )
     _reject_escaping_symlinks(pkg, entries)
+    _reject_directory_cycles(pkg, entries)
     dest.mkdir(parents=True, exist_ok=True)
     for entry in entries:
         target = dest / entry.name

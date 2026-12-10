@@ -3,6 +3,7 @@
 import os
 import subprocess
 import sys
+from pathlib import Path
 
 import bans
 import pytest
@@ -320,12 +321,11 @@ def test_stage_package_copy_preserves_top_level_dir_symlink_type(tmp_path):
     (pkg / "plugin.json").write_text("{}", encoding="utf-8")
     # assets sorts before skills: the target is absent when the link is
     # created, so staging passes target_is_directory=entry.is_dir()
-    # explicitly. On win32 a relative dir link does not traverse at all
-    # (verified: is_dir() False, cmd fails), so entry.is_dir() is False
-    # for it and the kwarg is a no-op there; the assertion here pins
-    # preservation (link + raw target), which is the observable contract.
+    # explicitly. The target is built with native separators; whether the
+    # staged link traverses is asserted when the platform allows it.
+    native_target = str(Path("skills", "ok"))
     try:
-        (pkg / "assets").symlink_to("skills/ok", target_is_directory=True)
+        (pkg / "assets").symlink_to(native_target, target_is_directory=True)
     except OSError:
         pytest.skip("symlink creation not permitted on this host")
     dest = tmp_path / "staged"
@@ -334,7 +334,36 @@ def test_stage_package_copy_preserves_top_level_dir_symlink_type(tmp_path):
 
     staged = dest / "assets"
     assert staged.is_symlink()
-    assert os.readlink(staged) == "skills/ok"
+    assert os.readlink(staged) == native_target
+    if (pkg / "assets").is_dir():
+        assert (staged / "SKILL.md").read_text(encoding="utf-8") == "x"
+
+
+def test_stage_package_copy_rejects_ancestor_directory_link(tmp_path):
+    pkg = tmp_path / "pkg"
+    ok = pkg / "skills" / "ok"
+    ok.mkdir(parents=True)
+    (ok / "SKILL.md").write_text("x", encoding="utf-8")
+    (pkg / "plugin.json").write_text("{}", encoding="utf-8")
+    # A relative directory link back to the package root resolves to
+    # staged content, but doctor's recursive copy would loop on it.
+    created = subprocess.run(
+        ["cmd", "/c", "mklink", "/D", str(ok / "rootlink"), "..\\.."],
+        capture_output=True, text=True,
+    ) if sys.platform == "win32" else None
+    if created is not None and created.returncode == 0:
+        pass
+    else:
+        try:
+            (ok / "rootlink").symlink_to("../..", target_is_directory=True)
+        except OSError:
+            pytest.skip("symlink creation not permitted on this host")
+    dest = tmp_path / "staged"
+
+    with pytest.raises(ValueError, match="re-enters"):
+        bans.stage_package_copy(pkg, dest)
+
+    assert not dest.exists()
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="junctions are Windows-only")
