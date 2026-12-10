@@ -279,6 +279,39 @@ def test_stage_package_copy_rejects_dest_inside_package(tmp_path):
         bans.stage_package_copy(pkg, pkg)
 
 
+def test_stage_package_copy_ignores_dangling_ignored_name_link(tmp_path):
+    pkg = tmp_path / "pkg"
+    ok = pkg / "skills" / "ok"
+    ok.mkdir(parents=True)
+    (ok / "SKILL.md").write_text("x", encoding="utf-8")
+    (pkg / "plugin.json").write_text("{}", encoding="utf-8")
+    # A dangling link named like ignored scratch is omitted by the copy;
+    # validating it would let excluded scratch veto staging.
+    _symlink("/nonexistent/dependency", ok / "node_modules")
+    dest = tmp_path / "staged"
+
+    bans.stage_package_copy(pkg, dest)
+
+    assert (dest / "skills" / "ok" / "SKILL.md").is_file()
+    assert not (dest / "skills" / "ok" / "node_modules").exists()
+
+
+def test_stage_package_copy_accepts_link_to_package_readme(tmp_path):
+    pkg = tmp_path / "pkg"
+    ok = pkg / "skills" / "ok"
+    ok.mkdir(parents=True)
+    (ok / "SKILL.md").write_text("x", encoding="utf-8")
+    (pkg / "plugin.json").write_text("{}", encoding="utf-8")
+    (pkg / "README.md").write_text("readme", encoding="utf-8")
+    _symlink("../../README.md", ok / "alias.txt")
+    dest = tmp_path / "staged"
+
+    bans.stage_package_copy(pkg, dest)
+
+    assert (dest / "skills" / "ok" / "alias.txt").is_symlink()
+    assert (dest / "README.md").is_file()
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="junctions are Windows-only")
 def test_stage_package_copy_rejects_junction(tmp_path):
     pkg = tmp_path / "pkg"

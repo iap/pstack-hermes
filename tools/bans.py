@@ -206,6 +206,11 @@ def _reject_escaping_symlinks(pkg: Path, entries: list[Path]) -> None:
                             "replace it with real directories or a relative symlink"
                         )
                 for name in dirnames + filenames:
+                    if name in STAGE_IGNORE_NAMES:
+                        # copytree omits ignored names wholesale; validating
+                        # an ignored dangling link would let excluded
+                        # scratch veto staging.
+                        continue
                     candidate = Path(dirpath) / name
                     if candidate.is_symlink():
                         candidates.append(candidate)
@@ -224,13 +229,16 @@ def _reject_escaping_symlinks(pkg: Path, entries: list[Path]) -> None:
         # normalization would cancel the tools/ hop) resolves to an allowed
         # final file in the source tree, but the preserved alias dangles
         # in the staged tree where the hop does not exist.
-        # The walk starts at the candidate itself (not its parent): a
-        # target that traverses the candidate again (a -> dir/../a with
-        # dir -> deep/nested) exhausts the walk's expansion cap and is
-        # refused here, while the loop pre-pass above keeps detection
-        # lexical and version-independent for plain a <-> b loops.
+        # The walk starts at the candidate itself (not its parent): the
+        # walk splices the candidate's own target when it expands the name,
+        # so passing raw as well would traverse the target twice (and a
+        # target that climbs out, e.g. alias -> ../../README.md, would be
+        # rejected on the second pass). Starting at parent + name keeps
+        # loop semantics in the walk's expansion cap, while the loop
+        # pre-pass above keeps plain a <-> b detection lexical and
+        # version-independent.
         if not _walk_is_staged(
-            lexical_root, Path(os.path.abspath(candidate.parent)), candidate.name, raw
+            lexical_root, Path(os.path.abspath(candidate.parent)), candidate.name
         ):
             raise ValueError(
                 f"symlink {candidate} -> {raw}, which is not staged content; "
