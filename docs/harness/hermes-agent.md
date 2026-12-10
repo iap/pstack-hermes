@@ -110,7 +110,7 @@ skill teaches this redirect; load it before translating a request.
 - **Profile targeting**: `default` configures the confirmed current profile
   (applies immediately); the sticky profile from bare `hermes profile` is
   never inferred to be the session's profile - confirm via `clarify`.
-- **Lean poteto profile** (#326, shipped in #347):
+- **Lean poteto profile** ([#326](https://github.com/iap/pstack-hermes/issues/326), shipped in #347):
   `hermes profile create poteto --no-skills` skips nonessential bundled
   skills (essentials such as the host `hermes-agent` skill still seed) and
   leaves messaging channels behind. Credential mirroring is **on by
@@ -129,8 +129,10 @@ skill teaches this redirect; load it before translating a request.
 
 Hermes itself misbehaving (gateway down, TUI slow, MCP not loading,
 commands not firing) is not this package's bug surface: load
-`pstack:hermes-agent` first (named explicitly - a bare `hermes-agent`
-lookup can resolve to the host's essential bundled skill of the same name),
+`pstack:hermes-agent` first on plugin installs (named explicitly - a bare
+`hermes-agent` lookup can resolve to the host's essential bundled skill of
+the same name; on `skills.external_dirs`-only installs, follow the pstack
+checkout's `skills/hermes-agent/SKILL.md` directly instead),
 run `hermes doctor` preflight, and route to the
 `hermes-guide` plugin's `diagnosing-*` skills when installed. Porting
 behavior belongs to this repository's issues; a host defect that reproduces
