@@ -38,3 +38,26 @@ def test_cli_doctor_stages_package_without_scratch(tmp_path, monkeypatch):
     assert staged_arg != str(pkg)
     assert ".pytest-tmp" not in captured["entries"]
     assert "skills" in captured["entries"]
+
+
+def test_cli_doctor_records_staged_from_on_staging_failure(tmp_path, monkeypatch):
+    pkg = tmp_path / "pkg"
+    (pkg / "skills" / "ok").mkdir(parents=True)
+    (pkg / "plugin.json").write_text("{}", encoding="utf-8")
+    outside = tmp_path / "outside.txt"
+    outside.write_text("secret", encoding="utf-8")
+    try:
+        (pkg / "skills" / "ok" / "link.txt").symlink_to(outside)
+    except OSError:
+        import pytest
+
+        pytest.skip("symlink creation not permitted on this host")
+    fake_hermes = tmp_path / "hermes"
+    fake_hermes.write_text("", encoding="utf-8")
+    monkeypatch.setattr(V, "VENV_HERMES", fake_hermes)
+
+    doc = V.cli_doctor(pkg)
+
+    assert doc["status"] == "error"
+    assert doc["staged_from"] == str(pkg)
+    assert "cmd" not in doc

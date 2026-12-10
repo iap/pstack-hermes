@@ -838,7 +838,13 @@ def cli_doctor(pkg: Path) -> dict:
     negative this staging exists to prevent.
     """
     if not VENV_HERMES.is_file():
-        return {"status": "unavailable", "reason": f"hermes.exe not found: {VENV_HERMES}"}
+        return {"status": "unavailable", "reason": f"hermes.exe not found: {VENV_HERMES}",
+                "staged_from": str(pkg)}
+    # Every return carries staged_from (and cmd once staging succeeds) so the
+    # printed [6] JSON stays diagnostic on failure paths too; the cmd path
+    # itself is a temp dir deleted on return, hence staged_from is the
+    # re-runnable handle.
+    cmd: list[str] | None = None
     try:
         with tempfile.TemporaryDirectory(prefix="pstack-doctor-") as tmp:
             staged = stage_package_copy(pkg, Path(tmp) / "pkg")
@@ -848,12 +854,16 @@ def cli_doctor(pkg: Path) -> dict:
                     cmd, capture_output=True, text=True, timeout=60, env=subprocess_env()
                 )
             except subprocess.TimeoutExpired:
-                return {"status": "timeout", "cmd": cmd, "note": "killed after 60s"}
+                return {"status": "timeout", "cmd": cmd, "note": "killed after 60s",
+                        "staged_from": str(pkg)}
             return {"status": "ran", "cmd": cmd, "exit_code": run.returncode,
                     "stdout": run.stdout, "stderr": run.stderr,
                     "staged_from": str(pkg)}
     except Exception as exc:
-        return {"status": "error", "reason": str(exc)}
+        record: dict = {"status": "error", "reason": str(exc), "staged_from": str(pkg)}
+        if cmd is not None:
+            record["cmd"] = cmd
+        return record
 
 
 # "call-failed" is a rejection: the loader imported and then raised on the
@@ -983,6 +993,9 @@ def main() -> int:
         if doc.get("status") == "ran" and doc.get("exit_code") != 0:
             rep.note(f"plugins doctor exited {doc.get('exit_code')} — recorded as finding (signature "
                      "being verified in parallel), not a package failure")
+        elif doc.get("status") == "error" and "staging" in str(doc.get("reason", "")).lower():
+            rep.note(f"doctor staging refused: {doc.get('reason')} — package content defect, "
+                     "recorded as finding (doctor signature gate is unchanged)")
 
         load_ok = load.get("status") == "ok" \
             and load.get("parsed", {}).get("skill_count") == expected_count(pkg) \

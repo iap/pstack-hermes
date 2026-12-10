@@ -109,7 +109,7 @@ def test_stage_package_copy_rejects_dest_inside_source(tmp_path):
     (pkg / "plugin.json").write_text("{}", encoding="utf-8")
     dest = pkg / "skills" / "staged"
 
-    with pytest.raises(ValueError, match="inside package entry"):
+    with pytest.raises(ValueError, match="inside the package"):
         bans.stage_package_copy(pkg, dest)
 
     assert not dest.exists()
@@ -250,6 +250,33 @@ def test_stage_package_copy_accepts_link_through_symlinked_directory(tmp_path):
 
     assert (dest / "skills" / "ok" / "a.txt").is_symlink()
     assert (dest / "skills" / "ok" / "deep" / "a.txt").is_file()
+
+
+def test_stage_package_copy_rejects_root_relative_symlink(tmp_path):
+    pkg = tmp_path / "pkg"
+    ok = pkg / "skills" / "ok"
+    ok.mkdir(parents=True)
+    (ok / "real.txt").write_text("real", encoding="utf-8")
+    (pkg / "plugin.json").write_text("{}", encoding="utf-8")
+    rooted = "/" + str(ok / "real.txt").replace("\\", "/").lstrip("/")
+    _symlink(rooted, ok / "rootrel.txt")
+    dest = tmp_path / "staged"
+
+    with pytest.raises(ValueError, match="absolute symlink"):
+        bans.stage_package_copy(pkg, dest)
+
+    assert not dest.exists()
+
+
+def test_stage_package_copy_rejects_dest_inside_package(tmp_path):
+    pkg = tmp_path / "pkg"
+    (pkg / "skills").mkdir(parents=True)
+    (pkg / "plugin.json").write_text("{}", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="inside the package"):
+        bans.stage_package_copy(pkg, pkg / "tools" / "staged")
+    with pytest.raises(ValueError, match="inside the package"):
+        bans.stage_package_copy(pkg, pkg)
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="junctions are Windows-only")

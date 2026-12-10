@@ -173,6 +173,24 @@ def test_plugin_doctor_reports_staging_refusal_as_failed_check(tmp_path):
     assert "staging refused" in entry["detail"]
 
 
+def test_plugin_doctor_surfaces_stderr_with_error_verdict(tmp_path, monkeypatch):
+    root = tmp_path / "checkout"
+    (root / "skills" / "ok").mkdir(parents=True)
+    (root / "plugin.json").write_text("{}", encoding="utf-8")
+
+    def fake_run(argv, **kwargs):
+        return subprocess.CompletedProcess(
+            argv, 1, "  ERROR: manifest invalid\n", "traceback-cause-line\n"
+        )
+
+    monkeypatch.setattr(smoke.subprocess, "run", fake_run)
+    entry = smoke.check_plugin_doctor(root, "hermes")
+
+    assert entry["status"] == "fail"
+    assert "ERROR: manifest invalid" in entry["detail"]
+    assert "traceback-cause-line" in entry["detail"]
+
+
 def test_seed_home_check_detects_baseline_contamination(tmp_path):
     active = tmp_path / "active"
     active.mkdir()

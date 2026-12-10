@@ -75,7 +75,24 @@ def _is_junction(path: Path) -> bool:
     return bool(attrs & reparse) and not path.is_symlink()
 
 
-def _walk_is_staged(root: Path, start: Path, raw: str) -> bool:
+def _is_absolute_or_rooted(target: str) -> bool:
+    """True for absolute, root-relative, or drive-relative link targets.
+
+    `os.path.isabs` alone misses Windows forms: on win32 `ntpath.isabs`
+    is False for `/abs`, `\\abs`, and drive-relative `C:foo`, yet all
+    three anchor at the volume/drive instead of the link's directory, so
+    preserved unchanged they would validate the live checkout (or break
+    outright) rather than staged content.
+    """
+    if os.path.isabs(target):
+        return True
+    stripped = target.lstrip()
+    if stripped[:1] in ("/", "\\"):
+        return True
+    return len(stripped) >= 2 and stripped[0].isalpha() and stripped[1] == ":"
+
+
+def _walk_is_staged(root: Path, start: Path, *raw_parts: str) -> bool:
     """True when every name a relative link walk enters is staged content.
 
     Each component is checked before ``..`` cancels it, so a hop such as
@@ -93,7 +110,9 @@ def _walk_is_staged(root: Path, start: Path, raw: str) -> bool:
         stack = list(start.relative_to(root).parts)
     except ValueError:
         return False
-    pending = list(Path(raw).parts)
+    pending: list[str] = []
+    for raw in raw_parts:
+        pending.extend(Path(raw).parts)
     expansions = 0
     while pending:
         part = pending.pop(0)
@@ -114,7 +133,7 @@ def _walk_is_staged(root: Path, start: Path, raw: str) -> bool:
                     return False
                 stack.pop()
                 target = os.readlink(walked)
-                if os.path.isabs(target):
+                if _is_absolute_or_rooted(target):
                     return False
                 pending = list(Path(target).parts) + pending
     return True
@@ -123,10 +142,13 @@ def _walk_is_staged(root: Path, start: Path, raw: str) -> bool:
 def _reject_symlink_loops(candidates: list[Path]) -> None:
     """Reject link chains that loop (or exceed the kernel's 40-hop limit).
 
-    Followed lexically link-by-link so detection works on every Python:
-    older `Path.resolve()` raises `RuntimeError` on a loop, newer versions
-    silently leave it unresolved — either way staging must refuse it here
-    as a `ValueError` callers can report as a failed check.
+    Followed link-by-link with physical-parent hops so detection works on
+    every Python: older `Path.resolve()` raises `RuntimeError` on a loop,
+    newer versions silently leave it unresolved — either way staging must
+    refuse it here as a `ValueError` callers can report as a failed check.
+    (The staged-content walk additionally splices directory links
+    component-by-component; this pre-pass exists so a true loop fails with
+    a loop diagnostic instead of a walk refusal.)
     """
     for candidate in candidates:
         seen: set[str] = set()
@@ -143,8 +165,8 @@ def _reject_symlink_loops(candidates: list[Path]) -> None:
                 raise ValueError(f"symlink loop involving {candidate}; refusing to stage")
             seen.add(key)
             raw = os.readlink(current)
-            if os.path.isabs(raw):
-                break  # absolute targets are rejected by the caller-side check
+            if _is_absolute_or_rooted(raw):
+                break  # absolute/rooted targets are rejected by the caller-side check
             current = Path(os.path.join(os.path.realpath(current.parent), raw))
         else:
             raise ValueError(
@@ -191,7 +213,7 @@ def _reject_escaping_symlinks(pkg: Path, entries: list[Path]) -> None:
     lexical_root = Path(os.path.abspath(pkg))
     for candidate in candidates:
         raw = os.readlink(candidate)
-        if os.path.isabs(raw):
+        if _is_absolute_or_rooted(raw):
             raise ValueError(
                 f"absolute symlink {candidate} -> {raw}; refusing to stage "
                 "(symlink targets must be relative and stay inside the package)"
@@ -202,7 +224,14 @@ def _reject_escaping_symlinks(pkg: Path, entries: list[Path]) -> None:
         # normalization would cancel the tools/ hop) resolves to an allowed
         # final file in the source tree, but the preserved alias dangles
         # in the staged tree where the hop does not exist.
-        if not _walk_is_staged(lexical_root, Path(os.path.abspath(candidate.parent)), raw):
+        # The walk starts at the candidate itself (not its parent): a
+        # target that traverses the candidate again (a -> dir/../a with
+        # dir -> deep/nested) exhausts the walk's expansion cap and is
+        # refused here, while the loop pre-pass above keeps detection
+        # lexical and version-independent for plain a <-> b loops.
+        if not _walk_is_staged(
+            lexical_root, Path(os.path.abspath(candidate.parent)), candidate.name, raw
+        ):
             raise ValueError(
                 f"symlink {candidate} -> {raw}, which is not staged content; "
                 "refusing to stage a link chain through unstaged paths"
@@ -235,16 +264,22 @@ def stage_package_copy(pkg: Path, dest: Path) -> Path:
     must not ride along at any depth: a locked scratch directory otherwise
     fails a doctor run for reasons unrelated to the package. *dest* is
     created (parents included) and should be empty or not yet exist;
-    a destination inside a copied entry is rejected before anything is
-    created, as are junctions, absolute symlinks, and symlinks resolving
-    outside *pkg* or to unstaged content.
+    a destination inside the package is rejected before anything is
+    created, as are junctions, absolute or root-relative symlinks, and
+    symlinks resolving outside *pkg* or to unstaged content.
     """
     entries = [
         pkg / entry
         for entry in sorted(PACKAGE_TOP_LEVEL)
         if (pkg / entry).is_file() or (pkg / entry).is_dir() or (pkg / entry).is_symlink()
     ]
+    pkg_resolved = pkg.resolve()
     dest_resolved = dest.resolve()
+    if dest_resolved == pkg_resolved or dest_resolved.is_relative_to(pkg_resolved):
+        raise ValueError(
+            f"staging destination {dest} is inside the package {pkg}; "
+            "use a temporary directory outside the package (staging refused)"
+        )
     for entry in entries:
         try:
             entry_resolved = entry.resolve()

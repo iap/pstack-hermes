@@ -21,6 +21,11 @@ All notable changes to the pstack-hermes port tooling will be documented in this
   staged copy of the allowlist package top level (`bans.stage_package_copy`),
   so in-tree scratch (`.pytest-tmp`, `.venv`, caches) cannot false-fail
   doctor; the smoke detail line now reports doctor's stdout verdict.
+  Staging refuses unsafe trees before copying anything: escaping, absolute,
+  or root-relative symlinks, Windows junctions, symlink loops, link chains
+  through unstaged paths, generated scratch at any depth, and destinations
+  inside the package — each refusal carries a regression test, and smoke
+  records refusals as failed checks instead of crashing before `--json-out`.
 - Windows test portability: the bash probe in the worktree-audit and
   portability-regression tests now requires bash to open the audit script via
   a path argument, so a WSL launcher on Windows skips those modules instead

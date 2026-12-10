@@ -130,11 +130,11 @@ def check_plugin_doctor(root: Path, hermes: str) -> dict:
             )
     except (OSError, subprocess.TimeoutExpired) as exc:
         return result(name, tier, "fail", f"could not run doctor: {exc}")
-    except ValueError as exc:
+    except Exception as exc:
         # stage_package_copy refuses unsafe trees (escaping/absolute links,
-        # junctions, dest inside source); a refusal is a failed check with
-        # a record, not a crash that skips the remaining checks and the
-        # --json-out summary.
+        # junctions, dest inside source) and any other staging failure must
+        # likewise become a failed check with a record, not a crash that
+        # skips the remaining checks and the --json-out summary.
         return result(name, tier, "fail", f"staging refused: {exc}")
     lines = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
     interesting = next(
@@ -142,18 +142,23 @@ def check_plugin_doctor(root: Path, hermes: str) -> dict:
          if "OK:" in line or "ERROR" in line or "manifest:" in line),
         lines[-1] if lines else "no output",
     )
-    if proc.returncode != 0 and "ERROR" not in interesting:
+    if proc.returncode != 0:
         # A hermes that dies before doctor speaks (env activation, import
         # traceback, repair instruction) reports only on stderr; surface
-        # its last line instead of an unrelated stdout line or "no output".
-        # Successful runs keep ignoring stderr: the host-install warning
-        # there is not the doctor verdict.
+        # its last line. Keep the stdout verdict (even a generic ERROR)
+        # when one exists by appending, and truncate the stdout part so
+        # the stderr tail survives the detail cap. Successful runs keep
+        # ignoring stderr: the host-install warning there is not the
+        # doctor verdict.
         stderr_lines = [line.strip() for line in proc.stderr.splitlines() if line.strip()]
         if stderr_lines:
-            has_verdict = any(key in interesting for key in ("OK:", "manifest:"))
-            interesting = (
-                f"{interesting} | {stderr_lines[-1]}" if has_verdict else stderr_lines[-1]
-            )
+            has_verdict = any(key in interesting for key in ("OK:", "ERROR", "manifest:"))
+            tail = stderr_lines[-1]
+            if has_verdict:
+                budget = max(0, 300 - len(tail) - 3)
+                interesting = f"{interesting[:budget]} | {tail}"
+            else:
+                interesting = tail
     status = "pass" if proc.returncode == 0 else "fail"
     return result(name, tier, status, f"rc={proc.returncode} {interesting[:300]}")
 

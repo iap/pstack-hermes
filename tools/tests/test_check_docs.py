@@ -641,6 +641,23 @@ def test_readme_skill_catalog_accepts_wrapped_valid_counts(tmp_path):
     assert check_docs.check_readme_skill_catalog(root) == []
 
 
+def test_readme_skill_catalog_rejects_stale_second_claim(tmp_path):
+    rows = "| Mode | 1 | `poteto-mode` |\n| Workflow | 1 | `correct` |\n"
+    readme = (
+        "as 2 Markdown skills: one mode skill, 1 workflow skills,\n"
+        "and 0 principles. all 2 skills are discovered. "
+        "2 single-level skills under `skills/<name>/SKILL.md`.\n"
+        "Historically this shipped 99 single-level skills under the old layout.\n\n"
+        "## What ships\n\n| Group | Count | Skills |\n|---|---|---|\n"
+        + rows
+        + "\n## Customizing skills\n"
+    )
+    root = _skill_tree(tmp_path, ["poteto-mode", "correct"], readme)
+    problems = check_docs.check_readme_skill_catalog(root)
+
+    assert any("single-level count claims 99" in p for p in problems), problems
+
+
 VOCAB_MAP_BLOCK = """<!-- VOCAB-MAP-BEGIN -->
 ```json
 {

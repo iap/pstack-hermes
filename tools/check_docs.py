@@ -486,14 +486,16 @@ def check_readme_skill_catalog(root: Path = ROOT) -> list[str]:
     # a stale claim unmatchable (and silently skipped below).
     flat = re.sub(r"\s+", " ", text)
     problems: list[str] = []
-    header = README_SKILL_HEADER_RE.search(flat)
-    if not header:
+    # Every matching claim must agree: validating only the first match
+    # lets a correct early decoy hide a stale later claim (and vice versa).
+    headers = README_SKILL_HEADER_RE.findall(flat)
+    if not headers:
         problems.append("README.md: skill-count header missing")
-    else:
+    for total_s, workflow_s, principles_s in headers:
         claimed = {
-            "total": int(header.group(1)),
-            "workflow": int(header.group(2)),
-            "principles": int(header.group(3)),
+            "total": int(total_s),
+            "workflow": int(workflow_s),
+            "principles": int(principles_s),
         }
         for key, count in claimed.items():
             if count != expected[key]:
@@ -505,14 +507,15 @@ def check_readme_skill_catalog(root: Path = ROOT) -> list[str]:
         ("discovered", README_SKILL_DISCOVERED_RE),
         ("single-level", README_SKILL_SINGLE_RE),
     ):
-        match = pattern.search(flat)
-        if not match:
+        matches = pattern.findall(flat)
+        if not matches:
             problems.append(f"README.md: {label} skill count claim missing")
-        elif int(match.group(1)) != expected["total"]:
-            problems.append(
-                f"README.md: {label} count claims {match.group(1)} skills, "
-                f"skills/ has {expected['total']}"
-            )
+        for claimed_total in matches:
+            if int(claimed_total) != expected["total"]:
+                problems.append(
+                    f"README.md: {label} count claims {claimed_total} skills, "
+                    f"skills/ has {expected['total']}"
+                )
 
     if "## What ships" not in text:
         return problems + ["README.md: '## What ships' catalog section missing"]
