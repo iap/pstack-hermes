@@ -73,6 +73,28 @@ override every row.
 | architect runners | `anthropic/claude-opus-5.5`, `anthropic/claude-fable-5.2` |
 | interrogate reviewers | `anthropic/claude-fable-5.2`, `anthropic/claude-opus-5.5`, `google/gemini-4-neon` |
 
+## Presets
+
+`/setup-pstack` asks for a preset after detection, then a budget; per-role
+edits at confirmation always win over the preset. Only slugs detected in the
+target profile are ever written (`inherit-parent` is always valid).
+
+- **`frontier`** — the shipped panel above, kept only where that slug is
+  detected in the target profile; otherwise the same family's detected slug
+  (highest effort at or below the budget tier).
+- **`stealth/free`** — detected free/stealth slugs only (matching
+  `stealth/*`, containing `:free`, or containing `-free`). Per role: a
+  same-family free variant when detected, else the highest-effort free slug
+  (ties: first detected); panel lists keep their shipped length, cycling
+  distinct free slugs; a role with no free candidate becomes
+  `inherit-parent`.
+- **`custom`** — no preset mapping; start from the current table (or
+  all-`inherit-parent` on a fresh configuration) and choose per role.
+
+Budgets are `large` (xhigh), `medium` (high), and `small` (medium), matching
+upstream. The retired `unlimited` label reads as `large` and is rewritten on
+save: no role runs above xhigh.
+
 ## Example `pstack-models.json`
 
 `setup-pstack` writes one entry per role and overwrites the whole file on
@@ -80,7 +102,7 @@ re-runs, so it stays idempotent. A minimal user panel looks like:
 
 ```json
 {
-  "budget": "unlimited",
+  "budget": "large",
   "roles": {
     "feature, refactoring": "anthropic/claude-opus-5.5",
     "bug-fix": "anthropic/claude-opus-5.5",

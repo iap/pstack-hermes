@@ -31,20 +31,27 @@ Enumerate the model slugs available in the **target profile** (step 0), not just
 
 ### 2. Load current state
 
-The default role-to-model mapping is the shape shown in step 5 below. If `pstack-models.json` already exists in the target profile's home (step 0), read it and treat its `budget` entry and its role values as the current choices. Otherwise start from these defaults. Do NOT try to recover an older in-package `config/models.json`: a plugin update replaces that file with the shipped default before this skill runs, so anything found there is the default rather than the user's saved choices, and copying it forward would silently discard their configuration. If they expected a configuration to still be there, tell them plainly that an update overwrote it and ask them to re-run setup-pstack. A line whose role is not in step 5 is from a retired role. Drop it.
+The default role-to-model mapping is the shape shown in step 5 below. If `pstack-models.json` already exists in the target profile's home (step 0), read it and treat its `budget` entry and its role values as the current choices. Otherwise start from these defaults. A stored `budget` of `unlimited` is retired (upstream dropped the label - no role runs above xhigh); read it as `large` and rewrite it on save. Do NOT try to recover an older in-package `config/models.json`: a plugin update replaces that file with the shipped default before this skill runs, so anything found there is the default rather than the user's saved choices, and copying it forward would silently discard their configuration. If they expected a configuration to still be there, tell them plainly that an update overwrote it and ask them to re-run setup-pstack. A line whose role is not in step 5 is from a retired role. Drop it.
 
-### 3. Budget, map, and confirm
+### 3. Preset, budget, map, and confirm
 
-**(a) Ask for a budget.** Prefer clarify over free text. Offer these four options with these exact labels, and name the current budget when the rule records one.
+**(a) Ask for a preset.** Prefer clarify over free text. Offer these three options with these exact labels.
 
-- `unlimited — keep max`
+- `frontier — strongest detected slugs (shipped defaults where detected)`
+- `stealth/free — detected free/stealth slugs only`
+- `custom — choose per role`
+
+Map the preset onto the 18 roles using detected slugs only (`inherit-parent` is always valid; never write an unconfirmed slug). `frontier` starts from the shipped panel (`config/models.json` defaults, mirrored in `docs/MODELS.md`) and keeps a default only when it is detected, falling back to the same family's detected slug. `stealth/free` considers only detected slugs matching `stealth/*` or containing `:free` or `-free`: per role prefer a same-family free variant, else the highest-effort free slug (ladder below; ties go to the first detected); panel lists keep their shipped length, cycling distinct free slugs; a role with no free candidate becomes `inherit-parent`. `custom` skips preset mapping and starts from the current table (step 2), edited per role in (d). On a re-run, a preset replaces role values wholesale - say so before applying.
+
+**(b) Ask for a budget.** Prefer clarify over free text. Offer these three options with these exact labels, and name the current budget when the rule records one.
+
 - `large — xhigh reasoning`
 - `medium — high reasoning`
 - `small — medium reasoning`
 
-**(b) Apply it.** Build the working table from the skill defaults, and on a re-run keep any role you changed by family, list, or alias (`inherit-parent`). On a fresh configuration every role starts as `inherit-parent` (the parent chat model), so setting concrete slugs is what lets the budget's effort tiers apply. `unlimited` leaves every effort as in that table. `large`, `medium`, and `small` set the effort token of every real slug, panel entries included, to `xhigh`, `high`, or `medium`. The effort token is the last token, or the one before a trailing `fast`, on the ladder `max` > `xhigh` > `high` > `medium` > `low`. If the result is not a detected slug, use the same family's detected slug with the highest effort at or below the target, else mark the role as needing a choice. `inherit-parent` does not change. So `small` turns `claude-opus-5-5-xhigh-fast` into `claude-opus-5-5-medium-fast`, and `gemini-4-neon-xhigh` into `gemini-4-neon-medium`.
+**(c) Apply it.** Build the working table from the preset mapping above (or, for `custom`, the skill defaults) - on a re-run a preset replaces role values wholesale, while `custom` keeps any role you changed by family, list, or alias (`inherit-parent`). On a fresh `custom` configuration every role starts as `inherit-parent` (the parent chat model), so setting concrete slugs is what lets the budget's effort tiers apply. `large`, `medium`, and `small` set the effort token of every real slug, panel entries included, to `xhigh`, `high`, or `medium`. The effort token is the last token, or the one before a trailing `fast`, on the ladder `max` > `xhigh` > `high` > `medium` > `low`. If the result is not a detected slug, use the same family's detected slug with the highest effort at or below the target, else mark the role as needing a choice. `inherit-parent` does not change. So `small` turns `claude-opus-5-5-xhigh-fast` into `claude-opus-5-5-medium-fast`, and `gemini-4-neon-xhigh` into `gemini-4-neon-medium`.
 
-**(c) Show the roles and confirm.** Show every role with its model, marking any real slug not in the detected set as needing a choice. Also list each line step 2 dropped. Ask whether to accept as-is or change specific roles, offering the detected models plus `inherit-parent` (this role runs on the parent chat model) as the options. Prefer clarify over free text. For panel roles (arena runners, architect runners, interrogate reviewers) the value is a list, and one subagent runs per entry, alias entries included, so the list length sets the count. `arena cross-judge pool` is also a list, but Arena selects one value from it whose model family differs from the parent's when possible. `swarm workers` is the default model for every worker unless a race or comparison assigns another model per arm.
+**(d) Show the roles and confirm.** Show every role with its model, marking any real slug not in the detected set as needing a choice. Also list each line step 2 dropped. Ask whether to accept as-is or change specific roles, offering the detected models plus `inherit-parent` (this role runs on the parent chat model) as the options. A preset is a starting point: per-role edits here always win. Prefer clarify over free text. For panel roles (arena runners, architect runners, interrogate reviewers) the value is a list, and one subagent runs per entry, alias entries included, so the list length sets the count. `arena cross-judge pool` is also a list, but Arena selects one value from it whose model family differs from the parent's when possible. `swarm workers` is the default model for every worker unless a race or comparison assigns another model per arm.
 
 ### 4. Validate
 
@@ -56,7 +63,7 @@ Write `pstack-models.json` in the target profile's home (step 0, next to that pr
 
 ```json
 {
-  "budget": "unlimited",
+  "budget": "large",
   "roles": {
     "feature, refactoring": "inherit-parent",
     "bug-fix": "inherit-parent",

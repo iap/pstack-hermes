@@ -48,6 +48,10 @@ All notable changes to the pstack-hermes port tooling will be documented in this
   drops its trigger/budget machinery accordingly (provenance-checked runs
   when present, unresolved threads still block); trigger rights stay
   instruction-enforced - the V2 schema has no codeowner-only trigger key.
+- `setup-pstack` offers model presets (`frontier`, `stealth/free`,
+  `custom`) mapped onto the 18 roles from detected slugs only, and the
+  retired `unlimited` budget label now reads as `large` (upstream-aligned);
+  documented in `docs/MODELS.md`.
 - `benchmark-checklist` wired into the `perf-issue` (baseline acceptance)
   and `hillclimb` (harness freeze) playbooks, so measured numbers are vetted
   before they are trusted.
