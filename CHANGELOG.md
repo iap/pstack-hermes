@@ -42,13 +42,12 @@ All notable changes to the pstack-hermes port tooling will be documented in this
   the slot), so retries and bot stalls
   no longer consume the budget permanently; an early request is proven by
   timestamps against this head's push and Qodo review.
-- CodeRabbit automatic approvals enabled, and the Bot 2 trigger budget is
-  capped at two per PR (one `full review`, one incremental `review`),
-  enforced by the merge gate over answered requests with a ledger-recorded
-  maintainer exception for a verified post-cap fix; after the second trigger
-  the loop closes with replies + resolve instead of re-triggers. Trigger
-  rights stay instruction-enforced: the V2 schema has no codeowner-only
-  trigger key.
+- CodeRabbit is approval-only: automatic approvals enabled, automatic
+  reviews stay off, and agents never post review commands; an incremental
+  `@coderabbitai review` runs solely on CODEOWNER request. The merge gate
+  drops its trigger/budget machinery accordingly (provenance-checked runs
+  when present, unresolved threads still block); trigger rights stay
+  instruction-enforced - the V2 schema has no codeowner-only trigger key.
 
 ## [0.18.0] - 2026-12-09
 

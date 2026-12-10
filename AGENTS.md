@@ -139,6 +139,7 @@ bun run typecheck   # deps + tsc for both watch-pr and orch/bootstrap projects
 Follow [docs/agent/bot-reviews.md](docs/agent/bot-reviews.md). Verify every
 finding against the contract and current code before changing behavior, reply
 in the same thread with evidence, and never resolve threads yourself.
-Gate order: Qodo first (auto), triage its findings, then CodeRabbit
-(`@coderabbitai full review` after a rebase, `review` for a small fix).
+Gate order: Qodo first (auto), triage its findings; CodeRabbit is
+approval-only - reviews run solely on CODEOWNER request (`@coderabbitai
+review`), never routinely.
 <!-- /coderabbit-ai-generated:v1 -->

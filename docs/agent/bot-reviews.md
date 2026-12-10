@@ -47,24 +47,18 @@ contributor-facing short form and must stay consistent with this file.
    (same resolve-all gate) **before** requesting CodeRabbit - the CodeRabbit
    request follows the Qodo triage, never precedes it. Never treat a Qodo
    verdict as a current-head ship gate: that role belongs to CodeRabbit below.
-2. **CodeRabbit** is manual (`.coderabbit.yaml` sets `auto_review.enabled: false`).
-   Post exactly one CodeRabbit request per head SHA, and only after Bot 1 is
-   drained on the current head: every Qodo finding on that head fixed or
-   answered with evidence, with its re-review published and triaged (or the
-   bounded wait expired and ledgered). The gate proves an early request by
-   timestamps - a trigger between this head's push (GitHub head-update
-   events when they exist, never the committer date) and its Qodo review
-   (creation time, the sound bound for in-place edits). A ledgered timeout, or the fork
-   `--allow-no-qodo-review` override, waives both missing coverage and a
-   premature request; without either, both block. Findings that arrive
-   later on the same head drain in the closure round (step 4 of the Round
-   loop) - late arrival does not restart the sequence. Command choice,
-   capacity check, and the single-retry exceptions are in
-   [Trigger discipline](#trigger-discipline-anti-spam). Trigger rights are not
+2. **CodeRabbit** is approval-only (`.coderabbit.yaml` sets
+   `auto_review.enabled: false` and `auto_approvals.enabled: true`). Agents
+   never post review commands. `@coderabbitai review` (incremental only -
+   never `full review`) runs solely when the CODEOWNER explicitly asks for a
+   review; drain Bot 1 on the current head first (or ledger the bounded-wait
+   timeout). When a review does run, its findings drain in the closure round
+   (step 4 of the Round loop) like Bot 1's. A clean review approves itself
+   automatically once threads are resolved and pre-merge checks pass; an
+   approval never replaces the merge gate. Trigger rights are not
    configurable in `.coderabbit.yaml` (no such V2 key exists; verified
-   against the schema): only repo collaborators can trigger usefully, agents
-   post as the codeowner account, and the gate counts every trigger. Do not
-   add invented keys.
+   against the schema) - do not add invented keys. Owner-requested reviews:
+   [below](#owner-requested-reviews-exception).
 
 ## Bot-authored PRs (dependabot)
 
@@ -90,20 +84,15 @@ Observed on #210/#211 (Nov 2026), superseded by #235.
 
 Green CI alone is insufficient. `skipping` = no verdict (not clean). `neutral` = not clean. `pending` = not clean.
 
-Two distinct gates — do not confuse them:
-
-- **Trigger gate (start the CodeRabbit review):** Qodo *resolved* — every Qodo
-  finding is fixed or answered with evidence and dismissal triggers posted, and
-  its review is on the current head. Apart from a cross-repo-conflict dismissal
-  (open by design — see resolution mechanics), Bot-1 threads are closed before
-  the CodeRabbit request.
-- **Merge gate (ship):** ALL findings from both bots resolved — Bot 1 *and* Bot 2
-  threads closed via their own triggers, CodeRabbit clean on the current head, CI
-  green, local gates pass. A Qodo cross-repo-conflict dismissal is *answered* but
-  stays open by Qodo's design; GitHub resolution (the maintainer's button /
-  `resolveReviewThread`) closes that thread, satisfying the gate — until the
-  maintainer resolves it, it stays an explicit open ledger item. If GitHub-side
-  resolution is unavailable, escalate as an issue; do not merge around it.
+One merge gate: ALL findings from both bots resolved - Bot 1 threads closed
+via their own triggers, Bot 2 threads (when an owner-requested review ran)
+closed via theirs, Qodo coverage of the current head (reviewed, or ledgered
+timeout / fork override), CI green, local gates pass. A Qodo
+cross-repo-conflict dismissal is *answered* but stays open by Qodo's design;
+GitHub resolution (the maintainer's button / `resolveReviewThread`) closes
+that thread, satisfying the gate - until the maintainer resolves it, it stays
+an explicit open ledger item. If GitHub-side resolution is unavailable,
+escalate as an issue; do not merge around it.
 
 ## SHA-bound verdicts
 
@@ -131,11 +120,10 @@ commit and is never treated as a current-head verdict.
   read `skipping`/`pending` while CodeRabbit is rate-limited; trust the request
   response over the bucket.
 - `in_progress` that never moves — **paused**, not slow. After a run of new commits
-  CodeRabbit posts a "Reviews paused" note and stops. Send `@coderabbitai resume`,
-  then `@coderabbitai review`. A paused review never times out. Prefer fewer, larger
-  fix pushes over one commit per finding. One `resume` + `review` pair per head SHA;
-  a second consecutive pause on that same head SHA escalates to the maintainer,
-  not another trigger.
+  CodeRabbit posts a "Reviews paused" note and stops. For an owner-requested
+  review, send `@coderabbitai resume` once; a paused review never times out.
+  Prefer fewer, larger fix pushes over one commit per finding. A second
+  consecutive pause on that same head escalates to the maintainer.
   The threshold is CodeRabbit's `auto_pause_after_reviewed_commits`; this repo
   does not set it, so the vendor default applies. Its own pause notice and its
   published schema disagree on the key's nesting
@@ -151,76 +139,30 @@ commit and is never treated as a current-head verdict.
   `in_progress` check can still be a pause; follow the pause recovery above.
   Do not send `resume` unless the stuck `in_progress` state is actually observed.
 
-Request budget: at most two review triggers per PR - one `full review` (the
-first request, after Qodo's findings are drained) and one incremental `review`
-after batched fixes (or for a pause recovery pair). After the second trigger,
-never trigger again: reply in-thread with evidence, resolve every outstanding
-thread, and merge only when the gate is clean. Sole
-exception: a verified fix pushed after the cap leaves the head without a
-verdict - stop and escalate; the maintainer may approve one additional
-incremental review (after batching fixes and draining Bot 1 on that head) by
-recording `Extra review approved on <head>` in the ledger. That approval
-authorizes the request, never a merge around the gate. Bot 1
-still auto-reviews every head, so fix pushes are never unreviewed. A
-rate-limited request consumes no slot, so retry the **same** command once
-after the reported ETA; a second rate-limit on the same head SHA escalates. A
-second pause on the same head SHA also escalates to the maintainer instead of
-another trigger. Do not re-send because a verdict is slow - that is noise, not
-pressure. `tools/pr_merge_gate.py` blocks a PR whose answered `full review`
-requests exceed one, or whose first request preceded Qodo's review of the
-current head. Automatic approvals are enabled (`.coderabbit.yaml`): a clean
-review approves itself once threads are resolved and pre-merge checks pass, so
-after the final trigger the closure is replies + resolve, not re-triggers.
+Quota for owner-requested reviews: they still consume the included-review
+limit. Probe capacity with `@coderabbitai rate limit` (free) before asking;
+if none is available, record the ETA in the round ledger and wait - a
+rate-limited request consumes no slot, so retry the same command once after
+the reported ETA. A second rate-limit on the same head escalates. Never
+re-send because a verdict is slow - that is noise, not pressure. Automatic
+approvals are enabled (`.coderabbit.yaml`): a clean review approves itself
+once threads are resolved and pre-merge checks pass.
 
-## Trigger discipline (anti-spam)
+## Owner-requested reviews (exception)
 
-Requesting a review is not free: every `@coderabbitai review` / `full review`
-counts as one review event against CodeRabbit's included-review limit. Follow
-this order:
+Reviews are owner-optional: agents never trigger them routinely. When the
+CODEOWNER asks for one:
 
-1. **Batch before trigger.** Fix all findings (or as many as possible) in one
-   push. Do not trigger after each commit.
-2. **Content guard, not just SHA.** Fetch the last CodeRabbit review's
-   `commit.oid` from `latestReviews`. If it equals `headRefOid`, do not trigger,
-   except the single rate-limit/cause-fixed retry.
-   If the SHA differs but `git diff --quiet <reviewed-oid> HEAD` is clean (the
-   tree is unchanged), do not trigger either: a signature-only amend or a
-   merge-only head can return "No files to review" and leave the check
-   `skipping`. Record that and escalate if a SHA-bound verdict is required.
-3. **Capacity check.** Post `@coderabbitai rate limit` (free, no review consumed)
-   before requesting. If no included review is available, record the ETA in the
-   round ledger and wait. There is no fixed cooldown; use the reported ETA.
-4. **Choose one command.** `full review` overrides configuration skips (draft,
-   disabled auto-review) but not a rate limit, a missing seat, or no reviewable
-   files.
+1. Batch fixes first; drain Bot 1 on the current head (or ledger the timeout).
+2. Probe `@coderabbitai rate limit` (free); wait out any ETA (one retry after).
+3. Post exactly `@coderabbitai review` - incremental only, never `full review`.
+4. Wait for the verdict; never re-send while pending/in_progress. `resume`
+   once only on an observed pause (stuck `in_progress` + pause note).
+5. Drain findings in-thread, resolve via the bot triggers, and let automatic
+   approval land when clean. An approval never replaces the merge gate.
 
-   | Situation | Command |
-   |---|---|
-   | First pass on a new PR | `@coderabbitai full review` |
-   | After rebase, force-push, or large accumulated diff | `@coderabbitai review` if a `full review` was already used, else `full review` |
-   | Small fix push in the same round | `@coderabbitai review` |
-   | No new content since the last reviewed commit/tree | none |
-   | Rate-limited, reported ETA elapsed | retry the same command once (no slot consumed) |
-   | `in_progress` paused | `@coderabbitai resume` then `@coderabbitai review` once |
+Known limits of the machine check (the rest stays human):
 
-5. **Wait for the verdict.** Never trigger while the check is `pending` or
-   `in_progress`, or merely because it is slow - except the confirmed pause
-   recovery pair in the table or the single rate-limit/cause-fixed retry.
-   Confirm the verdict is current for the head
-   (see [SHA check](#sha-check) below).
-6. **Budget and escalation.** See the request budget above: at most two triggers
-   per PR (one `full review`, one incremental `review`), then closure only.
-   A second rate-limit or pause on the same head SHA escalates to the
-   maintainer.
-
-Known limits of the machine check (the rest stays human) - CodeRabbit rewrites
-one check run per head, so triggers are inferred from comments:
-
-- Only answered `full review` requests count against the budget: a
-  rate-limited trigger or one that was never answered consumes no slot.
-- A Qodo review that arrives after the documented timeout can look
-  out-of-order retroactively; the ledger's `Qodo: no review` marker is the
-  waiver.
 - "Qodo resolved" beyond "Qodo reviewed the head" is a human judgement: Qodo
   edits one comment in place, so its resolution state is not machine-readable.
 - Edited or deleted comments change the audit trail; the gate reads current
@@ -237,17 +179,16 @@ one check run per head, so triggers are inferred from comments:
    the same bounded wait; dismissal replies never do. Triage whatever it raises
    before step 3. At most two re-review
    cycles per head SHA; a further re-review request on that head escalates.
-3. Request CodeRabbit on the current head after the capacity check
-   (`full review` first pass / rebase / force-push / large diff; `review` for
-   small fix push). Confirm the verdict is current for the head
-   ([SHA check](#sha-check)).
+3. Bot 2 is approval-only: no review runs unless the CODEOWNER asked for one
+   (incremental `@coderabbitai review`). If one ran, confirm its verdict is
+   current for the head ([SHA check](#sha-check)); otherwise this step is a
+   no-op and Bot 1 + CI carry the head.
 4. Closure: drain both bots' remaining findings on the current head. Qodo
    re-reviews automatically on every new head, so a late Qodo review usually
    lands after CodeRabbit is already resolved - triage it here, in the same
-   closure round, instead of restarting the sequence. Every round that fixes
-   findings requires one CodeRabbit request after all fixes are pushed -
-   within the two-trigger budget above; after the cap, escalate (or use the
-   ledger-approved exception) instead of triggering. A
+   closure round, instead of restarting the sequence. Fixes are not
+   re-reviewed by Bot 2 unless the CODEOWNER asks again; Bot 1 auto-reviews
+   every head, so no head is unreviewed. A
    new head starts the bounded Qodo wait again before step 3 (step 2); a
    late finding on the same head never re-opens it.
 5. Merge only when all gate conditions hold.
@@ -450,13 +391,12 @@ query($owner:String!,$repo:String!,$pr:Int!){
 cannot be pushed out of the window by later reviews from someone else.
 
 **SHA check.** A CodeRabbit review thread is current only when its
-`commit.oid` equals `headRefOid`. A review verdict is current in three cases:
-its review object sits on the head; its review object sits on an ancestor and
-the head's own CodeRabbit check is a real `success`; or no review object exists
-but a real `success` check from the `coderabbitai` app on the head has zero
-unresolved threads. Any other `commit.oid` (or an `originalCommit.oid` behind
-the head) is stale and is not clean. Qodo's open-PR review is recorded at its
-own commit and is not a current-head verdict.
+`commit.oid` equals `headRefOid`; any other `commit.oid` (or an
+`originalCommit.oid` behind the head) is stale. Reviews are owner-optional:
+when one ran, confirm its verdict is current for the head before trusting
+it, and never re-request one on a new head unless the CODEOWNER asks again.
+Qodo's open-PR review is recorded at its own commit and is not a
+current-head verdict. Never post a Qodo trigger in the automatic setup.
 Re-request CodeRabbit on the new head; never post a Qodo trigger in the
 automatic setup.
 
