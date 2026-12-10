@@ -851,11 +851,23 @@ def test_total_review_budget_counts_incrementals():
         coderabbit_reviews_total=total,
     )
     assert any("reviews requested 3 times" in p for p in problems)
-    # The ledger-approved exception waives the total budget only.
+    # The ledger-approved exception adds exactly one slot (total 3 passes).
     assert gate.evaluate(
         [CR_CLEAN], BODY_CLEAN, coderabbit_full_reviews=full,
         coderabbit_reviews_total=total, extra_review_approved=True,
     ) == []
+    # A fourth answered review exceeds even the approved budget.
+    comments += [
+        _comment("iap", "@coderabbitai review", "2026-01-01T04:00:00Z"),
+        _comment("coderabbitai[bot]", "Review finished.", "2026-01-01T04:10:00Z"),
+    ]
+    full4, total4 = gate._count_reviews(gate._trigger_times(comments), comments)
+    assert (full4, total4) == (1, 4)
+    problems = gate.evaluate(
+        [CR_CLEAN], BODY_CLEAN, coderabbit_full_reviews=full4,
+        coderabbit_reviews_total=total4, extra_review_approved=True,
+    )
+    assert any("reviews requested 4 times" in p for p in problems)
 
 
 def test_ledger_extra_review_marker_is_head_specific_and_manual_only():

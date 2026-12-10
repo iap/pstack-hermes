@@ -155,7 +155,7 @@ Request budget: at most two review triggers per PR - one `full review` (the
 first request, after Qodo's findings are drained) and one incremental `review`
 after batched fixes (or for a pause recovery pair). After the second trigger,
 never trigger again: reply in-thread with evidence, resolve every outstanding
-thread, and merge when the gate is clean or on maintainer judgement. Sole
+thread, and merge only when the gate is clean. Sole
 exception: a verified fix pushed after the cap leaves the head without a
 verdict - stop and escalate; the maintainer may approve one additional
 incremental review (after batching fixes and draining Bot 1 on that head) by

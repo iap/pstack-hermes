@@ -544,16 +544,12 @@ def evaluate(
             f"CodeRabbit full review requested {coderabbit_full_reviews} times; "
             "the budget is one per PR"
         )
-    if (
-        coderabbit_reviews_total is not None
-        and coderabbit_reviews_total > 2
-        and not extra_review_approved
-    ):
+    review_budget = 2 + int(extra_review_approved)
+    if coderabbit_reviews_total is not None and coderabbit_reviews_total > review_budget:
         problems.append(
             f"CodeRabbit reviews requested {coderabbit_reviews_total} times; "
-            "the budget is two per PR (one full review, one incremental) - "
-            "record `Extra review approved on <head>` in the ledger for a "
-            "maintainer-authorized exception"
+            "the budget is two per PR (one full review, one incremental; a "
+            "ledger-recorded `Extra review approved on <head>` adds one)"
         )
     if coderabbit_trigger_out_of_order and not qodo_no_review:
         problems.append(
