@@ -1,8 +1,9 @@
-# CodeRabbit configuration - manual-only review model.
+# CodeRabbit configuration - approval-only model.
 # review_status: false suppresses the "Review skipped" status message;
-# auto_review.enabled: false means a push never starts a review.
-# Trigger policy (commands, per-head budget, rate limits, skip states) lives in
-# docs/agent/bot-reviews.md; request only after Qodo triage.
+# auto_review.enabled: false means a push never starts a review; reviews run
+# only on explicit CODEOWNER request (@coderabbitai review, incremental).
+# Automatic approvals approve clean reviews. Policy lives in
+# docs/agent/bot-reviews.md; agents never post review commands routinely.
 reviews:
   review_status: false
   auto_review:
@@ -12,3 +13,9 @@ reviews:
   # Exact default patterns re-include them without becoming an allowlist.
   path_filters:
     - "**/*.lock"
+  # Automatic approvals: a clean manual review approves itself once required
+  # threads are resolved and pre-merge checks pass. It counts as an approval
+  # only where branch rules require one; it never merges. Author approve /
+  # resolve commands stay allowed (allow_author_approval defaults true).
+  auto_approvals:
+    enabled: true

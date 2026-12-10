@@ -41,10 +41,11 @@ Everything below follows from that rule.
 
 ## Do not
 
-- Merge a PR while CodeRabbit's check is `skipping`, `neutral`, or `pending`, or
-  with an unchecked box in the PR body's bot-review section.
-  `skipping`/`neutral` means *no verdict*, not clean. Run `python tools/pr_merge_gate.py <n>` first — green
-  CI alone is not the merge gate ([docs/agent/bot-reviews.md](docs/agent/bot-reviews.md)).
+- Merge a PR while any check is `pending`/failed, or with an unchecked box
+  in the PR body's bot-review section. A `skipping` CodeRabbit check means
+  no review was requested (owner-optional) and never blocks by itself.
+  Run `python tools/pr_merge_gate.py <n>` first — green CI alone is not the
+  merge gate ([docs/agent/bot-reviews.md](docs/agent/bot-reviews.md)).
 
 - Do not run a converter or rebuild step to produce the package surfaces.
   Edit `plugin.json`, `skills/`, `config/`, `assets/`, `README.md` and
@@ -139,6 +140,7 @@ bun run typecheck   # deps + tsc for both watch-pr and orch/bootstrap projects
 Follow [docs/agent/bot-reviews.md](docs/agent/bot-reviews.md). Verify every
 finding against the contract and current code before changing behavior, reply
 in the same thread with evidence, and never resolve threads yourself.
-Gate order: Qodo first (auto), triage its findings, then CodeRabbit
-(`@coderabbitai full review` after a rebase, `review` for a small fix).
+Gate order: Qodo first (auto), triage its findings; CodeRabbit is
+approval-only - reviews run solely on CODEOWNER request (`@coderabbitai
+review`), never routinely.
 <!-- /coderabbit-ai-generated:v1 -->

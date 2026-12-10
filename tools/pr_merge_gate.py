@@ -3,18 +3,16 @@
 
 Green CI is not the merge gate. The repository requires all of:
 
-- CodeRabbit **clean on the current head** — a `skipping` check means *never
-  requested*, which is not clean;
-- every Qodo finding fixed or answered with evidence;
+- every Qodo finding fixed or answered with evidence (CodeRabbit reviews are
+  owner-optional; when one ran, its findings are triaged like Qodo's);
 - every review thread resolved;
 - CI green, local gates passing.
 
-This tool checks the machine-readable half: the check runs, the CodeRabbit
-verdict on the head (its latest review's commit, or a clean check when no
-review object follows), the head named by the latest Qodo comment, the
-unchecked boxes in the PR body's ``## Bot review (gate)`` section, unresolved
-review threads, whether Qodo reviewed the current head before CodeRabbit
-was requested, and that the round-ledger comment names the current head
+This tool checks the machine-readable half: the check runs (CI green, no
+failed or unfinished run, CodeRabbit runs provenance-checked when present),
+the head named by the latest Qodo comment, the unchecked boxes in the PR
+body's ``## Bot review (gate)`` section, unresolved review threads, and that
+the round-ledger comment names the current head
 (same-repo PRs only; the ledger workflow does not publish for forks). Qodo
 triage decisions and local gates stay human - the tool never claims they are
 done, only that nothing machine-visible blocks the merge.
@@ -44,9 +42,6 @@ from pathlib import Path
 
 # GitHub's app slug for CodeRabbit. A matching check *name* is not proof.
 CODERABBIT_APP = "coderabbitai"
-# The review check's own name. CodeRabbit also publishes separate pre-merge
-# checks from the same app; only this one proves a review ran.
-CODERABBIT_REVIEW_CHECK = "coderabbit"
 
 # A finished check with one of these conclusions fails the gate.
 FAILING = {
@@ -64,28 +59,6 @@ STALE = {"STALE"}
 CODERABBIT_LOGINS = frozenset({"coderabbitai[bot]"})
 QODO_LOGINS = frozenset({"qodo-code-review[bot]", "qodo-code-review"})
 QODO_COMMIT_RE = re.compile(r"github\.com/[^/\s]+/[^/\s]+/commit/([0-9a-f]{40})")
-# A human's CodeRabbit review request: the command alone on a line (outside a
-# fence or block quote), with either documented handle and optional --flags.
-# `resolve`, `rate limit`, `resume` and `approve` are commands too, but they are
-# not review requests.
-CODERABBIT_TRIGGER_RE = re.compile(
-    r"^@coderabbit(?:ai)?\s+(full\s+)?review(?:\s+--[\w-]+(?:=\S+)?)*\s*$",
-    re.IGNORECASE,
-)
-# Reply classification for full-review counting. Each CodeRabbit comment is
-# exactly one kind (answer wins over rate), so a completion that mentions
-# rate limits still counts and a rate-limit refusal never becomes an answer.
-# Generic acknowledgments ("Action performed", "Review triggered") match
-# neither: a thread-resolution ack must not spend a review slot.
-CODERABBIT_ANSWER_MARKERS = (
-    "review finished",
-)
-CODERABBIT_RATE_MARKERS = (
-    "review rate limited",
-    "included review limit is currently reached",
-    "next included review will be available",
-    "more included reviews will be available",
-)
 NOOP_CHECK_MARKERS = (
     "no files to review",
     "review limit reached",
@@ -100,11 +73,17 @@ CHECKED_RE = re.compile(r"^\s*[-*]\s*\[[xX]\]\s*(.+?)\s*$", re.MULTILINE)
 # Every attestation the template asks for, keyed by a distinctive fragment.
 # Deleting a box must fail the gate, so presence is checked separately from
 # whether the box is ticked.
-REQUIRED_BOXES = {
+REQUIRED_BOXES: dict[str, str | tuple[str, ...]] = {
     "Qodo findings triaged": "qodo [bot] findings triaged",
-    "CodeRabbit requested and clean": "coderabbit requested",
+    # One CodeRabbit attestation. The legacy needles keep PRs opened from the
+    # previous template valid during the rollout; they attest triage, never
+    # approval - live checks carry the truth either way.
+    "CodeRabbit feedback triaged": (
+        "coderabbit feedback triaged",
+        "coderabbit requested",
+        "coderabbit approval",
+    ),
     "all Bot 1 + Bot 2 threads resolved": "review threads resolved",
-    "no skipping/pending CodeRabbit check": "no `skipping` / `pending` coderabbit check",
     "round ledger updated": "round ledger comment updated",
 }
 
@@ -127,15 +106,6 @@ def _app(entry: dict) -> str:
     return str(app.get("slug") or "") if isinstance(app, dict) else ""
 
 
-def _noop_check(entry: dict) -> bool:
-    """True when a successful CodeRabbit check is a no-op/rate-limit response."""
-    output = entry.get("output")
-    if not isinstance(output, dict):
-        return False
-    text = f"{output.get('title') or ''} {output.get('summary') or ''}".casefold()
-    return any(marker in text for marker in NOOP_CHECK_MARKERS)
-
-
 def _flatten_pages(value: object) -> list[dict]:
     """Flatten `gh api --paginate --slurp` output into one list of objects."""
     if isinstance(value, dict):
@@ -154,20 +124,6 @@ def _flatten_pages(value: object) -> list[dict]:
 def _login(entry: dict) -> str:
     user = entry.get("user")
     return str(user.get("login") or "").casefold() if isinstance(user, dict) else ""
-
-
-def _latest_coderabbit_review(reviews: list[dict]) -> dict | None:
-    """Latest CodeRabbit review, ordered by submission then id."""
-    candidates = [review for review in reviews if _login(review) in CODERABBIT_LOGINS]
-    if not candidates:
-        return None
-    return max(
-        candidates,
-        key=lambda review: (
-            str(review.get("submitted_at") or ""),
-            int(review.get("id") or 0),
-        ),
-    )
 
 
 def _reviewed_head_of(body: str) -> str | None:
@@ -199,185 +155,6 @@ def _latest_qodo_commit(comments: list[dict]) -> str | None:
     return max(found)[2] if found else None
 
 
-def _trigger_times(comments: list[dict]) -> list[tuple[str, bool]]:
-    """(created_at, is_full) for each CodeRabbit review request by a human.
-
-    Bot authors are excluded: CodeRabbit's own replies, Qodo, and any `*[bot]`
-    account. Only a comment that is exactly the command (ignoring surrounding
-    whitespace) counts, so quoted, fenced, block-quoted, and in-prose mentions
-    are ignored - the command is meant to be posted on its own.
-    """
-    out: list[tuple[str, bool]] = []
-    for comment in comments:
-        login = _login(comment)
-        if not login or login.endswith("[bot]") or login in QODO_LOGINS:
-            continue
-        match = CODERABBIT_TRIGGER_RE.match(str(comment.get("body") or "").strip())
-        if match:
-            out.append((str(comment.get("created_at") or ""), bool(match.group(1))))
-    return out
-
-
-def _classify_bot_reply(body: str) -> str | None:
-    """Classify one CodeRabbit reply: "answer", "rate", or None (other).
-
-    Mutually exclusive per comment: a completion marker wins over rate-limit
-    wording, so rate-limit discussion inside real review content cannot
-    erase a completed request. Acknowledgments (thread resolution, review
-    start) match neither and consume nothing.
-    """
-    text = body.casefold()
-    if any(marker in text for marker in CODERABBIT_ANSWER_MARKERS):
-        return "answer"
-    if any(marker in text for marker in CODERABBIT_RATE_MARKERS):
-        return "rate"
-    return None
-
-
-def _count_full_reviews(triggers: list[tuple[str, bool]], comments: list[dict]) -> int:
-    """Full-review requests that consumed a slot.
-
-    Events are paired in time order over *all* review requests, full and
-    incremental alike: a request opens a slot, a rate-limit reply closes
-    the most recent open request without consuming it (a retry then opens a
-    fresh slot), and an answered reply closes the most recent open request
-    and consumes it - incrementing the count only when that request was a
-    full review. An answer therefore cannot spend a full-review slot for an
-    incremental request, and a request that was never answered consumes no
-    slot at all.
-    """
-    events: list[tuple[str, int, str, bool]] = []
-    for when, is_full in triggers:
-        if when:
-            events.append((when, 0, "trigger", is_full))
-    for comment in comments:
-        if _login(comment) not in CODERABBIT_LOGINS:
-            continue
-        when = str(comment.get("created_at") or "")
-        if not when:
-            continue
-        kind = _classify_bot_reply(str(comment.get("body") or ""))
-        if kind is not None:
-            events.append((when, 1, kind, False))
-    events.sort(key=lambda e: (e[0], e[1]))
-    count = 0
-    stack: list[bool] = []
-    for _when, _order, kind, is_full in events:
-        if kind == "trigger":
-            stack.append(is_full)
-        elif kind == "rate":
-            if stack:
-                stack.pop()
-        else:  # answered
-            if stack and stack.pop():
-                count += 1
-    return count
-
-
-def _qodo_reviewed_head(comments: list[dict], head_sha: str) -> bool:
-    """True when a Qodo code-review comment names the current head.
-
-    A Qodo review of an older head does not cover the current head: Qodo
-    re-reviews automatically on every new head, so a trigger that compared
-    only against the first-ever Qodo review passed while the current head's
-    re-review was still unpublished. The ledger no-review marker remains the
-    timed waiver for a head Qodo never reviewed.
-    """
-    if not head_sha:
-        return False
-    for comment in comments:
-        if _login(comment) not in QODO_LOGINS:
-            continue
-        body = str(comment.get("body") or "")
-        if "code review by qodo" not in body.casefold():
-            continue
-        if _reviewed_head_of(body) == head_sha:
-            return True
-    return False
-
-
-def _head_qodo_time(comments: list[dict], head_sha: str) -> str | None:
-    """Earliest creation timestamp of a Qodo code-review comment naming the head.
-
-    Creation time is the sound bound for in-place edits: Qodo edits one
-    comment per PR, so `updated_at` moves on every later resolution edit and
-    would false-positive legitimate requests. A request in the unprovable
-    edit window therefore drains in closure instead of stamping premature.
-    """
-    if not head_sha:
-        return None
-    times = []
-    for comment in comments:
-        if _login(comment) not in QODO_LOGINS:
-            continue
-        body = str(comment.get("body") or "")
-        if "code review by qodo" not in body.casefold():
-            continue
-        if _reviewed_head_of(body) == head_sha:
-            when = str(comment.get("created_at") or "")
-            if when:
-                times.append(when)
-    return min(times) if times else None
-
-
-def _head_push_time(events: list[dict], head_sha: str) -> str | None:
-    """When this exact SHA became the PR head, from GitHub's own records.
-
-    The REST issue-events feed has no `synchronize` records and no
-    opening-head record (verified on #347/#356), and the current commit
-    list describes the diff against the current base, not head history -
-    a retargeted PR can show one commit that was not the opening head.
-    The only head-update evidence the feed publishes is
-    `head_ref_force_pushed`, which carries the new commit's SHA and
-    timestamp: the latest such event naming this SHA is when it became
-    the head. Ordinary pushes publish no record, so their push time is
-    unknown and stamps no prematurity (the coverage gate still applies);
-    the committer date is never proof.
-    """
-    force_times = []
-    for event in events:
-        if event.get("event") != "head_ref_force_pushed":
-            continue
-        if str(event.get("commit_id") or "") == head_sha:
-            when = str(event.get("created_at") or "")
-            if when:
-                force_times.append(when)
-    return max(force_times) if force_times else None
-
-
-def _premature_trigger(
-    triggers: list[tuple[str, bool]], push_time: str | None, qodo_time: str | None
-) -> bool:
-    """True when a review request was made for this head before Qodo reviewed it.
-
-    Only timestamp-proven prematurity counts: a request in [push_time,
-    qodo_time). Requests before the head was pushed belong to older heads,
-    and missing coverage alone (no qodo_time) is reported through the
-    waiver-aware no-review path, never as an ordering failure - so the
-    fork override (`--allow-no-qodo-review`) cannot erase a proven
-    premature request, and cannot be blocked by a head Qodo never reached.
-    """
-    if not push_time or not qodo_time:
-        return False
-    return any(push_time <= when < qodo_time for when, _is_full in triggers if when)
-
-
-def _first_qodo_time(comments: list[dict]) -> str | None:
-    """Earliest timestamp of a Qodo code-review comment, or None.
-
-    Kept for compatibility with older tests and callers; the gate itself
-    uses the head-specific _qodo_reviewed_head check.
-    """
-    times = [
-        str(comment.get("created_at") or "")
-        for comment in comments
-        if _login(comment) in QODO_LOGINS
-        and "code review by qodo" in str(comment.get("body") or "").casefold()
-    ]
-    times = [t for t in times if t]
-    return min(times) if times else None
-
-
 def bot_section(body: str) -> tuple[list[str], list[str]] | None:
     """(checked, unchecked) labels in the bot-review section, or None when absent."""
     match = BOT_SECTION_RE.search(body or "")
@@ -401,14 +178,9 @@ def evaluate(
     unresolved_threads: int | None = None,
     ledger_head: str | None = None,
     head_sha: str | None = None,
-    coderabbit_review: dict | None = None,
-    coderabbit_review_ancestor: bool = False,
     qodo_commit: str | None = None,
     qodo_no_review: bool = False,
     ledger_required: bool = True,
-    coderabbit_full_reviews: int | None = None,
-    coderabbit_trigger_out_of_order: bool = False,
-    coderabbit_trigger_no_qodo: bool = False,
 ) -> list[str]:
     """Return the blocking problems; empty means the machine-checkable gate is clean.
 
@@ -419,8 +191,6 @@ def evaluate(
     forever, and a later SKIPPED still supersedes an earlier SUCCESS.
     """
     problems: list[str] = []
-    coderabbit_seen = False
-    coderabbit_clean = False
 
     def _latest_key(entry: dict) -> tuple[int, str]:
         # Order by creation, never completion: an older run that finishes late
@@ -453,8 +223,6 @@ def evaluate(
         # decides, so a forged job name is reported rather than trusted.
         name_says_coderabbit = "coderabbit" in name.lower()
         looks_like_coderabbit = name_says_coderabbit or app == CODERABBIT_APP
-        if looks_like_coderabbit:
-            coderabbit_seen = True
 
         # Legacy commit statuses carry their state in `conclusion` here, and
         # `state: pending` is the only unfinished marker they have.
@@ -464,86 +232,30 @@ def evaluate(
         if conclusion in FAILING or conclusion in STALE:
             problems.append(f"check failed: {name} ({conclusion})")
             continue
-        if looks_like_coderabbit:
-            if app != CODERABBIT_APP:
-                if app:
-                    problems.append(
-                        f"{name} check comes from app '{app}', not '{CODERABBIT_APP}'; "
-                        "a matching name is not a bot verdict"
-                    )
-                else:
-                    problems.append(
-                        f"{name} check has no app provenance; request `@coderabbitai full review` "
-                        "and read the resulting check run"
-                    )
-            elif conclusion != "SUCCESS":
-                # Only a successful verdict counts: `neutral`, `stale` and
-                # anything else mean no review happened.
+        if looks_like_coderabbit and app != CODERABBIT_APP:
+            # CodeRabbit reviews are owner-optional, so a missing or skipped
+            # CodeRabbit run never blocks; a run claiming the name without
+            # the bot's app provenance is forged and does.
+            if app:
                 problems.append(
-                    f"CodeRabbit is not clean on this head (conclusion={conclusion or 'none'}); "
-                    "only `success` counts, and `skipping` means no verdict"
+                    f"{name} check comes from app '{app}', not '{CODERABBIT_APP}'; "
+                    "a matching name is not a bot verdict"
                 )
-            elif _noop_check(entry):
+            else:
                 problems.append(
-                    "CodeRabbit check is a no-op or rate-limit response, not a verdict"
+                    f"{name} check has no app provenance; "
+                    "a matching name is not a bot verdict"
                 )
-            elif (
-                name.casefold() == CODERABBIT_REVIEW_CHECK
-                and entry.get("_pr_bound", True)
-            ):
-                # The review check itself, a real SUCCESS from the bot's app
-                # (not a no-op), and bound to this pull request: the head has a
-                # clean CodeRabbit verdict even if no review object follows.
-                coderabbit_clean = True
-
-    if not coderabbit_seen:
-        problems.append("no CodeRabbit check on this head; request `@coderabbitai full review`")
 
     if head_sha is not None:
-        if coderabbit_review is None:
-            # CodeRabbit only publishes a review object when it has something
-            # to say, so a clean pass can leave none behind. Trust that pass
-            # only when the head's CodeRabbit check is a real success from the
-            # bot's app (provenance and no-op guards above) and nothing is left
-            # unresolved; otherwise a bare check is still not a verdict.
-            if not (coderabbit_clean and unresolved_threads == 0):
-                problems.append(
-                    "no CodeRabbit review found; a check run alone is not a verdict"
-                )
-        else:
-            reviewed = str(coderabbit_review.get("commit_id") or "")
-            # A clean incremental pass can complete without publishing a new
-            # review object, so an earlier review is accepted when it is an
-            # ancestor of the head - the head's own CodeRabbit check above is
-            # still required to be a real success from the bot's app.
-            if reviewed != head_sha and not coderabbit_review_ancestor:
-                problems.append(
-                    f"CodeRabbit latest review is on {reviewed[:8] or '?'} "
-                    f"!= head {head_sha[:8]}; request a review on the current head"
-                )
-        if qodo_commit and qodo_commit != head_sha and not qodo_no_review:
+        if qodo_commit != head_sha and not qodo_no_review:
+            named = qodo_commit[:8] if qodo_commit else "none"
             problems.append(
-                f"Qodo review is on {qodo_commit[:8]} != head {head_sha[:8]}; "
+                f"Qodo review is on {named} != head {head_sha[:8]}; "
                 "wait for its re-review, record `Qodo: no review on <head>` "
                 "(same-repo), or pass --allow-no-qodo-review (fork)"
             )
 
-    if coderabbit_full_reviews is not None and coderabbit_full_reviews > 1:
-        problems.append(
-            f"CodeRabbit full review requested {coderabbit_full_reviews} times; "
-            "the budget is one per PR"
-        )
-    if coderabbit_trigger_out_of_order and not qodo_no_review:
-        problems.append(
-            "Qodo findings on the current head not drained before the "
-            "CodeRabbit request; triage Qodo's review of this head first"
-        )
-    if coderabbit_trigger_no_qodo and not qodo_no_review:
-        problems.append(
-            "CodeRabbit was requested but Qodo has not reviewed the current "
-            "head; wait for its re-review or record `Qodo: no review on <head>` "
-            "(--allow-no-qodo-review on a fork)"
-        )
     section = bot_section(body)
     if section is None:
         problems.append(
@@ -554,9 +266,10 @@ def evaluate(
         checked_text = [box.casefold() for box in checked]
         unchecked_text = [box.casefold() for box in unchecked]
         for label, needle in REQUIRED_BOXES.items():
-            if any(needle in box for box in checked_text):
+            needles = (needle,) if isinstance(needle, str) else needle
+            if any(n in box for n in needles for box in checked_text):
                 continue
-            if not any(needle in box for box in unchecked_text):
+            if not any(n in box for n in needles for box in unchecked_text):
                 problems.append(f"bot-review attestation missing: {label}")
         for box in unchecked:
             problems.append(f"bot-review box unchecked: {box}")
@@ -657,11 +370,8 @@ def _ledger_head(comments: list[dict]) -> str | None:
     return None
 
 
-def _ledger_no_qodo(head: str, comments: list[dict]) -> bool:
-    """True when the ledger's manual section records `Qodo: no review on <head>`."""
-    if not head:
-        return False
-    pattern = re.compile(rf"Qodo:\s*no review on\s*`?{re.escape(head)}`?", re.IGNORECASE)
+def _ledger_manual_matches(pattern: re.Pattern[str], comments: list[dict]) -> bool:
+    """True when the ledger comment's manual section matches `pattern`."""
     for comment in comments:
         author = str((comment.get("user") or {}).get("login") or "")
         body_text = str(comment.get("body") or "")
@@ -673,6 +383,14 @@ def _ledger_no_qodo(head: str, comments: list[dict]) -> bool:
     return False
 
 
+def _ledger_no_qodo(head: str, comments: list[dict]) -> bool:
+    """True when the ledger's manual section records `Qodo: no review on <head>`."""
+    if not head:
+        return False
+    pattern = re.compile(rf"Qodo:\s*no review on\s*`?{re.escape(head)}`?", re.IGNORECASE)
+    return _ledger_manual_matches(pattern, comments)
+
+
 def _ledger_applies(head_repo: str | None, repo: str) -> bool:
     """The ledger workflow only publishes for same-repo PRs (never forks).
 
@@ -681,38 +399,10 @@ def _ledger_applies(head_repo: str | None, repo: str) -> bool:
     return head_repo is not None and head_repo.casefold() == repo.casefold()
 
 
-def _bind_runs_to_pr(runs: list[dict], pr_number: int | None) -> None:
-    """Mark each check run with ``_pr_bound`` when it belongs to this PR.
-
-    Check runs are commit-scoped, so a shared head SHA does not prove the same
-    diff was reviewed. Association comes from the run's ``pull_requests``
-    numbers when present; forks omit that array, so fall back to CodeRabbit's
-    PR-scoped ``details_url``. An ambiguous or missing association fails closed.
-    """
-    link = (
-        re.compile(rf"/pull/{int(pr_number)}(?:[/?#]|$)")
-        if isinstance(pr_number, int)
-        else None
-    )
-    for entry in runs:
-        prs = entry.get("pull_requests")
-        numbers = {
-            item.get("number")
-            for item in (prs if isinstance(prs, list) else [])
-            if isinstance(item, dict)
-        }
-        if numbers:
-            bound = numbers == {pr_number}
-        else:
-            bound = bool(link and link.search(str(entry.get("details_url") or "")))
-        entry["_pr_bound"] = bound
-
-
 def fetch(
     pr: int, repo: str
 ) -> tuple[
-    list[dict], str, int, str | None, str | None, dict | None, bool, str | None, bool,
-    bool, int, bool, bool,
+    list[dict], str, int, str | None, str | None, str | None, bool, bool,
 ]:
     """Read the head's check runs and the PR body through `gh`."""
     view = subprocess.run(
@@ -806,64 +496,15 @@ def fetch(
         ledger_head = None
 
 
-    # Closure model: CodeRabbit is triggered once Qodo's findings on the
-    # current head are drained (or the ledger records that Qodo did not
-    # review this head after the bounded wait). Late Qodo findings on the
-    # same head are drained in the same closure round. Ordering failures are
-    # timestamp-proven only (a request between this head's push and its Qodo
-    # review); missing coverage alone is the waiver-aware no-review path.
-    triggers = _trigger_times(comments)
-    coderabbit_full_reviews = _count_full_reviews(triggers, comments)
-    first_trigger = min((t for t, _ in triggers if t), default=None)
-    qodo_reviewed = _qodo_reviewed_head(comments, sha)
-    push_time: str | None = None
-    try:
-        events_obj = gh_json(
-            ["gh", "api", "--paginate", "--slurp", f"repos/{repo}/issues/{pr}/events?per_page=100"]
-        )
-        event_pages: list[list[dict]] = (
-            events_obj if isinstance(events_obj, list) else [events_obj]  # type: ignore[assignment]
-        )
-        events = [e for page in event_pages for e in (page or [])]
-        push_time = _head_push_time(events, sha)
-    except Exception:
-        push_time = None
-    coderabbit_trigger_out_of_order = _premature_trigger(
-        triggers, push_time, _head_qodo_time(comments, sha)
-    )
-    coderabbit_trigger_no_qodo = bool(first_trigger) and not qodo_reviewed
-
-    reviews_obj = gh_json(
-        ["gh", "api", "--paginate", "--slurp", f"repos/{repo}/pulls/{pr}/reviews?per_page=100"]
-    )
-    coderabbit_review = _latest_coderabbit_review(_flatten_pages(reviews_obj))
-    reviewed_commit = str((coderabbit_review or {}).get("commit_id") or "")
-    coderabbit_review_ancestor = False
-    if reviewed_commit and reviewed_commit != sha:
-        compare_obj = gh_json(["gh", "api", f"repos/{repo}/compare/{reviewed_commit}...{sha}"])
-        coderabbit_review_ancestor = str(
-            (compare_obj or {}).get("status") or ""
-        ) in {"ahead", "identical"}
-
-    # A check run is commit-scoped, so bind a CodeRabbit check to THIS pull
-    # request before it can stand in for a review verdict; two PRs sharing a
-    # head commit but targeting different bases would otherwise share a verdict.
-    _bind_runs_to_pr(runs, pull_obj.get("number") if isinstance(pull_obj, dict) else None)
-
     return (
         runs + status_entries(status_pages),
         meta.get("body") or "",
         unresolved,
         ledger_head,
         sha,
-        coderabbit_review,
-        coderabbit_review_ancestor,
         qodo_commit,
         qodo_no_review,
         ledger_required,
-        coderabbit_full_reviews,
-        coderabbit_trigger_out_of_order,
-        coderabbit_trigger_no_qodo,
     )
 
 
@@ -899,14 +540,9 @@ def main(argv: list[str] | None = None) -> int:
             unresolved_threads = None
             ledger_head = None
             head_sha = None
-            coderabbit_review = None
-            coderabbit_review_ancestor = False
             qodo_commit = None
             qodo_no_review = False
             ledger_required = False
-            coderabbit_full_reviews = None
-            coderabbit_trigger_out_of_order = False
-            coderabbit_trigger_no_qodo = False
         else:
             (
                 runs,
@@ -914,14 +550,9 @@ def main(argv: list[str] | None = None) -> int:
                 unresolved_threads,
                 ledger_head,
                 head_sha,
-                coderabbit_review,
-                coderabbit_review_ancestor,
                 qodo_commit,
                 qodo_no_review,
                 ledger_required,
-                coderabbit_full_reviews,
-                coderabbit_trigger_out_of_order,
-                coderabbit_trigger_no_qodo,
             ) = fetch(args.pr, args.repo)
     except (OSError, RuntimeError, json.JSONDecodeError) as exc:
         print(f"merge-gate: cannot read PR #{args.pr}: {exc}", file=sys.stderr)
@@ -934,14 +565,9 @@ def main(argv: list[str] | None = None) -> int:
         unresolved_threads=unresolved_threads,
         ledger_head=ledger_head,
         head_sha=head_sha,
-        coderabbit_review=coderabbit_review,
-        coderabbit_review_ancestor=coderabbit_review_ancestor,
         qodo_commit=qodo_commit,
         qodo_no_review=qodo_no_review,
         ledger_required=ledger_required,
-        coderabbit_full_reviews=coderabbit_full_reviews,
-        coderabbit_trigger_out_of_order=coderabbit_trigger_out_of_order,
-        coderabbit_trigger_no_qodo=coderabbit_trigger_no_qodo,
     )
     if offline and not args.allow_incomplete:
         problems.append(
