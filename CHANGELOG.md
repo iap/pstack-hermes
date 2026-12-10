@@ -48,6 +48,9 @@ All notable changes to the pstack-hermes port tooling will be documented in this
   drops its trigger/budget machinery accordingly (provenance-checked runs
   when present, unresolved threads still block); trigger rights stay
   instruction-enforced - the V2 schema has no codeowner-only trigger key.
+- `benchmark-checklist` wired into the `perf-issue` (baseline acceptance)
+  and `hillclimb` (harness freeze) playbooks, so measured numbers are vetted
+  before they are trusted.
 
 ## [0.18.0] - 2026-12-09
 
