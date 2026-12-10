@@ -66,6 +66,12 @@ All notable changes to the pstack-hermes port tooling will be documented in this
 - Agents parity: upstream `agents/` definitions mapped to skill references
   (`poteto-wrapper.md`, `comment-sicko.md`) and documented in the harness
   adapter doc; no unloadable `agents/` directory is shipped.
+- Per-task model routing verified on Hermes 0.23.2 (source audit + live
+  probe): the stock `delegate_task` schema has no per-task `model` field
+  and the default backend routes every child from the `delegation` config
+  (parent fallback only when unconfigured); panel slugs are recorded
+  intent on stock Hermes. Documented in `docs/MODELS.md` and the harness
+  adapter doc.
 - `benchmark-checklist` wired into the `perf-issue` (baseline acceptance)
   and `hillclimb` (harness freeze) playbooks, so measured numbers are vetted
   before they are trusted.

@@ -114,10 +114,15 @@ Budgets are `large` (xhigh), `medium` (high), and `small` (medium), matching
 upstream. The retired `unlimited` label reads as `large` and is rewritten on
 save: no role runs above xhigh. An unsuffixed ID (no effort token) cannot be
 lowered by rewriting - it is kept and shown as budget-unenforced. Per-task
-routing depends on the profile's delegation backend: backends that forward
-per-task model selection honor these slugs; the default backend runs
-children on the configured delegation model (or the parent's), so a preset
-records intent it cannot enforce there.
+routing verified on Hermes 0.23.2 (source audit + live probe): the stock
+`delegate_task` schema has no per-task `model` field, and the only bundled
+delegation backend (`default`) routes every child from the `delegation`
+config section (`delegation.model` / `delegation.provider`), falling back
+to the parent chat model only when none is configured - a live probe
+requesting `subq-savant-latest` per task still ran the child on the
+configured `subq-savant-1.4`. Panel slugs are therefore recorded intent on
+stock Hermes; named-route selection exists only via third-party delegation
+backends (none bundled).
 
 ## Example `pstack-models.json`
 

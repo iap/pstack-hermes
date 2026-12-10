@@ -49,12 +49,15 @@ skill teaches this redirect; load it before translating a request.
   entries and opt-in backends may carry their own route selection - do not
   pass a raw panel slug as a route argument without verifying the selected
   backend's task schema.
-- On the default backend (checked on Hermes 0.23.2 only; other backends
-  unverified, tracking #359), children route on the profile's
-  `delegation.model` / `delegation.provider` (global, in `config.yaml`),
-  falling back to the parent chat model only when none is configured.
-  Per-role panel slugs are recorded intent; backends that forward per-task
-  selection honor them, the default backend may not.
+- On the default backend (verified on Hermes 0.23.2 by source audit and a
+  live probe; other backends unverified, tracking #359), children route on
+  the profile's `delegation.model` / `delegation.provider` (global, in
+  `config.yaml`), falling back to the parent chat model only when none is
+  configured. The stock schema accepts no per-task model field, so per-role
+  panel slugs are recorded intent on stock Hermes - a probe requesting
+  `subq-savant-latest` per task still ran the child on the configured
+  `delegation.model`. Named-route selection is a third-party backend
+  extension (none bundled).
 - Every child starts with **fresh context** - pass what it needs in
   `context`; do not assume shared memory. Nesting is depth-limited
   (`delegation.max_spawn_depth`).
