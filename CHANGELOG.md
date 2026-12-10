@@ -52,6 +52,11 @@ All notable changes to the pstack-hermes port tooling will be documented in this
   `custom`) mapped onto the 18 roles from detected slugs only, and the
   retired `unlimited` budget label now reads as `large` (upstream-aligned);
   documented in `docs/MODELS.md`.
+- `docs/harness/hermes-agent.md` rewritten as the "pstack in Hermes Agent"
+  adapter doc (tools, delegation, models, paths, Hermes-only surfaces,
+  setup-pstack adjustments) with troubleshooting handed off to the packaged
+  `hermes-agent` skill; vocabulary table stays solely in
+  `docs/hermes-vocabulary.md`.
 - `benchmark-checklist` wired into the `perf-issue` (baseline acceptance)
   and `hillclimb` (harness freeze) playbooks, so measured numbers are vetted
   before they are trusted.
