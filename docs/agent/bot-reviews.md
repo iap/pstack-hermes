@@ -155,7 +155,8 @@ CODEOWNER asks for one:
 2. Probe `@coderabbitai rate limit` (free); wait out any ETA (one retry after).
 3. Post exactly `@coderabbitai review` - incremental only, never `full review`.
 4. Wait for the verdict; never re-send while pending/in_progress. `resume`
-   once only on an observed pause (stuck `in_progress` + pause note).
+   once only on an observed pause (stuck `in_progress` + pause note). Verify
+   the result per [SHA check](#sha-check), including check-only results.
 5. Drain findings in-thread, resolve via the bot triggers, and let automatic
    approval land when clean. An approval never replaces the merge gate.
 
@@ -388,7 +389,13 @@ query($owner:String!,$repo:String!,$pr:Int!){
 ```
 
 `latestReviews` returns the latest review per author, so a current bot verdict
-cannot be pushed out of the window by later reviews from someone else.
+cannot be pushed out of the window by later reviews from someone else. When an
+owner-requested review published no new review object (clean incremental
+pass), `latestReviews` may be empty or point at an ancestor: fall back to the
+check-runs query below and require the newest `coderabbit` run from the
+`coderabbitai` app on this PR and head to be a non-no-op `success` (its
+summary must not say skipped, no-files, or rate-limited) with zero unresolved
+threads. An old review object never proves current-head coverage by itself.
 
 **SHA check.** A CodeRabbit review thread is current only when its
 `commit.oid` equals `headRefOid`; any other `commit.oid` (or an
