@@ -129,8 +129,9 @@ Every principle is named `principle-<name>` in `skills/` and listed in the
 `poteto-mode` index. Also shipped: `skills/hermesbot/` (control surface on the
 gateway webhook - fills the excluded `make-bot-ui` slot), `skills/hermes-agent/`
 (harness entry point), `config/models.json` (18-role panel), `NOTICE.md`, and the
-package `LICENSE`. The long-form harness reference is repository documentation
-only, at `docs/harness/hermes-agent.md` (not in the release archive).
+package `LICENSE`. The adapter documentation for pstack in Hermes Agent is repository
+documentation only, at `docs/harness/hermes-agent.md` (not in the release
+archive).
 
 Not shipped: upstream `automations/benny/` and `skills/make-bot-ui/`
 (install-scanner verdicts - persistence / privilege escalation; `--force` cannot

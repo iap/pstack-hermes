@@ -1,112 +1,150 @@
-# Hermes Agent Harness
+# pstack in Hermes Agent
 
-Consolidated harness documentation for the pstack-hermes package. This file is the
-long-form repo reference merged from the former `hermes-vocabulary` and
-`hermes-troubleshooting` skills. The packaged runtime entry point is
-`skills/hermes-agent/SKILL.md` (loadable after install); this doc carries the
-full text for contributors.
+Adapter documentation for running pstack on Hermes Agent: the tools,
+delegation, models, and paths the ported skills assume, and where they differ
+from the upstream (Cursor/Claude Code) harness. The packaged runtime entry
+point is `skills/hermes-agent/SKILL.md` (loadable after install); this doc is
+the long-form contributor reference. The canonical Cursor-to-Hermes
+vocabulary mapping stays solely in
+[`docs/hermes-vocabulary.md`](../hermes-vocabulary.md) - this doc links it
+instead of copying the table. Model and preset rules live in
+[`docs/MODELS.md`](../MODELS.md); panel mechanics in
+`skills/setup-pstack/SKILL.md`. Verified against Hermes 0.23.2.
 
-## Part 1: Hermes Vocabulary
+## Tools
 
-The canonical Cursor-to-hermes mapping table lives in
-[`docs/hermes-vocabulary.md`](../hermes-vocabulary.md) — the single mapping home.
-This harness does not copy that table; follow the link so the copies cannot drift.
+Pstack skills speak these Hermes tools directly (names are the Hermes
+primitives, never Cursor equivalents):
 
-Summary of the redirect (canonical wording wins):
+- `delegate_task` — spawn subagents (single `goal` or batched `tasks`),
+  optionally in the background. `list`/`steer`/`stop` control a running
+  child (`steer` changes its instructions); `continue` separately resumes a
+  *finished* child by ID as its next turn (same session) - it is rejected
+  for a still-running child.
+- `clarify` — ask the user a question (TUI picker; plain text in an
+  interactive session without the TUI). Headless one-shot runs
+  (`hermes -z`, `chat -q`) return `undelivered` with no answer: supply the
+  decision explicitly or restart interactively - never treat absence as
+  confirmation.
+- `session_search` — search prior session history.
+- `search_files`, `read_file` — glob/grep-style search and file reads.
+- `skill_view` — load a skill by its registered ID (`pstack:<skill>` on
+  plugin installs; bare name for `skills.external_dirs` installs).
+- `skill_manage` — create/edit skills, **local/tap skills only**: never
+  point it at stock plugin skills (personal procedure belongs in local
+  skills, a tap, or a fork).
+- `hermes cron` — recurring wake-ups (CLI); playbooks arm watch jobs with it.
 
-- Delegation: `delegate_task` (background delegation stays `delegate_task`).
-- Questions to the user: `clarify`.
-- History: `session_search`.
-- Recurring wake: `hermes cron`.
-- Goals: `goal.md` in the agent store, or the `/goal` command (with
-  `/subgoal` for extra criteria).
-- Bot control surface: `hermesbot`.
-- Skill creation: `skill_manage` on local/tap skills only.
-- Model panel: `setup-pstack` writes it; resolve its location from the `Path`
-  reported by `hermes profile show` for the chosen profile (never by appending
-  to `HERMES_HOME`). The package ships `config/models.json` as a reference
-  panel; without a user panel, workflow skills leave `model` unset and use
-  the effective delegation model.
+User-typed aliases: bare `subagent` and `agent swarm` are delegation
+requests, not commands - redirect to `delegate_task` (or the **swarm** skill
+for fan-out: `/swarm` when the skills dir is in `skills.external_dirs`, else
+`skill_view` with the registered `swarm` ID). The packaged `hermes-agent`
+skill teaches this redirect; load it before translating a request.
 
-Tool names: `search_files` for glob/grep-style searches, `read_file` for reads.
+## Delegation
 
-### User-typed aliases
+- The top-level `delegate_task` signature has **no `subagent_type` and no
+  `model` parameter** (verified): a task carries `goal`/`context`, and the
+  legacy `role` field is depth-derived, not a type selector. Batched task
+  entries and opt-in backends may carry their own route selection - do not
+  pass a raw panel slug as a route argument without verifying the selected
+  backend's task schema.
+- On the default backend (checked on Hermes 0.23.2 only; other backends
+  unverified, tracking #359), children route on the profile's
+  `delegation.model` / `delegation.provider` (global, in `config.yaml`),
+  falling back to the parent chat model only when none is configured.
+  Per-role panel slugs are recorded intent; backends that forward per-task
+  selection honor them, the default backend may not.
+- Every child starts with **fresh context** - pass what it needs in
+  `context`; do not assume shared memory. Nesting is depth-limited
+  (`delegation.max_spawn_depth`).
 
-Bare `subagent` and `agent swarm` are user ways of asking for delegation, not banned
-constructs. Redirect them to `delegate_task` (or the **swarm** skill for fan-out:
-`/swarm` when the skills dir is in `skills.external_dirs`, else `skill_view` id
-`agent-plugin-pstack-<digest>:swarm`, where `<digest>` is the first 8 hex digits of
-the sha256 of the plugin key; both the `pstack` slug and `<digest>` follow the
-plugin key (normally the install directory name), so use the registered namespace
-if the directory is renamed); the
-packaged `hermes-agent` skill teaches this redirect.
+## Models
 
-### Enforcement state
+- The role panel is `pstack-models.json` **beside the profile's
+  `config.yaml`**, outside the plugin tree, so `plugins update` never
+  discards it. Resolve the home from the `Path` in `hermes profile show`
+  (never by appending to `HERMES_HOME`, which points at the profile itself
+  in a named-profile session).
+- `inherit-parent` is always valid: it leaves the per-task model unset, so
+  the child uses the effective delegation model (`delegation.model` when
+  configured, else the parent chat model) - it does not force the parent
+  model over a configured delegation model. Without a panel or role entry,
+  skills omit `model` the same way. (Hermes has no Cursor-style `auto`
+  selector.)
+- The package ships `config/models.json` as the reference panel (18 roles).
+  `setup-pstack` presets (`frontier`, `stealth/free`, `custom`) and budgets
+  (`large`/`medium`/`small`; retired `unlimited` reads as `large`) are
+  defined once in [`docs/MODELS.md`](../MODELS.md) - this doc does not copy
+  those rules.
 
-Vocabulary bans are reverted: `DELEGATION_VOCAB_BANS` and `TRANSCRIPT_VOCAB_BANS`
-in `tools/bans.py` are empty. The `--vocab-only` scanner flag therefore checks an
-empty list (permanent no-op for vocabulary); the full scanner gate still enforces
-the security bans. `tools/validate.py` `HERMES_ADAPTATION_BANS` (adaptation
-contract) and the Phase-1 T9 token checks (short Cursor-token list in shipped
-skill Markdown) remain in force.
+## Paths
 
-### How to use
+- **Plugin install**: `hermes plugins install iap/pstack-hermes --enable`
+  installs under `$HERMES_HOME/plugins/<name>` (default profile:
+  `~/.hermes/plugins/pstack`). Updates replace the tree - never store user
+  state inside it.
+- **Profile home**: `hermes profile show <profile>` reports `Path` (default
+  profile: `~/.hermes`). Named profiles live under the hermes root's
+  `profiles/` tree; `-p <profile>` sets the home for that invocation.
+- **Plugin data**: portable plugins keep state under
+  `$HERMES_HOME/plugin-data/agent-plugin-<slug>-<digest8>/` (digest = first
+  8 hex chars of the sha256 of the plugin key).
+- **External skills**: `skills.external_dirs` in `config.yaml` adds skill
+  trees without a plugin namespace.
+- **Panel**: `<profile-home>/pstack-models.json`, next to `config.yaml`.
 
-Load the packaged `hermes-agent` skill *before* translating a request. Answer in
-hermes terms; if the user's term matches a Cursor alias, correct it once and use
-the hermes term for the rest of the turn.
+## Hermes-only surfaces
 
-## Part 2: Hermes Troubleshooting
+- **Gateway** (`hermes gateway`, per-profile; `hermes profile show` reports
+  its state) — messaging surfaces the babysit/autopilot playbooks drive.
+- **`hermes cron`** — scheduled wake-ups armed by playbooks (hourly PR
+  watches).
+- **`hermesbot`** — the packaged bot-control skill for gateway bots.
+- **Kanban / peer** (`hermes kanban`, `hermes peer`) — board and
+  peer-to-peer surfaces available to playbooks that opt in; not required by
+  the core loop.
 
-This section does **not** diagnose Hermes itself. It routes to the `hermes-guide`
-plugin's `diagnosing-*` skills when that plugin is installed — and tells the user
-where to install it when it is not.
+## setup-pstack adjustments
 
-### 0. Preflight
+- **Profile targeting**: `default` configures the confirmed current profile
+  (applies immediately); the sticky profile from bare `hermes profile` is
+  never inferred to be the session's profile - confirm via `clarify`.
+- **Lean poteto profile** ([#326](https://github.com/iap/pstack-hermes/issues/326), shipped in #347):
+  `hermes profile create poteto --no-skills` skips nonessential bundled
+  skills (essentials such as the host `hermes-agent` skill still seed) and
+  leaves messaging channels behind. Credential mirroring is **on by
+  default**: the launch profile's `.env` keys and model are mirrored into
+  the new profile (auth stays shared unless the profile gets its own) -
+  pass `--no-credentials` for a no-copy profile, noting it also skips model
+  seeding while shared default-profile logins may remain reachable. Then
+  install only this package into it and verify the `poteto-mode` consumer
+  before writing a panel; restart with `hermes -p poteto chat`.
+- **Readiness pits**: check `skills.disabled` and the target platform's
+  `platform_disabled:` for the consumer's registered name; filesystem
+  discovery (`skills list --enabled-only`) does not list plugin-registered
+  skills. Details: `skills/setup-pstack/SKILL.md` steps 0-1.
 
-Run `hermes doctor` once (bounded — 60s) and record its output. A passing doctor is one
-data point, not a proof of health — if the reported runtime symptom persists (gateway,
-TUI, MCP, cron, voice, or other scope), continue to step 1. If `hermes doctor` fails or
-times out, ask the user to confirm / re-run it, and route from the reported symptom
-alone — do not keep re-running the same command through the local terminal without stdin.
+## Troubleshooting (hand-off)
 
-### 1. If `hermes-guide` is installed (and enabled)
+Hermes itself misbehaving (gateway down, TUI slow, MCP not loading,
+commands not firing) is not this package's bug surface: load
+`pstack:hermes-agent` first on plugin installs (named explicitly - a bare
+`hermes-agent` lookup can resolve to the host's essential bundled skill of
+the same name; on `skills.external_dirs`-only installs, follow the pstack
+checkout's `skills/hermes-agent/SKILL.md` directly instead),
+run `hermes doctor` preflight, and route to the
+`hermes-guide` plugin's `diagnosing-*` skills when installed. Porting
+behavior belongs to this repository's issues; a host defect that reproduces
+with the plugin disabled belongs upstream (`NousResearch/hermes-agent`).
 
-Check the plugin is enabled (`hermes plugins list` shows `enabled`). A catalog install
-leaves it disabled until `hermes plugins enable hermes-guide`; in that disabled state
-`hermes-guide:start` and `hermes guide` are unavailable, so ask the user to enable the
-plugin before routing. The plugin registers exactly one router skill —
-`hermes-guide:start` (in `.hermes/plugins/hermes-guide/plugin-skills/start/SKILL.md`).
-Its `diagnosing-*` playbooks live in the separate tap, not in that plugin file. Load
-`hermes-guide:start` first (via `skill_view` id `agent-plugin-hermes-guide-<digest>:start`,
-or `/hermes-guide:start` in a live session). It routes to `hermes guide` and the correct
-`diagnosing-*` playbook once the tap is present. To make a playbook loadable: after
-`hermes skills tap add iap/hermes-guide`, also run `hermes skills install
-iap/hermes-guide/skills/diagnosing-triage` (and the selected symptom-specific
-`diagnosing-*` skill). Adding the tap alone does not install the playbooks.
+## Not in Hermes
 
-Headless (`hermes -z` / one-shot): name the target skill explicitly, e.g.
-`hermes -z "Use the diagnosing-path skill: …"` — skill auto-discovery does not fire there.
-
-### 2. If `hermes-guide` is not installed
-
-Ask the user to install `iap/hermes-guide` (`hermes plugins install iap/hermes-guide --enable`,
-`requires_hermes >=0.21`), plus its tap for the `diagnosing-*` playbooks
-(`hermes skills tap add iap/hermes-guide`, then `hermes skills install
-iap/hermes-guide/skills/diagnosing-triage` and the selected symptom-specific skill —
-adding the tap alone does not install playbooks; see §1). `hermes guide` is a Guide
-plugin command too, so do not suggest it until the plugin is installed and enabled.
-Do not copy the 22 diagnosing skills into this package — the plugin is the source of truth.
-
-### 3. Stay in scope
-
-- Only hand off after the report shows a host-level symptom that survives `hermes doctor`,
-  or `hermes guide` reports `broken`/`unknown`. Returning to poteto-mode routing while
-  the symptom still reproduces is a mis-triage.
-- Ownership test: ask whether the defect reproduces with pstack disabled. If it still does
-  (scanner, loader, manifest, scheduler, gateway, CLI handling of valid plugin input),
-  it belongs upstream (`NousResearch/hermes-agent`) even though it surfaced only while
-  this plugin was installed. If it does not, file it here (`iap/pstack-hermes`).
-- If a diagnosis identifies a pstack-side defect (banned construct, missing skill, panel
-  mismatch), file it here (`iap/pstack-hermes`) — not upstream. Hermes host defects that
-  reproduce with pstack disabled belong to `NousResearch/hermes-agent`.
+- `subagent_type` selection and per-task model routing guarantees on the
+  default delegation backend (see Delegation; tracking #359).
+- Upstream `agents/` definitions: not loaded. The portable plugin format
+  loads `plugin.json`, `skills/`, and `mcp.json` only (agents parity:
+  #329).
+- A model `auto` selector - use `inherit-parent` or omit `model`.
+- Cursor tool names and path conventions - the mapping home is
+  [`docs/hermes-vocabulary.md`](../hermes-vocabulary.md).
