@@ -63,6 +63,9 @@ All notable changes to the pstack-hermes port tooling will be documented in this
   setup-pstack adjustments) with troubleshooting handed off to the packaged
   `hermes-agent` skill; vocabulary table stays solely in
   `docs/hermes-vocabulary.md`.
+- Agents parity: upstream `agents/` definitions mapped to skill references
+  (`poteto-wrapper.md`, `comment-sicko.md`) and documented in the harness
+  adapter doc; no unloadable `agents/` directory is shipped.
 - `benchmark-checklist` wired into the `perf-issue` (baseline acceptance)
   and `hillclimb` (harness freeze) playbooks, so measured numbers are vetted
   before they are trusted.

@@ -147,8 +147,17 @@ with the plugin disabled belongs upstream (`NousResearch/hermes-agent`).
 - `subagent_type` selection and per-task model routing guarantees on the
   default delegation backend (see Delegation; tracking #359).
 - Upstream `agents/` definitions: not loaded. The portable plugin format
-  loads `plugin.json`, `skills/`, and `mcp.json` only (agents parity:
-  #329).
+  loads `plugin.json`, `skills/`, and `mcp.json` only. The mapping
+  (maintainer-confirmed; do not "restore" an `agents/` directory Hermes
+  cannot load):
+
+  | Upstream `agents/` | Here |
+  |---|---|
+  | `poteto-agent.md` (delegate wrapper; Cursor-only `is_background` / `model:` fields dropped) | `skills/poteto-mode/references/poteto-wrapper.md`, pasted into every poteto-mode `delegate_task` prompt |
+  | `comment-sicko.md` (comment reviewer: edits in-scope comments, never application code) | `skills/no-comments/references/comment-sicko.md`, spawned by the `no-comments` skill via `delegate_task` |
+
+  Both behaviors exist as skill content; `delegate_task` has no per-task
+  agent type to select them with.
 - A model `auto` selector - use `inherit-parent` or omit `model`.
 - Cursor tool names and path conventions - the mapping home is
   [`docs/hermes-vocabulary.md`](../hermes-vocabulary.md).
