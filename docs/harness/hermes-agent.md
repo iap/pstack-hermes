@@ -154,7 +154,7 @@ with the plugin disabled belongs upstream (`NousResearch/hermes-agent`).
   | Upstream `agents/` | Here |
   |---|---|
   | `poteto-agent.md` (delegate wrapper; Cursor-only `is_background` / `model:` fields dropped) | `skills/poteto-mode/references/poteto-wrapper.md`, pasted into every poteto-mode `delegate_task` prompt |
-  | `comment-sicko.md` (read-only comment reviewer) | `skills/no-comments/references/comment-sicko.md`, spawned by the `no-comments` skill via `delegate_task` |
+  | `comment-sicko.md` (comment reviewer: edits in-scope comments, never application code) | `skills/no-comments/references/comment-sicko.md`, spawned by the `no-comments` skill via `delegate_task` |
 
   Both behaviors exist as skill content; `delegate_task` has no per-task
   agent type to select them with.
