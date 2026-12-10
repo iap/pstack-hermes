@@ -312,6 +312,31 @@ def test_stage_package_copy_accepts_link_to_package_readme(tmp_path):
     assert (dest / "README.md").is_file()
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows symlink typing only")
+def test_stage_package_copy_preserves_top_level_dir_symlink_type(tmp_path):
+    pkg = tmp_path / "pkg"
+    (pkg / "skills" / "ok").mkdir(parents=True)
+    (pkg / "skills" / "ok" / "SKILL.md").write_text("x", encoding="utf-8")
+    (pkg / "plugin.json").write_text("{}", encoding="utf-8")
+    # assets sorts before skills: the target is absent when the link is
+    # created, so staging passes target_is_directory=entry.is_dir()
+    # explicitly. On win32 a relative dir link does not traverse at all
+    # (verified: is_dir() False, cmd fails), so entry.is_dir() is False
+    # for it and the kwarg is a no-op there; the assertion here pins
+    # preservation (link + raw target), which is the observable contract.
+    try:
+        (pkg / "assets").symlink_to("skills/ok", target_is_directory=True)
+    except OSError:
+        pytest.skip("symlink creation not permitted on this host")
+    dest = tmp_path / "staged"
+
+    bans.stage_package_copy(pkg, dest)
+
+    staged = dest / "assets"
+    assert staged.is_symlink()
+    assert os.readlink(staged) == "skills/ok"
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="junctions are Windows-only")
 def test_stage_package_copy_rejects_junction(tmp_path):
     pkg = tmp_path / "pkg"

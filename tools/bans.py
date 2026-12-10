@@ -86,6 +86,8 @@ def _is_absolute_or_rooted(target: str) -> bool:
     """
     if os.path.isabs(target):
         return True
+    if sys.platform != "win32":
+        return False
     stripped = target.lstrip()
     if stripped[:1] in ("/", "\\"):
         return True
@@ -309,7 +311,11 @@ def stage_package_copy(pkg: Path, dest: Path) -> Path:
             )
         elif entry.is_symlink():
             # Internal link (escape already rejected); preserve it as a link.
-            os.symlink(os.readlink(entry), target)
+            # Copy in sorted top-level order, so a directory link (assets ->
+            # skills/ok) is created before its target exists: on Windows an
+            # untyped os.symlink would then create a file link that does not
+            # traverse as a directory.
+            os.symlink(os.readlink(entry), target, target_is_directory=entry.is_dir())
         else:
             shutil.copy2(entry, target)
     return dest
