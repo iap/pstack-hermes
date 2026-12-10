@@ -1,6 +1,12 @@
 """The shared banned-construct scanner: one source of truth for validate + CI gate."""
 
+import os
+import subprocess
+import sys
+from pathlib import Path
+
 import bans
+import pytest
 
 
 def test_security_bans_match_any_decodable_extension(tmp_path):
@@ -60,3 +66,451 @@ def test_generated_node_modules_are_skipped(tmp_path):
 
     assert scanned == ["skills/ok/SKILL.md"]
     assert bans.find_violations(tmp_path) == []
+
+
+def test_stage_package_copy_excludes_scratch_and_node_modules(tmp_path):
+    pkg = tmp_path / "pkg"
+    (pkg / "skills" / "ok").mkdir(parents=True)
+    (pkg / "skills" / "ok" / "SKILL.md").write_text("hello", encoding="utf-8")
+    vendor = pkg / "skills" / "ok" / "scripts" / "node_modules" / "dep"
+    vendor.mkdir(parents=True)
+    (vendor / "index.js").write_text("// dep", encoding="utf-8")
+    (pkg / "plugin.json").write_text("{}", encoding="utf-8")
+    (pkg / ".pytest-tmp").mkdir()
+    (pkg / ".pytest-tmp" / "junk.txt").write_text("scratch", encoding="utf-8")
+    (pkg / "tools").mkdir()
+    (pkg / "tools" / "validate.py").write_text("# tooling", encoding="utf-8")
+    # Known generated scratch nested under an allowed root must also stay out.
+    nested_venv = pkg / "skills" / "ok" / ".venv"
+    nested_venv.mkdir()
+    (nested_venv / "pyvenv.cfg").write_text("junk", encoding="utf-8")
+    nested_cache = pkg / "skills" / "ok" / "__pycache__"
+    nested_cache.mkdir()
+    (nested_cache / "x.pyc").write_text("junk", encoding="utf-8")
+    nested_pytest = pkg / "skills" / "ok" / ".pytest-tmp"
+    nested_pytest.mkdir()
+    (nested_pytest / "junk.txt").write_text("junk", encoding="utf-8")
+
+    dest = bans.stage_package_copy(pkg, tmp_path / "staged")
+
+    assert (dest / "plugin.json").is_file()
+    assert (dest / "skills" / "ok" / "SKILL.md").is_file()
+    assert not (dest / ".pytest-tmp").exists()
+    assert not (dest / "tools").exists()
+    assert not (dest / "skills" / "ok" / "scripts" / "node_modules").exists()
+    assert not (dest / "skills" / "ok" / ".venv").exists()
+    assert not (dest / "skills" / "ok" / "__pycache__").exists()
+    assert not (dest / "skills" / "ok" / ".pytest-tmp").exists()
+
+
+def test_stage_package_copy_rejects_dest_inside_source(tmp_path):
+    pkg = tmp_path / "pkg"
+    (pkg / "skills" / "ok").mkdir(parents=True)
+    (pkg / "skills" / "ok" / "SKILL.md").write_text("x", encoding="utf-8")
+    (pkg / "plugin.json").write_text("{}", encoding="utf-8")
+    dest = pkg / "skills" / "staged"
+
+    with pytest.raises(ValueError, match="inside the package"):
+        bans.stage_package_copy(pkg, dest)
+
+    assert not dest.exists()
+
+
+def _symlink(target, link):
+    try:
+        link.symlink_to(target)
+    except OSError:
+        pytest.skip("symlink creation not permitted on this host")
+
+
+def test_stage_package_copy_rejects_escaping_symlink(tmp_path):
+    pkg = tmp_path / "pkg"
+    (pkg / "skills" / "ok").mkdir(parents=True)
+    (pkg / "skills" / "ok" / "SKILL.md").write_text("x", encoding="utf-8")
+    (pkg / "plugin.json").write_text("{}", encoding="utf-8")
+    outside = tmp_path / "outside.txt"
+    outside.write_text("secret", encoding="utf-8")
+    link = pkg / "skills" / "ok" / "link.txt"
+    _symlink(os.path.relpath(outside, link.parent), link)
+    dest = tmp_path / "staged"
+
+    with pytest.raises(ValueError, match="outside the package|not staged content"):
+        bans.stage_package_copy(pkg, dest)
+
+    assert not dest.exists()
+
+
+def test_stage_package_copy_rejects_absolute_symlink(tmp_path):
+    pkg = tmp_path / "pkg"
+    ok = pkg / "skills" / "ok"
+    ok.mkdir(parents=True)
+    (ok / "real.txt").write_text("real", encoding="utf-8")
+    (pkg / "plugin.json").write_text("{}", encoding="utf-8")
+    _symlink(ok / "real.txt", ok / "abslink.txt")
+    dest = tmp_path / "staged"
+
+    with pytest.raises(ValueError, match="absolute symlink"):
+        bans.stage_package_copy(pkg, dest)
+
+    assert not dest.exists()
+
+
+def test_stage_package_copy_rejects_link_chain_through_unstaged_path(tmp_path):
+    pkg = tmp_path / "pkg"
+    ok = pkg / "skills" / "ok"
+    ok.mkdir(parents=True)
+    (ok / "real.txt").write_text("real", encoding="utf-8")
+    (pkg / "plugin.json").write_text("{}", encoding="utf-8")
+    # alias -> ../../tools/bridge -> ../skills/ok/real.txt: the final target
+    # is staged content, but the intermediate hop lives under tools/, which
+    # staging omits, so the preserved alias would dangle.
+    tools = pkg / "tools"
+    tools.mkdir()
+    _symlink("../skills/ok/real.txt", tools / "bridge")
+    _symlink("../../tools/bridge", ok / "alias.txt")
+    dest = tmp_path / "staged"
+
+    with pytest.raises(ValueError, match="not staged content"):
+        bans.stage_package_copy(pkg, dest)
+
+    assert not dest.exists()
+
+
+def test_stage_package_copy_rejects_link_through_cancelled_unstaged_hop(tmp_path):
+    pkg = tmp_path / "pkg"
+    ok = pkg / "skills" / "ok"
+    ok.mkdir(parents=True)
+    (ok / "real.txt").write_text("real", encoding="utf-8")
+    (pkg / "plugin.json").write_text("{}", encoding="utf-8")
+    (pkg / "tools").mkdir()
+    # Normalization cancels tools/.. and lands on a staged file, but the
+    # preserved link dangles in the staged tree because tools/ is omitted.
+    _symlink("../../tools/../skills/ok/real.txt", ok / "alias.txt")
+    dest = tmp_path / "staged"
+
+    with pytest.raises(ValueError, match="not staged content"):
+        bans.stage_package_copy(pkg, dest)
+
+    assert not dest.exists()
+
+
+def test_stage_package_copy_rejects_symlink_loop(tmp_path):
+    pkg = tmp_path / "pkg"
+    ok = pkg / "skills" / "ok"
+    ok.mkdir(parents=True)
+    (pkg / "plugin.json").write_text("{}", encoding="utf-8")
+    _symlink("b.txt", ok / "a.txt")
+    _symlink("a.txt", ok / "b.txt")
+    dest = tmp_path / "staged"
+
+    with pytest.raises(ValueError, match="loop"):
+        bans.stage_package_copy(pkg, dest)
+
+    assert not dest.exists()
+
+
+def test_stage_package_copy_rejects_link_through_dir_link_to_unstaged(tmp_path):
+    pkg = tmp_path / "pkg"
+    ok = pkg / "skills" / "ok"
+    ok.mkdir(parents=True)
+    (ok / "real.txt").write_text("real", encoding="utf-8")
+    (pkg / "plugin.json").write_text("{}", encoding="utf-8")
+    (pkg / "tools").mkdir()
+    # up -> ../.. makes up/tools the unstaged root tools/ at lookup time,
+    # even though the lexical walk only sees nested names.
+    _symlink("../..", ok / "up")
+    _symlink("up/tools/../skills/ok/real.txt", ok / "alias.txt")
+    dest = tmp_path / "staged"
+
+    with pytest.raises(ValueError, match="not staged content"):
+        bans.stage_package_copy(pkg, dest)
+
+    assert not dest.exists()
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="dir/../a.txt through a symlinked dir is a genuine loop under Windows path "
+    "semantics (verified: unresolved on win32); the false-positive case is POSIX-only",
+)
+def test_stage_package_copy_accepts_link_through_symlinked_directory(tmp_path):
+    pkg = tmp_path / "pkg"
+    ok = pkg / "skills" / "ok"
+    nested = ok / "deep" / "nested"
+    nested.mkdir(parents=True)
+    (ok / "deep" / "a.txt").write_text("real", encoding="utf-8")
+    (pkg / "plugin.json").write_text("{}", encoding="utf-8")
+    try:
+        (ok / "dir").symlink_to("deep/nested", target_is_directory=True)
+    except OSError:
+        pytest.skip("symlink creation not permitted on this host")
+    _symlink("dir/../a.txt", ok / "a.txt")
+    dest = tmp_path / "staged"
+
+    bans.stage_package_copy(pkg, dest)
+
+    assert (dest / "skills" / "ok" / "a.txt").is_symlink()
+    assert (dest / "skills" / "ok" / "deep" / "a.txt").is_file()
+
+
+def test_stage_package_copy_rejects_root_relative_symlink(tmp_path):
+    pkg = tmp_path / "pkg"
+    ok = pkg / "skills" / "ok"
+    ok.mkdir(parents=True)
+    (ok / "real.txt").write_text("real", encoding="utf-8")
+    (pkg / "plugin.json").write_text("{}", encoding="utf-8")
+    rooted = "/" + str(ok / "real.txt").replace("\\", "/").lstrip("/")
+    _symlink(rooted, ok / "rootrel.txt")
+    dest = tmp_path / "staged"
+
+    with pytest.raises(ValueError, match="absolute symlink"):
+        bans.stage_package_copy(pkg, dest)
+
+    assert not dest.exists()
+
+
+def test_stage_package_copy_rejects_dest_inside_package(tmp_path):
+    pkg = tmp_path / "pkg"
+    (pkg / "skills").mkdir(parents=True)
+    (pkg / "plugin.json").write_text("{}", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="inside the package"):
+        bans.stage_package_copy(pkg, pkg / "tools" / "staged")
+    with pytest.raises(ValueError, match="inside the package"):
+        bans.stage_package_copy(pkg, pkg)
+
+
+def test_stage_package_copy_ignores_dangling_ignored_name_link(tmp_path):
+    pkg = tmp_path / "pkg"
+    ok = pkg / "skills" / "ok"
+    ok.mkdir(parents=True)
+    (ok / "SKILL.md").write_text("x", encoding="utf-8")
+    (pkg / "plugin.json").write_text("{}", encoding="utf-8")
+    # A dangling link named like ignored scratch is omitted by the copy;
+    # validating it would let excluded scratch veto staging.
+    _symlink("/nonexistent/dependency", ok / "node_modules")
+    dest = tmp_path / "staged"
+
+    bans.stage_package_copy(pkg, dest)
+
+    assert (dest / "skills" / "ok" / "SKILL.md").is_file()
+    staged_link = dest / "skills" / "ok" / "node_modules"
+    assert not staged_link.exists()
+    assert not staged_link.is_symlink()
+
+
+def test_stage_package_copy_accepts_link_to_package_readme(tmp_path):
+    pkg = tmp_path / "pkg"
+    ok = pkg / "skills" / "ok"
+    ok.mkdir(parents=True)
+    (ok / "SKILL.md").write_text("x", encoding="utf-8")
+    (pkg / "plugin.json").write_text("{}", encoding="utf-8")
+    (pkg / "README.md").write_text("readme", encoding="utf-8")
+    _symlink("../../README.md", ok / "alias.txt")
+    dest = tmp_path / "staged"
+
+    bans.stage_package_copy(pkg, dest)
+
+    assert (dest / "skills" / "ok" / "alias.txt").is_symlink()
+    assert (dest / "README.md").is_file()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows symlink typing only")
+def test_stage_package_copy_preserves_top_level_dir_symlink_type(tmp_path):
+    pkg = tmp_path / "pkg"
+    (pkg / "skills" / "ok").mkdir(parents=True)
+    (pkg / "skills" / "ok" / "SKILL.md").write_text("x", encoding="utf-8")
+    (pkg / "plugin.json").write_text("{}", encoding="utf-8")
+    # assets sorts before skills: the target is absent when the link is
+    # created, so staging passes target_is_directory=entry.is_dir()
+    # explicitly. The target is built with native separators; whether the
+    # staged link traverses is asserted when the platform allows it.
+    native_target = str(Path("skills", "ok"))
+    try:
+        (pkg / "assets").symlink_to(native_target, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlink creation not permitted on this host")
+    dest = tmp_path / "staged"
+
+    bans.stage_package_copy(pkg, dest)
+
+    staged = dest / "assets"
+    assert staged.is_symlink()
+    assert os.readlink(staged) == native_target
+    if (pkg / "assets").is_dir():
+        assert (staged / "SKILL.md").read_text(encoding="utf-8") == "x"
+
+
+def test_stage_package_copy_rejects_ancestor_directory_link(tmp_path):
+    pkg = tmp_path / "pkg"
+    ok = pkg / "skills" / "ok"
+    ok.mkdir(parents=True)
+    (ok / "SKILL.md").write_text("x", encoding="utf-8")
+    (pkg / "plugin.json").write_text("{}", encoding="utf-8")
+    # A relative directory link back to the package root resolves to
+    # staged content, but doctor's recursive copy would loop on it.
+    created = subprocess.run(
+        ["cmd", "/c", "mklink", "/D", str(ok / "rootlink"), "..\\.."],
+        capture_output=True, text=True,
+    ) if sys.platform == "win32" else None
+    if created is not None and created.returncode == 0:
+        pass
+    else:
+        try:
+            (ok / "rootlink").symlink_to("../..", target_is_directory=True)
+        except OSError:
+            pytest.skip("symlink creation not permitted on this host")
+    dest = tmp_path / "staged"
+
+    with pytest.raises(ValueError, match="re-enters"):
+        bans.stage_package_copy(pkg, dest)
+
+    assert not dest.exists()
+
+
+def test_stage_package_copy_rejects_dangling_symlink(tmp_path):
+    pkg = tmp_path / "pkg"
+    ok = pkg / "skills" / "ok"
+    ok.mkdir(parents=True)
+    (ok / "SKILL.md").write_text("x", encoding="utf-8")
+    (pkg / "plugin.json").write_text("{}", encoding="utf-8")
+    _symlink("missing.txt", ok / "alias.txt")
+    dest = tmp_path / "staged"
+
+    with pytest.raises(ValueError, match="cannot be followed"):
+        bans.stage_package_copy(pkg, dest)
+
+    assert not dest.exists()
+
+
+def test_stage_package_copy_accepts_acyclic_sibling_dir_link(tmp_path):
+    pkg = tmp_path / "pkg"
+    (pkg / "skills" / "ok").mkdir(parents=True)
+    (pkg / "skills" / "ok" / "SKILL.md").write_text("x", encoding="utf-8")
+    (pkg / "plugin.json").write_text("{}", encoding="utf-8")
+    assets = pkg / "assets"
+    assets.mkdir()
+    try:
+        (assets / "shared").symlink_to("../skills", target_is_directory=True)
+    except OSError:
+        pytest.skip("symlink creation not permitted on this host")
+    dest = tmp_path / "staged"
+
+    bans.stage_package_copy(pkg, dest)
+
+    assert (dest / "skills" / "ok" / "SKILL.md").is_file()
+
+
+def test_stage_package_copy_rejects_link_through_missing_hop(tmp_path):
+    pkg = tmp_path / "pkg"
+    ok = pkg / "skills" / "ok"
+    ok.mkdir(parents=True)
+    (ok / "real.txt").write_text("real", encoding="utf-8")
+    (pkg / "plugin.json").write_text("{}", encoding="utf-8")
+    # missing/ does not exist: the kernel cannot follow through it even
+    # though normalization lands on the real file.
+    _symlink("missing/../real.txt", ok / "alias.txt")
+    dest = tmp_path / "staged"
+
+    with pytest.raises(ValueError, match="cannot be followed"):
+        bans.stage_package_copy(pkg, dest)
+
+    assert not dest.exists()
+
+
+def test_stage_package_copy_ignores_cycles_outside_allowlist(tmp_path):
+    pkg = tmp_path / "pkg"
+    (pkg / "skills").mkdir(parents=True)
+    (pkg / "plugin.json").write_text("{}", encoding="utf-8")
+    tools = pkg / "tools"
+    tools.mkdir()
+    # tools/ is not staged content: a cycle there must not veto staging.
+    _symlink("..", tools / "scratch")
+    dest = tmp_path / "staged"
+
+    bans.stage_package_copy(pkg, dest)
+
+    assert (dest / "plugin.json").is_file()
+    assert not (dest / "tools").exists()
+
+
+def test_stage_package_copy_rejects_link_into_case_variant_top_level(tmp_path):
+    (tmp_path / "Probe").mkdir()
+    if (tmp_path / "probe").exists():
+        pytest.skip("temporary filesystem is case-insensitive")
+    pkg = tmp_path / "pkg"
+    upper = pkg / "SKILLS"
+    upper.mkdir(parents=True)
+    (upper / "ok").mkdir()
+    (upper / "ok" / "real.txt").write_text("real", encoding="utf-8")
+    (pkg / "plugin.json").write_text("{}", encoding="utf-8")
+    (pkg / "skills").mkdir()
+    (pkg / "skills" / "ok").mkdir()
+    _symlink("../../SKILLS/ok/real.txt", pkg / "skills" / "ok" / "alias.txt")
+    dest = tmp_path / "staged"
+
+    # Canonical lookup selects lowercase skills/ (empty), never SKILLS/:
+    # a folded match approving the link would stage a dangling alias.
+    with pytest.raises(ValueError):
+        bans.stage_package_copy(pkg, dest)
+
+    assert not dest.exists()
+
+
+def test_stage_package_copy_reads_skill_through_nested_dir_link(tmp_path):
+    pkg = tmp_path / "pkg"
+    (pkg / "skills" / "ok").mkdir(parents=True)
+    (pkg / "skills" / "ok" / "SKILL.md").write_text("skill-bytes", encoding="utf-8")
+    (pkg / "plugin.json").write_text("{}", encoding="utf-8")
+    assets = pkg / "assets"
+    assets.mkdir()
+    native_target = str(Path("..", "skills"))
+    try:
+        (assets / "shared").symlink_to(native_target, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlink creation not permitted on this host")
+    if not (assets / "shared").is_dir():
+        pytest.skip("nested dir link does not traverse on this host/platform")
+    dest = tmp_path / "staged"
+
+    bans.stage_package_copy(pkg, dest)
+
+    assert (dest / "assets" / "shared" / "ok" / "SKILL.md").read_text(encoding="utf-8") == "skill-bytes"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="junctions are Windows-only")
+def test_stage_package_copy_rejects_junction(tmp_path):
+    pkg = tmp_path / "pkg"
+    ok = pkg / "skills" / "ok"
+    ok.mkdir(parents=True)
+    (ok / "SKILL.md").write_text("x", encoding="utf-8")
+    (pkg / "plugin.json").write_text("{}", encoding="utf-8")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.txt").write_text("secret", encoding="utf-8")
+    created = subprocess.run(
+        ["cmd", "/c", "mklink", "/J", str(ok / "junction"), str(outside)],
+        capture_output=True, text=True,
+    )
+    if created.returncode != 0:
+        pytest.skip(f"junction creation unavailable: {created.stderr.strip()}")
+    dest = tmp_path / "staged"
+
+    with pytest.raises(ValueError, match="junction"):
+        bans.stage_package_copy(pkg, dest)
+
+    assert not dest.exists()
+
+
+def test_stage_package_copy_preserves_internal_symlink(tmp_path):
+    pkg = tmp_path / "pkg"
+    ok = pkg / "skills" / "ok"
+    ok.mkdir(parents=True)
+    (ok / "real.txt").write_text("real", encoding="utf-8")
+    (pkg / "plugin.json").write_text("{}", encoding="utf-8")
+    _symlink("real.txt", ok / "alias.txt")
+
+    dest = bans.stage_package_copy(pkg, tmp_path / "staged")
+
+    assert (dest / "skills" / "ok" / "alias.txt").is_symlink()
+    assert (dest / "skills" / "ok" / "real.txt").is_file()

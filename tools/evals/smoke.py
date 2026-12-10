@@ -23,10 +23,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import run  # noqa: E402
 import trajectory  # noqa: E402
 import yaml  # noqa: E402
+from bans import stage_package_copy  # noqa: E402
 
 ACTIVATION_QUOTE = "The Principles section below grounds every trigger."
 
@@ -104,6 +106,61 @@ def command_check(name: str, tier: str, argv: list[str], cwd: Path, timeout: int
     tail = detail[-1] if detail else "no output"
     status = "pass" if proc.returncode == 0 else "fail"
     return result(name, tier, status, f"rc={proc.returncode} {tail[:300]}")
+
+
+def check_plugin_doctor(root: Path, hermes: str) -> dict:
+    """Run doctor against a staged package copy, not the live checkout.
+
+    Doctor copies whatever tree it is pointed at; pointing it at the repo
+    root lets in-tree scratch (`.pytest-tmp`, `.venv`, caches) fail the
+    check for reasons unrelated to the package. Staging the allowlist top
+    level (bans.stage_package_copy) mirrors an installed package. The
+    detail line comes from stdout (the doctor verdict), not the combined
+    tail, so a host-install stderr warning cannot masquerade as the result
+    on success; on failure the last stderr line is surfaced instead, since
+    a hermes that dies before doctor speaks reports only there.
+    """
+    name, tier = "plugin_doctor", "deterministic"
+    try:
+        with tempfile.TemporaryDirectory(prefix="pstack-smoke-doctor-") as tmp:
+            staged = stage_package_copy(root, Path(tmp) / "pkg")
+            proc = subprocess.run(
+                [hermes, "plugins", "doctor", str(staged), "--ci"],
+                cwd=root, capture_output=True, text=True, timeout=180,
+            )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return result(name, tier, "fail", f"could not run doctor: {exc}")
+    except Exception as exc:
+        # stage_package_copy refuses unsafe trees (escaping/absolute links,
+        # junctions, dest inside source) and any other staging failure must
+        # likewise become a failed check with a record, not a crash that
+        # skips the remaining checks and the --json-out summary.
+        return result(name, tier, "fail", f"staging refused: {exc}")
+    lines = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+    interesting = next(
+        (line for line in reversed(lines)
+         if "OK:" in line or "ERROR" in line or "manifest:" in line),
+        lines[-1] if lines else "no output",
+    )
+    if proc.returncode != 0:
+        # A hermes that dies before doctor speaks (env activation, import
+        # traceback, repair instruction) reports only on stderr; surface
+        # its last line. Keep the stdout verdict (even a generic ERROR)
+        # when one exists by appending, and truncate the stdout part so
+        # the stderr tail survives the detail cap. Successful runs keep
+        # ignoring stderr: the host-install warning there is not the
+        # doctor verdict.
+        stderr_lines = [line.strip() for line in proc.stderr.splitlines() if line.strip()]
+        if stderr_lines:
+            has_verdict = any(key in interesting for key in ("OK:", "ERROR", "manifest:"))
+            tail = stderr_lines[-1]
+            if has_verdict:
+                budget = max(0, 300 - len(tail) - 3)
+                interesting = f"{interesting[:budget]} | {tail}"
+            else:
+                interesting = tail
+    status = "pass" if proc.returncode == 0 else "fail"
+    return result(name, tier, status, f"rc={proc.returncode} {interesting[:300]}")
 
 
 def check_seed_home(root: Path, active: Path) -> dict:
@@ -296,7 +353,7 @@ def main(argv: list[str] | None = None) -> int:
         elif name == "dual_lock":
             entry = command_check(name, tier, [sys.executable, str(root / "tools/check_dual_lock.py")], root)
         elif name == "plugin_doctor":
-            entry = command_check(name, tier, [args.hermes, "plugins", "doctor", str(root), "--ci"], root, timeout=180)
+            entry = check_plugin_doctor(root, args.hermes)
         elif name == "seed_home_baseline":
             entry = check_seed_home(root, active)
         elif name == "trajectory_negative":

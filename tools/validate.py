@@ -7,8 +7,10 @@ Layers:
   [3] Encoding checks (no BOM, no CRLF in any normalized text file)
   [4] GOLD check: the REAL hermes loader (read_agent_plugin_manifest) via the hermes venv python
   [5] GOLD+ check: full load_agent_plugin() discovery (counts skills, surfaces per-skill diagnostics)
-  [6] READ-ONLY CLI attempt: `hermes.exe plugins doctor <pkg> --ci` (verbatim capture; errors are
-      findings to record, not package failures — the doctor signature is verified in parallel)
+  [6] READ-ONLY CLI attempt: `hermes.exe plugins doctor <staged-package> --ci` (verbatim capture;
+      errors are findings to record, not package failures — the doctor signature is verified
+      in parallel). The package is staged from the allowlist top level only, so in-tree
+      scratch (`.pytest-tmp`, `.venv`, caches) cannot fail the run; see bans.stage_package_copy
 
 Usage: python validate.py [--package <package-dir>] [--require-gold]
 Exit codes: 0 = all hard checks passed (the loader checks are skipped only when hermes is
@@ -27,6 +29,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import yaml
@@ -40,6 +43,7 @@ from bans import (  # noqa: E402
     find_violations,
     is_generated_dependency_path,
     is_package_path,
+    stage_package_copy,
 )
 
 SCHEMA_URL = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"
@@ -824,18 +828,42 @@ def gold_load_check(pkg: Path, data_root: Path) -> dict:
 
 
 def cli_doctor(pkg: Path) -> dict:
-    """[6] READ-ONLY attempt at the hermes plugins doctor CLI. Errors = findings, not failures."""
+    """[6] READ-ONLY attempt at the hermes plugins doctor CLI. Errors = findings, not failures.
+
+    Doctor copies whatever tree it is pointed at, so run it against a staged
+    copy holding only the allowlist package top level (bans.stage_package_copy).
+    Pointing it at the live checkout lets in-tree scratch (`.pytest-tmp`,
+    `.venv`, caches — including a locked or ACL-broken scratch dir) fail the
+    run for reasons unrelated to the package, which is exactly the false
+    negative this staging exists to prevent.
+    """
     if not VENV_HERMES.is_file():
-        return {"status": "unavailable", "reason": f"hermes.exe not found: {VENV_HERMES}"}
-    cmd = [str(VENV_HERMES), "plugins", "doctor", str(pkg), "--ci"]
+        return {"status": "unavailable", "reason": f"hermes.exe not found: {VENV_HERMES}",
+                "staged_from": str(pkg)}
+    # Every return carries staged_from (and cmd once staging succeeds) so the
+    # printed [6] JSON stays diagnostic on failure paths too; the cmd path
+    # itself is a temp dir deleted on return, hence staged_from is the
+    # re-runnable handle.
+    cmd: list[str] | None = None
     try:
-        run = subprocess.run(cmd, capture_output=True, text=True, timeout=60, env=subprocess_env())
-    except subprocess.TimeoutExpired:
-        return {"status": "timeout", "cmd": cmd, "note": "killed after 60s"}
+        with tempfile.TemporaryDirectory(prefix="pstack-doctor-") as tmp:
+            staged = stage_package_copy(pkg, Path(tmp) / "pkg")
+            cmd = [str(VENV_HERMES), "plugins", "doctor", str(staged), "--ci"]
+            try:
+                run = subprocess.run(
+                    cmd, capture_output=True, text=True, timeout=60, env=subprocess_env()
+                )
+            except subprocess.TimeoutExpired:
+                return {"status": "timeout", "cmd": cmd, "note": "killed after 60s",
+                        "staged_from": str(pkg)}
+            return {"status": "ran", "cmd": cmd, "exit_code": run.returncode,
+                    "stdout": run.stdout, "stderr": run.stderr,
+                    "staged_from": str(pkg)}
     except Exception as exc:
-        return {"status": "error", "cmd": cmd, "reason": str(exc)}
-    return {"status": "ran", "cmd": cmd, "exit_code": run.returncode,
-            "stdout": run.stdout, "stderr": run.stderr}
+        record: dict = {"status": "error", "reason": str(exc), "staged_from": str(pkg)}
+        if cmd is not None:
+            record["cmd"] = cmd
+        return record
 
 
 # "call-failed" is a rejection: the loader imported and then raised on the
@@ -959,12 +987,15 @@ def main() -> int:
         else:
             print(json.dumps(load, indent=2, default=str))
 
-        print("\n-- [6] READ-ONLY CLI attempt: hermes plugins doctor <pkg> --ci --")
+        print("\n-- [6] READ-ONLY CLI attempt: hermes plugins doctor <staged-package> --ci --")
         doc = cli_doctor(pkg)
         print(json.dumps(doc, indent=2, default=str))
         if doc.get("status") == "ran" and doc.get("exit_code") != 0:
             rep.note(f"plugins doctor exited {doc.get('exit_code')} — recorded as finding (signature "
                      "being verified in parallel), not a package failure")
+        elif doc.get("status") == "error" and "staging" in str(doc.get("reason", "")).lower():
+            rep.note(f"doctor staging refused: {doc.get('reason')} — package content defect, "
+                     "recorded as finding (doctor signature gate is unchanged)")
 
         load_ok = load.get("status") == "ok" \
             and load.get("parsed", {}).get("skill_count") == expected_count(pkg) \

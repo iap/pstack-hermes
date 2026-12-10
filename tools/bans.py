@@ -8,6 +8,10 @@ not just .md/.json/.txt.
 
 from __future__ import annotations
 
+import os
+import shutil
+import stat
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -41,6 +45,454 @@ PACKAGE_TOP_LEVEL: frozenset[str] = frozenset({
     "plugin.json", "README.md", "LICENSE",
     "skills", "config", "assets",
 })
+
+
+STAGE_IGNORE_NAMES = (
+    "node_modules",
+    ".venv",
+    ".pytest-tmp",
+    ".pytest_cache",
+    ".ruff_cache",
+    ".validate-data",
+    "__pycache__",
+)
+
+
+def _is_junction(path: Path) -> bool:
+    """True for a Windows directory junction (a reparse point that is not a symlink).
+
+    `Path.is_junction()` only exists on Python 3.12+, and on 3.11
+    `is_symlink()` is False for junctions while `copytree` follows them
+    even with `symlinks=True`, so detect the reparse attribute directly.
+    """
+    if sys.platform != "win32":
+        return False
+    try:
+        attrs = os.lstat(path).st_file_attributes
+    except (OSError, AttributeError):
+        return False
+    reparse = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x0400)
+    return bool(attrs & reparse) and not path.is_symlink()
+
+
+def _is_absolute_or_rooted(target: str) -> bool:
+    """True for absolute, root-relative, or drive-relative link targets.
+
+    `os.path.isabs` alone misses Windows forms: on win32 `ntpath.isabs`
+    is False for `/abs`, `\\abs`, and drive-relative `C:foo`, yet all
+    three anchor at the volume/drive instead of the link's directory, so
+    preserved unchanged they would validate the live checkout (or break
+    outright) rather than staged content.
+    """
+    if os.path.isabs(target):
+        return True
+    if sys.platform != "win32":
+        return False
+    stripped = target.lstrip()
+    if stripped[:1] in ("/", "\\"):
+        return True
+    return len(stripped) >= 2 and stripped[0].isalpha() and stripped[1] == ":"
+
+
+def _is_ignored_name(name: str) -> bool:
+    """True when *name* is generated scratch staging omits.
+
+    One matcher for candidate collection, traversal, the staged-content
+    walk, and the copy callback, so Windows case variants (NODE_MODULES)
+    are treated exactly like the copy excludes them. Exact on
+    case-sensitive filesystems, case-folded on Windows where the
+    filesystem itself folds case.
+    """
+    if sys.platform == "win32":
+        return name.lower() in _STAGE_IGNORE_NAMES_FOLDED
+    return name in STAGE_IGNORE_NAMES
+
+
+_STAGE_IGNORE_NAMES_FOLDED = frozenset(name.lower() for name in STAGE_IGNORE_NAMES)
+
+
+def _top_level_matches(name: str, selected: frozenset[str]) -> bool:
+    """True when *name* denotes a top-level entry actually selected for copying.
+
+    Matching is against the selected inventory under this filesystem's
+    lookup semantics (case-folded on Windows), so a link into an
+    uppercase SKILLS directory on a case-sensitive NTFS root - which the
+    canonical lookup never selected - is not approved by folding alone.
+    """
+    if name in selected:
+        return True
+    if sys.platform == "win32":
+        return name.lower() in {entry.lower() for entry in selected}
+    return False
+
+
+def _walk_stack(
+    root: Path, start: Path, *raw_parts: str, require_exist: bool = False,
+    selected: frozenset[str] | None = None,
+) -> list[str] | None:
+    """Final component stack of a link walk, or None when the walk leaves staged content.
+
+    Same component semantics as _walk_is_staged (see its docstring). With
+    require_exist, every entered component (before `..` cancels it) must
+    exist on disk — a missing intermediate hop (missing/../real.txt)
+    reports None even though normalization lands on a real file. *selected*
+    is the set of top-level entry names actually being copied; when None
+    it defaults to the full PACKAGE_TOP_LEVEL allowlist.
+    """
+    if selected is None:
+        selected = frozenset(PACKAGE_TOP_LEVEL)
+    try:
+        stack = list(start.relative_to(root).parts)
+    except ValueError:
+        return None
+    pending: list[str] = []
+    for raw in raw_parts:
+        pending.extend(Path(raw).parts)
+    expansions = 0
+    while pending:
+        part = pending.pop(0)
+        if part == "..":
+            if not stack:
+                return None
+            stack.pop()
+        elif part == ".":
+            continue
+        else:
+            if (not stack and not _top_level_matches(part, selected)) or _is_ignored_name(part):
+                return None
+            stack.append(part)
+            walked = root.joinpath(*stack)
+            if require_exist and not walked.exists() and not walked.is_symlink():
+                return None
+            if walked.is_symlink():
+                expansions += 1
+                if expansions > 40:
+                    return None
+                stack.pop()
+                target = os.readlink(walked)
+                if _is_absolute_or_rooted(target):
+                    return None
+                pending = list(Path(target).parts) + pending
+    return stack
+
+
+def _walk_is_staged(
+    root: Path, start: Path, *raw_parts: str, selected: frozenset[str] | None = None
+) -> bool:
+    """True when every name a relative link walk enters is staged content.
+
+    Each component is checked before ``..`` cancels it, so a hop such as
+    ``tools/..`` is seen even though normalization would erase it: the
+    staged tree omits ``tools/``, so a preserved link through it dangles
+    even when the final target is staged. Directory symlinks encountered
+    mid-walk are spliced in physically (their relative target components
+    are walked next), so ``up/tools/...`` with ``up -> ../..`` is checked
+    as the root-level ``tools`` hop it really is. *root* and *start* are
+    absolute lexical (non-resolving) paths sharing the *pkg*-as-given
+    prefix. Expansion is capped; a walk needing more splices than the cap
+    is a link loop and reports False.
+    """
+    return _walk_stack(root, start, *raw_parts, selected=selected) is not None
+
+
+def _reject_symlink_loops(candidates: list[Path]) -> None:
+    """Reject link chains that loop (or exceed the kernel's 40-hop limit).
+
+    Followed link-by-link with physical-parent hops so detection works on
+    every Python: older `Path.resolve()` raises `RuntimeError` on a loop,
+    newer versions silently leave it unresolved — either way staging must
+    refuse it here as a `ValueError` callers can report as a failed check.
+    (The staged-content walk additionally splices directory links
+    component-by-component; this pre-pass exists so a true loop fails with
+    a loop diagnostic instead of a walk refusal.)
+    """
+    for candidate in candidates:
+        seen: set[str] = set()
+        current = candidate
+        for _ in range(41):
+            if not current.is_symlink():
+                break
+            # Key and next hop are computed from the physical parent, so a
+            # link through a symlinked directory (dir/../a.txt with
+            # dir -> deep/nested) resolves to the file it really names
+            # instead of lexically collapsing back onto the link itself.
+            key = os.path.join(os.path.realpath(current.parent), current.name)
+            if key in seen:
+                raise ValueError(f"symlink loop involving {candidate}; refusing to stage")
+            seen.add(key)
+            raw = os.readlink(current)
+            if _is_absolute_or_rooted(raw):
+                break  # absolute/rooted targets are rejected by the caller-side check
+            current = Path(os.path.join(os.path.realpath(current.parent), raw))
+        else:
+            raise ValueError(
+                f"symlink chain from {candidate} exceeds 40 links (loop?); refusing to stage"
+            )
+
+
+def _reject_directory_cycles(pkg: Path, entries: list[Path]) -> None:
+    """Refuse links that make included-directory traversal cyclic.
+
+    A single link can resolve fine yet point at an ancestor (or itself
+    through a chain): Hermes Doctor copies the staged tree recursively
+    and would loop forever on such a link. Walk only included entries
+    (top-level allowlist, ignored names pruned); a symlinked directory
+    whose resolved identity is already on the active traversal path is a
+    cycle and is refused before anything is created.
+    """
+
+    def identity(path: Path) -> tuple[int, int]:
+        st = path.stat()
+        return (st.st_dev, st.st_ino)
+
+    checked: set[tuple[int, int]] = set()
+
+    def walk(directory: Path, active: frozenset) -> None:
+        # Enumerate the *resolved* directory, not the accumulated alias
+        # path: iterdir through a long alias chain can exceed the
+        # filesystem symlink-lookup limit and silently skip the closing
+        # edge of a ring. Identity (dev, ino) is resolved-location based,
+        # so ancestor detection is unaffected. Fully checked identities
+        # are memoized so alias fan-out cannot re-walk subtrees
+        # exponentially; only the active path counts as an ancestor, so
+        # acyclic sibling links (assets/shared -> ../skills) stay valid.
+        try:
+            children = sorted(directory.iterdir())
+        except OSError:
+            return
+        for child in children:
+            if _is_ignored_name(child.name):
+                continue
+            if child.is_symlink() or child.is_dir():
+                if not child.is_dir():
+                    continue
+                try:
+                    target_id = identity(child)
+                except OSError:
+                    continue
+                if target_id in active:
+                    raise ValueError(
+                        f"directory link {child} re-enters an enclosing directory; "
+                        "refusing to stage a cyclic package tree"
+                    )
+                if target_id in checked:
+                    continue
+                walk(child.resolve(), active | {target_id})
+                checked.add(target_id)
+
+    # Start from the allowlisted entries with the package root kept on
+    # the active path: assets -> . re-enters the root and is refused,
+    # assets -> skills/ok enters an unvisited directory and stays valid,
+    # and links under non-allowlist roots (tools/ scratch) never run.
+    root_active = frozenset({identity(pkg)})
+    for entry in entries:
+        if not entry.is_dir():
+            continue
+        try:
+            entry_id = identity(entry)
+        except OSError:
+            continue
+        if entry_id in root_active:
+            raise ValueError(
+                f"directory link {entry} re-enters the package root; "
+                "refusing to stage a cyclic package tree"
+            )
+        if entry.is_symlink():
+            walk(entry.resolve(), root_active | {entry_id})
+        else:
+            walk(entry, root_active | {entry_id})
+        checked.add(entry_id)
+
+
+def _copy_tree_typed(src: Path, dst: Path) -> None:
+    """Recursively copy *src* to *dst*, recreating links with explicit typing.
+
+    `shutil.copytree(symlinks=True)` never invokes copy_function for
+    links (verified in CPython 3.11 source), so nested directory links
+    were recreated untyped: on Windows a link whose target does not yet
+    exist in staging becomes a file-type link that does not traverse.
+    This traversal mirrors copytree's filtering (ignored names pruned)
+    while passing target_is_directory from the source link.
+    """
+    dst.mkdir(parents=True, exist_ok=True)
+    for child in sorted(src.iterdir()):
+        if _is_ignored_name(child.name):
+            continue
+        target = dst / child.name
+        if child.is_symlink():
+            os.symlink(
+                os.readlink(child), target, target_is_directory=child.is_dir()
+            )
+        elif child.is_dir():
+            _copy_tree_typed(child, target)
+        else:
+            shutil.copy2(child, target)
+
+
+def _reject_escaping_symlinks(
+    pkg: Path, entries: list[Path], selected: frozenset[str]
+) -> None:
+    """Refuse links that staging cannot safely relocate.
+
+    Rejected before anything is created: Windows junctions (always
+    absolute, followed by the copy even with `symlinks=True`), absolute
+    symlink targets (inside the package or not — preserved unchanged they
+    would validate the live checkout instead of the staged tree), links
+    resolving outside *pkg*, links resolving to content that is not
+    staged (outside the allowlist top level or under ignored scratch),
+    and directory links that make included traversal cyclic.
+    Relative links to staged content are preserved as links by the copy.
+    """
+    root = pkg.resolve()
+    candidates: list[Path] = []
+    for entry in entries:
+        if _is_junction(entry):
+            raise ValueError(
+                f"junction {entry} is not supported in staging; "
+                "replace it with real directories or a relative symlink"
+            )
+        if entry.is_symlink():
+            candidates.append(entry)
+        if entry.is_dir() and not entry.is_symlink():
+            for dirpath, dirnames, filenames in os.walk(entry):
+                dirnames[:] = [d for d in dirnames if not _is_ignored_name(d)]
+                for name in list(dirnames):
+                    candidate = Path(dirpath) / name
+                    if _is_junction(candidate):
+                        raise ValueError(
+                            f"junction {candidate} is not supported in staging; "
+                            "replace it with real directories or a relative symlink"
+                        )
+                for name in dirnames + filenames:
+                    if _is_ignored_name(name):
+                        # copytree omits ignored names wholesale; validating
+                        # an ignored dangling link would let excluded
+                        # scratch veto staging.
+                        continue
+                    candidate = Path(dirpath) / name
+                    if candidate.is_symlink():
+                        candidates.append(candidate)
+    _reject_symlink_loops(candidates)
+    lexical_root = Path(os.path.abspath(pkg))
+    for candidate in candidates:
+        raw = os.readlink(candidate)
+        if _is_absolute_or_rooted(raw):
+            raise ValueError(
+                f"absolute symlink {candidate} -> {raw}; refusing to stage "
+                "(symlink targets must be relative and stay inside the package)"
+            )
+        # Every traversed hop must be staged content: a chain through an
+        # unstaged hop (e.g. alias -> ../../tools/bridge -> ../skills/ok/
+        # real.txt, or alias -> ../../tools/../skills/ok/real.txt where
+        # normalization would cancel the tools/ hop) resolves to an allowed
+        # final file in the source tree, but the preserved alias dangles
+        # in the staged tree where the hop does not exist.
+        # The walk starts at the candidate itself (not its parent): the
+        # walk splices the candidate's own target when it expands the name,
+        # so passing raw as well would traverse the target twice (and a
+        # target that climbs out, e.g. alias -> ../../README.md, would be
+        # rejected on the second pass). Starting at parent + name keeps
+        # loop semantics in the walk's expansion cap, while the loop
+        # pre-pass above keeps plain a <-> b detection lexical and
+        # version-independent.
+        if not _walk_is_staged(
+            lexical_root, Path(os.path.abspath(candidate.parent)), candidate.name,
+            selected=selected,
+        ):
+            raise ValueError(
+                f"symlink {candidate} -> {raw}, which is not staged content; "
+                "refusing to stage a link chain through unstaged paths"
+            )
+        try:
+            target = candidate.resolve()
+        except RuntimeError as exc:
+            raise ValueError(f"symlink {candidate} cannot be resolved ({exc}); refusing to stage") from exc
+        # Every intermediate component the walk enters must exist:
+        # resolve() normalizes missing/../real.txt away, but the kernel
+        # (and the staged copy) cannot follow through a nonexistent hop.
+        # Verified per hop during the walk (see _walk_stack's
+        # require_exist), not via Path.exists() on the link itself, which
+        # normalizes `..` before following on win32 and false-negatives
+        # valid `../../` targets. Non-strict resolve() happily returns an
+        # in-package path for a dangling target; preserved unchanged it
+        # would stage as a broken link and doctor would validate a tree
+        # that differs from the source. Retained links must be followable.
+        if _walk_stack(
+            lexical_root, Path(os.path.abspath(candidate.parent)), candidate.name,
+            require_exist=True, selected=selected,
+        ) is None:
+            raise ValueError(
+                f"symlink {candidate} -> {raw} cannot be followed in the source tree; "
+                "refusing to stage a dangling link"
+            )
+        if target != root and not target.is_relative_to(root):
+            raise ValueError(
+                f"symlink {candidate} resolves outside the package ({target}); "
+                "refusing to stage a copy containing outside content"
+            )
+        parts = target.relative_to(root).parts
+        if parts and (
+            not _top_level_matches(parts[0], selected)
+            or any(_is_ignored_name(part) for part in parts)
+        ):
+            raise ValueError(
+                f"symlink {candidate} resolves to {target}, which is not staged content; "
+                "refusing to stage a dangling or out-of-package link"
+            )
+
+
+def stage_package_copy(pkg: Path, dest: Path) -> Path:
+    """Copy only the package top-level entries from *pkg* into *dest*.
+
+    Doctor/install tooling copies whatever tree it is pointed at, so
+    generated scratch (``.pytest-tmp``, ``.venv``, caches, ``node_modules``)
+    must not ride along at any depth: a locked scratch directory otherwise
+    fails a doctor run for reasons unrelated to the package. *dest* is
+    created (parents included) and should be empty or not yet exist;
+    a destination inside the package is rejected before anything is
+    created, as are junctions, absolute or root-relative symlinks, and
+    symlinks resolving outside *pkg* or to unstaged content.
+    """
+    entries = [
+        pkg / entry
+        for entry in sorted(PACKAGE_TOP_LEVEL)
+        if (pkg / entry).is_file() or (pkg / entry).is_dir() or (pkg / entry).is_symlink()
+    ]
+    pkg_resolved = pkg.resolve()
+    dest_resolved = dest.resolve()
+    if dest_resolved == pkg_resolved or dest_resolved.is_relative_to(pkg_resolved):
+        raise ValueError(
+            f"staging destination {dest} is inside the package {pkg}; "
+            "use a temporary directory outside the package (staging refused)"
+        )
+    for entry in entries:
+        try:
+            entry_resolved = entry.resolve()
+        except RuntimeError as exc:
+            raise ValueError(f"package entry {entry} cannot be resolved ({exc}); refusing to stage") from exc
+        if dest_resolved == entry_resolved or dest_resolved.is_relative_to(entry_resolved):
+            raise ValueError(
+                f"staging destination {dest} is inside package entry {entry.name}; "
+                "use a temporary directory outside the package"
+            )
+    selected = frozenset(entry.name for entry in entries)
+    _reject_escaping_symlinks(pkg, entries, selected)
+    _reject_directory_cycles(pkg, entries)
+    dest.mkdir(parents=True, exist_ok=True)
+    for entry in entries:
+        target = dest / entry.name
+        if entry.is_dir() and not entry.is_symlink():
+            _copy_tree_typed(entry, target)
+        elif entry.is_symlink():
+            # Internal link (escape already rejected); preserve it as a link.
+            # Copy in sorted top-level order, so a directory link (assets ->
+            # skills/ok) is created before its target exists: on Windows an
+            # untyped os.symlink would then create a file link that does not
+            # traverse as a directory.
+            os.symlink(os.readlink(entry), target, target_is_directory=entry.is_dir())
+        else:
+            shutil.copy2(entry, target)
+    return dest
 
 
 def is_package_path(rel: Path) -> bool:

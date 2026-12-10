@@ -12,6 +12,27 @@ All notable changes to the pstack-hermes port tooling will be documented in this
   per-skill state (`config get skills`, platform-aware, route-specific names)
   and API keys in the default `.env` are called out as not copied.
   `docs/MODELS.md` matches.
+- README skill catalog counts corrected (50 → 52 skills; `correct` and
+  `create-formal-verification-skill` added to the Workflow row) and now
+  checked against the `skills/` tree by a new `check_docs` gate (counts,
+  Mode/Workflow/Principles rows).
+- Validation hardening from a deep review: `validate.py` stage 6 and the
+  eval-smoke `plugin_doctor` check now run `hermes plugins doctor` against a
+  staged copy of the allowlist package top level (`bans.stage_package_copy`),
+  so in-tree scratch (`.pytest-tmp`, `.venv`, caches) cannot false-fail
+  doctor; the smoke detail line now reports doctor's stdout verdict.
+  Generated scratch (`.venv`, caches, `node_modules`) is excluded from the
+  staged copy at any depth, and staging refuses unsafe trees before copying
+  anything: escaping, absolute, root-relative, dangling, or looping
+  symlinks, Windows junctions, link chains through unstaged paths,
+  directory-link traversal cycles, and destinations inside the package —
+  each refusal carries a regression test, and smoke records refusals as
+  failed checks instead of crashing before `--json-out`.
+- Windows test portability: the bash probe in the worktree-audit and
+  portability-regression tests now requires bash to open the audit script via
+  a path argument, so a WSL launcher on Windows skips the bash-dependent
+  tests instead of failing on mangled `C:\...` paths (they still run on the
+  POSIX CI lane).
 
 ## [0.18.0] - 2026-12-09
 
