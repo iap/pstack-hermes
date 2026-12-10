@@ -116,7 +116,7 @@ bun run typecheck   # deps + tsc for both watch-pr and orch/bootstrap projects
 
 | Area | Decision |
 |---|---|
-| Stack provider | Graphite (`gt`) default when available; GitHub (`gh`) fallback; `local` (git-native) explicit only; GitLab (`glab`) halted |
+| Stack provider | Preset in setup-pstack panel (`stack` field): `graphite` (`gt` default when available, `gh` fallback) / `github` (`gh` only) / `local` (git-native, explicit only); GitLab (`glab`) halted |
 | Package identity | Plugin/repo name `pstack`; keep the `iap/pstack-hermes` repository — never create or rename one for an install alias (#100); update mechanics live in the package README |
 | Versioning | `plugin.json` version is locally owned since the standalone refactor (#156) |
 | Releases | Tooling releases recorded in `CHANGELOG.md`; never move an existing tag |

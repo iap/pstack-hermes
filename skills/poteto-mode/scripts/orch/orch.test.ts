@@ -186,6 +186,11 @@ async function withFakeGh<T>({
 const args = process.argv.slice(2).join(" ");
 if (args === "pr list --state all --json number,headRefName,baseRefName,state --limit 100") {
   process.stdout.write(readFileSync(${JSON.stringify(outputPath)}, "utf8"));
+} else if (args.startsWith("pr view ")) {
+  const n = Number(args.split(" ")[2]);
+  const row = JSON.parse(readFileSync(${JSON.stringify(outputPath)}, "utf8")).find((r) => r.number === n);
+  if (!row) process.exit(1);
+  process.stdout.write(JSON.stringify(row));
 } else {
   console.error(\`unexpected gh arguments: \${args}\`);
   process.exit(2);
@@ -509,17 +514,13 @@ describe("Store", () => {
             repo: stack.repo,
             prs: [10, 11, 12],
           })
-        ).rejects.toThrow(
-          "frontier pin mismatch: missing from graphite: 12; extra in graphite: 13"
-        );
+        ).rejects.toThrow("frontier does not match pinned PRs 10,11,12");
         await expect(
           store.frontier.set({
             repo: stack.repo,
             prs: [13, 10, 11],
           })
-        ).rejects.toThrow(
-          "frontier pin mismatch: order differs: expected 13,10,11; graphite 10,13,11"
-        );
+        ).rejects.toThrow("frontier does not match pinned PRs 13,10,11");
         await expect(
           store.frontier.set({
             repo: stack.repo,
@@ -583,6 +584,101 @@ describe("Store", () => {
           ],
           lowestUnmerged: 11,
         });
+      },
+    });
+  }, 120000);
+
+  it("falls back from a mismatched Graphite pin to the pinned GitHub chain", async () => {
+    const { directory, store } = await initializedStore();
+    const stack = await makeGitStack(directory);
+    const output = `◯ main
+◯ stack/merged
+◯ stack/closed
+◉ stack/open (current)
+`;
+    await withFakeGt({
+      directory,
+      output,
+      operation: async () => {
+        await withFakeGh({
+          directory,
+          pullRequests: [
+            {
+              number: 10,
+              headRefName: "stack/merged",
+              baseRefName: "main",
+              state: "MERGED",
+            },
+            {
+              number: 11,
+              headRefName: "stack/open",
+              baseRefName: "stack/merged",
+              state: "OPEN",
+            },
+          ],
+          operation: async () => {
+            const frontier = await store.frontier.set({
+              repo: stack.repo,
+              prs: [10, 11],
+            });
+            expect(frontier.prs.map((row) => row.pr)).toEqual([10, 11]);
+            expect(frontier.fallback).toEqual(["graphite"]);
+            expect((await store.frontier.show()).fallback).toEqual([
+              "graphite",
+            ]);
+            const shown = runCli(["--store", directory, "frontier", "show"]);
+            expect(shown.stdout).toContain("fallback=graphite");
+          },
+        });
+      },
+    });
+  }, 120000);
+
+  it("fetches pinned PRs by number, ignoring unrelated list rows", async () => {
+    const { directory, store } = await initializedStore();
+    const stack = await makeGitStack(directory);
+    await withFakeGh({
+      directory,
+      pullRequests: [
+        {
+          number: 10,
+          headRefName: "stack/merged",
+          baseRefName: "main",
+          state: "MERGED",
+        },
+        {
+          number: 11,
+          headRefName: "stack/open",
+          baseRefName: "stack/merged",
+          state: "OPEN",
+        },
+        {
+          number: 99,
+          headRefName: "stack/open",
+          baseRefName: "main",
+          state: "OPEN",
+        },
+        {
+          number: 98,
+          headRefName: "other-work",
+          baseRefName: "main",
+          state: "OPEN",
+        },
+      ],
+      operation: async () => {
+        const frontier = await store.frontier.set({
+          repo: stack.repo,
+          provider: "github",
+          prs: [10, 11],
+        });
+        expect(frontier.prs.map((row) => row.pr)).toEqual([10, 11]);
+        await expect(
+          store.frontier.set({
+            repo: stack.repo,
+            provider: "github",
+            prs: [10, 77],
+          })
+        ).rejects.toThrow("gh pr view 77 failed");
       },
     });
   }, 120000);

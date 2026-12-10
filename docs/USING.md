@@ -27,7 +27,7 @@ index by default. Two supported routes:
 
 | Route | How | Trade-off |
 |---|---|---|
-| Namespaced `skill_view` | load a skill by id `agent-plugin-pstack-<digest>:<skill>` | keeps the plugin namespace; nothing appears in listings |
+| Namespaced `skill_view` | load a skill by its registered id (`pstack:<skill>` on current Hermes; `agent-plugin-pstack-<digest>:<skill>` on older releases) | keeps the plugin namespace; nothing appears in listings |
 | `skills.external_dirs` | add this package's `skills/` dir to the hermes config | registers `/<name>` slash commands and lists the skills; loses the namespace and adds 60-char descriptions to the prompt index |
 
 Pick one. The namespaced route is the default; `external_dirs` is the

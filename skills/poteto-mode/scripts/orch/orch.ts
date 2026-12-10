@@ -184,7 +184,11 @@ function frontierLine(value: Frontier): string {
               `${row.branches}#${row.pr}@${row.sha}:${row.state}`
           )
           .join(",");
-  return `generation=${value.generation} prs=${prs} lowest-unmerged=${value.lowestUnmerged ?? "none"}`;
+  const fallback =
+    value.fallback !== undefined && value.fallback.length > 0
+      ? ` fallback=${value.fallback.join(",")}`
+      : "";
+  return `generation=${value.generation} prs=${prs} lowest-unmerged=${value.lowestUnmerged ?? "none"}${fallback}`;
 }
 
 function statusLines(report: StatusReport): string {

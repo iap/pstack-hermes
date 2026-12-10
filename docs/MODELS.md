@@ -4,7 +4,8 @@ pstack picks a model per role. Three layers, highest precedence first:
 
 1. **Your panel** — `pstack-models.json` beside the hermes `config.yaml`
    of the profile you configure (written by `setup-pstack`; survives
-   plugin updates). `/setup-pstack` first asks which profile: `default`
+   plugin updates; carries the model `roles`, the reasoning `budget`, and
+   the `stack` preset). `setup-pstack` (registered `pstack:setup-pstack` on plugin installs; `/setup-pstack` on filesystem installs) first asks which profile: `default`
    (the current profile, recommended — applies to the running session
    now)    or `poteto` (creates a lean `poteto` profile with
    `hermes profile create poteto --no-skills`, installs only this package
@@ -73,6 +74,24 @@ override every row.
 | architect runners | `anthropic/claude-opus-5.5`, `anthropic/claude-fable-5.2` |
 | interrogate reviewers | `anthropic/claude-fable-5.2`, `anthropic/claude-opus-5.5`, `google/gemini-4-neon` |
 
+## Stacks
+
+`setup-pstack` asks for a stack after detection, before the model preset.
+Only stacks whose tools were detected in the target profile are offered
+(`command -v`); the choice is stored as the panel's `stack` field.
+
+- **`graphite`** — `gt` owns topology/restacks when available, `gh` does
+  PR operations, never `gt` for merges/retargets. Missing `gt` degrades to
+  github behavior (restacks reported incomplete), never a hard failure.
+- **`github`** — `gh` chains and PR operations only; `gt` is never invoked.
+- **`local`** — git-native frontier (local branches), no forge PR
+  operations. Gateway/tailnet access is manual user setup, never
+  auto-installed.
+
+Absent `stack` field means graphite-with-fallback (the pre-preset default).
+The canonical policy text lives in `docs/agent/portable-defaults.md`;
+playbooks carry the short form.
+
 ## Presets
 
 `/setup-pstack` asks for a preset after detection, then a budget; per-role
@@ -107,6 +126,7 @@ re-runs, so it stays idempotent. A minimal user panel looks like:
 
 ```json
 {
+  "stack": "graphite",
   "budget": "large",
   "roles": {
     "feature, refactoring": "anthropic/claude-opus-5.5",

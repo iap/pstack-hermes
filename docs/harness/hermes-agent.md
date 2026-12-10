@@ -107,6 +107,10 @@ skill teaches this redirect; load it before translating a request.
 
 ## setup-pstack adjustments
 
+- **Stack preset**: `graphite` / `github` / `local`, offered only when the
+  stack's tools are detected in the target profile and stored as the
+  panel's `stack` field (canonical rules in
+  [`docs/agent/portable-defaults.md`](../agent/portable-defaults.md)).
 - **Profile targeting**: `default` configures the confirmed current profile
   (applies immediately); the sticky profile from bare `hermes profile` is
   never inferred to be the session's profile - confirm via `clarify`.

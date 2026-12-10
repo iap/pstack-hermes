@@ -720,10 +720,21 @@ function parseFrontier(raw: string): Frontier {
       state,
     });
   }
+  let fallback: readonly string[] | undefined;
+  if (value.fallback !== undefined) {
+    if (
+      !isUnknownArray(value.fallback) ||
+      !value.fallback.every((entry) => typeof entry === "string")
+    ) {
+      throw new UserError("frontier.json has an invalid shape");
+    }
+    fallback = value.fallback as readonly string[];
+  }
   return {
     generation: value.generation,
     prs,
     lowestUnmerged: value.lowestUnmerged,
+    ...(fallback !== undefined ? { fallback } : {}),
   };
 }
 
@@ -1208,11 +1219,59 @@ function githubPullRequests(repo: string): readonly GithubPr[] {
   return parsed.map(parseGithubPr);
 }
 
+function githubPullRequestByNumber(
+  repo: string,
+  number: number
+): GithubPr {
+  let raw: string;
+  try {
+    raw = execFileSync(
+      "gh",
+      [
+        "pr",
+        "view",
+        String(number),
+        "--json",
+        "number,headRefName,baseRefName,state",
+      ],
+      {
+        cwd: repo,
+        encoding: "utf8",
+        env: { ...process.env, NO_COLOR: "1" },
+        stdio: ["ignore", "pipe", "pipe"],
+      }
+    );
+  } catch (error) {
+    throw new UserError(`gh pr view ${number} failed: ${errorMessage(error)}`);
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (error) {
+    throw new UserError(
+      `gh pr view ${number} returned invalid JSON: ${errorMessage(error)}`
+    );
+  }
+  const pr = parseGithubPr(parsed, 0);
+  if (pr.number !== number) {
+    throw new UserError(
+      `gh pr view ${number} returned PR ${pr.number} instead`
+    );
+  }
+  return pr;
+}
+
 function githubFrontier(
   repo: string,
   pin?: readonly number[]
 ): readonly FrontierPr[] {
-  const rows = githubPullRequests(repo);
+  // A pin fetches exactly those PRs by number: the repository-wide list
+  // (capped, unfiltered) must not let unrelated PRs break duplicate-head
+  // checks or root detection for this program's stack.
+  const rows =
+    pin === undefined
+      ? githubPullRequests(repo)
+      : pin.map((number) => githubPullRequestByNumber(repo, number));
   if (rows.length === 0) {
     throw new UserError("gh pr list did not return any pull requests");
   }
@@ -1407,6 +1466,18 @@ function resolveFrontier(
     attempted.push(candidate);
     try {
       const result = resolveFrontier(repo, candidate, pin);
+      if (pin !== undefined) {
+        const actual = result.prs.map((row) => row.pr);
+        const matches =
+          actual.length === pin.length &&
+          actual.every((pr, index) => pr === pin[index]);
+        if (!matches) {
+          failures.push(
+            `${candidate}: frontier does not match pinned PRs ${pin.join(",")}`
+          );
+          continue;
+        }
+      }
       if (attempted.length > 1) {
         return { ...result, fallback: attempted.slice(0, -1) };
       }

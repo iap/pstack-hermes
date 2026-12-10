@@ -52,6 +52,12 @@ All notable changes to the pstack-hermes port tooling will be documented in this
   `custom`) mapped onto the 18 roles from detected slugs only, and the
   retired `unlimited` budget label now reads as `large` (upstream-aligned);
   documented in `docs/MODELS.md`.
+- `setup-pstack` offers stack presets (`graphite` / `github` / `local`)
+  gated on detected tools (`gt`/`gh`/`git` via `command -v` in the target
+  profile) and stored as the panel `stack` field; stack policy centralized
+  in `docs/agent/portable-defaults.md` with the short form carried by
+  playbooks. The phantom `poteto setup` instruction now names the real
+  `/setup-pstack` poteto flow.
 - `docs/harness/hermes-agent.md` rewritten as the "pstack in Hermes Agent"
   adapter doc (tools, delegation, models, paths, Hermes-only surfaces,
   setup-pstack adjustments) with troubleshooting handed off to the packaged
