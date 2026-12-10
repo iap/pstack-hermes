@@ -60,7 +60,11 @@ contributor-facing short form and must stay consistent with this file.
    later on the same head drain in the closure round (step 4 of the Round
    loop) - late arrival does not restart the sequence. Command choice,
    capacity check, and the single-retry exceptions are in
-   [Trigger discipline](#trigger-discipline-anti-spam).
+   [Trigger discipline](#trigger-discipline-anti-spam). Trigger rights are not
+   configurable in `.coderabbit.yaml` (no such V2 key exists; verified
+   against the schema): only repo collaborators can trigger usefully, agents
+   post as the codeowner account, and the gate counts every trigger. Do not
+   add invented keys.
 
 ## Bot-authored PRs (dependabot)
 
@@ -147,15 +151,21 @@ commit and is never treated as a current-head verdict.
   `in_progress` check can still be a pause; follow the pause recovery above.
   Do not send `resume` unless the stuck `in_progress` state is actually observed.
 
-Request budget: exactly one `full review` per PR (the first CodeRabbit request,
-after Qodo's findings are resolved), and at most one `review` retry per head SHA
-for a small fix push or a pause recovery pair. A rate-limited request consumes
-no slot, so retry the **same** command once after the reported ETA; a second
-rate-limit on the same head SHA escalates. A second pause on the same head SHA
-also escalates to the maintainer instead of another trigger. Do not re-send
-because a verdict is slow — that is noise, not pressure. `tools/pr_merge_gate.py`
-blocks a PR whose `full review` requests exceed one, or whose first request
-preceded Qodo's review.
+Request budget: at most two review triggers per PR - one `full review` (the
+first request, after Qodo's findings are drained) and one incremental `review`
+after batched fixes (or for a pause recovery pair). After the second trigger,
+never trigger again: reply in-thread with evidence, resolve every outstanding
+thread, and merge when the gate is clean or on maintainer judgement. Bot 1
+still auto-reviews every head, so fix pushes are never unreviewed. A
+rate-limited request consumes no slot, so retry the **same** command once
+after the reported ETA; a second rate-limit on the same head SHA escalates. A
+second pause on the same head SHA also escalates to the maintainer instead of
+another trigger. Do not re-send because a verdict is slow - that is noise, not
+pressure. `tools/pr_merge_gate.py` blocks a PR whose answered `full review`
+requests exceed one, or whose first request preceded Qodo's review of the
+current head. Automatic approvals are enabled (`.coderabbit.yaml`): a clean
+review approves itself once threads are resolved and pre-merge checks pass, so
+after the final trigger the closure is replies + resolve, not re-triggers.
 
 ## Trigger discipline (anti-spam)
 
@@ -193,9 +203,10 @@ this order:
    recovery pair in the table or the single rate-limit/cause-fixed retry.
    Confirm the verdict is current for the head
    (see [SHA check](#sha-check) below).
-6. **Budget and escalation.** See the request budget above: one `full review` per
-   PR, one `review` retry per head SHA. A second rate-limit or pause on the same
-   head SHA escalates to the maintainer.
+6. **Budget and escalation.** See the request budget above: at most two triggers
+   per PR (one `full review`, one incremental `review`), then closure only.
+   A second rate-limit or pause on the same head SHA escalates to the
+   maintainer.
 
 Known limits of the machine check (the rest stays human) - CodeRabbit rewrites
 one check run per head, so triggers are inferred from comments:
@@ -306,7 +317,7 @@ trigger; missing it leaves the thread open, which blocks the merge gate.
 | Bot | To dismiss a finding | Trigger | Auto-resolves thread? |
 |---|---|---|---|
 | Qodo | Address it explicitly in plain language: `@qodo <reason>` (e.g. `@qodo false positive: ...`, `@qodo this is intentional: ...`) | Plain language at the start of the reply | Yes — Qodo classifies the dismissal (chat labels observed 2026-11-05 from Qodo's chat doc: False positive / Rejected / Deferred / Intentional; portal may show Fix later / Not specified), strikethroughs the finding, and, for ordinary findings, resolves + collapses the thread. Exception: when a cross-repo conflict is dismissed because its relationship is wrong or outdated, Qodo keeps the thread open so the relationship link remains visible. If no label is accepted, rephrase in plain language; escalate as open issue if still unresolved |
-| CodeRabbit | Reply with evidence, then post `@coderabbitai resolve` as a **whole comment** (no other text) — as a reply in the thread it resolves only that thread; as a top-level PR comment it resolves **all** CodeRabbit threads on the PR | `@coderabbitai resolve` (whole comment) | Yes — per-thread when posted as a reply; all threads at once when posted top-level. `@coderabbitai approve` resolves all + submits approval only when automatic approvals are enabled (otherwise resolves threads without approving). Both must be whole comments |
+| CodeRabbit | Reply with evidence, then post `@coderabbitai resolve` as a **whole comment** (no other text) — as a reply in the thread it resolves only that thread; as a top-level PR comment it resolves **all** CodeRabbit threads on the PR | `@coderabbitai resolve` (whole comment) | Yes — per-thread when posted as a reply; all threads at once when posted top-level. `@coderabbitai approve` resolves all + submits approval (automatic approvals are enabled; a clean review also approves itself). Both must be whole comments |
 | GitHub (outdated) | When a push moves the lines, GitHub marks the thread `outdated` | "Resolve conversation" button / `resolvePullRequestReviewThread` GraphQL | Manual (maintainer or bot) |
 
 Rules:
