@@ -95,9 +95,13 @@ Stop spawning when the remaining work is one file or one command.
     (`git branch --track <owning-branch> <pr-ref>`, or `git branch` without
     `--track` for an isolated ref).
   - Then add a worktree on that owning branch (`git worktree add <dir> <owning-branch>`).
-    Confirm from inside `<dir>` that `git remote -v` and
-    `git rev-parse --abbrev-ref '@{upstream}'` reach the intended PR remote: a
-    worktree-local remote in the invoking checkout is not inherited.
+    Confirm from inside `<dir>` that `git remote -v` reaches the intended PR
+    remote: a worktree-local remote in the invoking checkout is not inherited.
+    On the isolated-ref path the new branch has no upstream by construction, so
+    `@{upstream}` cannot resolve there: either configure an authorized,
+    non-conflicting remote after creation and set tracking from inside `<dir>`,
+    or — when no authorized tracking setup exists — take the stop-and-report
+    path *before* creating or updating the owning branch or adding the worktree.
 - **Cleanup audit is not read-only.** `worktree-audit.sh` walks every linked
   worktree and fetches shared remote-tracking refs. Do not run it while a
   foreign linked worktree exists unless the user explicitly asks; list that
