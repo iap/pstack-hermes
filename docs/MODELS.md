@@ -93,7 +93,12 @@ target profile are ever written (`inherit-parent` is always valid).
 
 Budgets are `large` (xhigh), `medium` (high), and `small` (medium), matching
 upstream. The retired `unlimited` label reads as `large` and is rewritten on
-save: no role runs above xhigh.
+save: no role runs above xhigh. An unsuffixed ID (no effort token) cannot be
+lowered by rewriting - it is kept and shown as budget-unenforced. Per-task
+routing depends on the profile's delegation backend: backends that forward
+per-task model selection honor these slugs; the default backend runs
+children on the configured delegation model (or the parent's), so a preset
+records intent it cannot enforce there.
 
 ## Example `pstack-models.json`
 
