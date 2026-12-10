@@ -434,12 +434,10 @@ def test_stage_package_copy_ignores_cycles_outside_allowlist(tmp_path):
     assert not (dest / "tools").exists()
 
 
-@pytest.mark.skipif(
-    sys.platform == "win32",
-    reason="case-variant top-level dirs cannot coexist on case-insensitive NTFS; "
-    "the folded-match hazard exists only on case-sensitive roots",
-)
 def test_stage_package_copy_rejects_link_into_case_variant_top_level(tmp_path):
+    (tmp_path / "Probe").mkdir()
+    if (tmp_path / "probe").exists():
+        pytest.skip("temporary filesystem is case-insensitive")
     pkg = tmp_path / "pkg"
     upper = pkg / "SKILLS"
     upper.mkdir(parents=True)

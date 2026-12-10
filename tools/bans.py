@@ -304,18 +304,29 @@ def _reject_directory_cycles(pkg: Path, entries: list[Path]) -> None:
         checked.add(entry_id)
 
 
-def _copy_link_typed(src: str, dst: str) -> None:
-    """copytree copy_function that recreates links with explicit directory typing.
+def _copy_tree_typed(src: Path, dst: Path) -> None:
+    """Recursively copy *src* to *dst*, recreating links with explicit typing.
 
-    The stock copystat path creates symlinks untyped; on Windows a
-    directory link copied before its target exists in staging (assets is
-    copied before skills) becomes a file-type link that does not
-    traverse. Passing the source link's type keeps doctor a usable tree.
+    `shutil.copytree(symlinks=True)` never invokes copy_function for
+    links (verified in CPython 3.11 source), so nested directory links
+    were recreated untyped: on Windows a link whose target does not yet
+    exist in staging becomes a file-type link that does not traverse.
+    This traversal mirrors copytree's filtering (ignored names pruned)
+    while passing target_is_directory from the source link.
     """
-    if os.path.islink(src):
-        os.symlink(os.readlink(src), dst, target_is_directory=Path(src).is_dir())
-    else:
-        shutil.copy2(src, dst)
+    dst.mkdir(parents=True, exist_ok=True)
+    for child in sorted(src.iterdir()):
+        if _is_ignored_name(child.name):
+            continue
+        target = dst / child.name
+        if child.is_symlink():
+            os.symlink(
+                os.readlink(child), target, target_is_directory=child.is_dir()
+            )
+        elif child.is_dir():
+            _copy_tree_typed(child, target)
+        else:
+            shutil.copy2(child, target)
 
 
 def _reject_escaping_symlinks(
@@ -471,10 +482,7 @@ def stage_package_copy(pkg: Path, dest: Path) -> Path:
     for entry in entries:
         target = dest / entry.name
         if entry.is_dir() and not entry.is_symlink():
-            shutil.copytree(
-                entry, target, symlinks=True, copy_function=_copy_link_typed,
-                ignore=shutil.ignore_patterns(*STAGE_IGNORE_NAMES),
-            )
+            _copy_tree_typed(entry, target)
         elif entry.is_symlink():
             # Internal link (escape already rejected); preserve it as a link.
             # Copy in sorted top-level order, so a directory link (assets ->
