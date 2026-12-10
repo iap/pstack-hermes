@@ -37,8 +37,10 @@ All notable changes to the pstack-hermes port tooling will be documented in this
   so the sequence is drain Bot 1, then trigger Bot 2, then drain both
   bots' remaining findings in one closure round. The merge gate now checks
   the current head's Qodo coverage (not the first-ever review) and counts
-  only answered `full review` requests, so retries and bot stalls no longer
-  consume the budget permanently.
+  only answered `full review` requests (incremental reviews and thread
+  resolution acknowledgments never spend the slot), so retries and bot stalls
+  no longer consume the budget permanently; an early request is proven by
+  timestamps against this head's push and Qodo review.
 
 ## [0.18.0] - 2026-12-09
 

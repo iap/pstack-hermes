@@ -679,3 +679,94 @@ def test_no_qodo_trigger_is_waived_by_override():
         [CR_CLEAN], BODY_CLEAN, coderabbit_trigger_no_qodo=True, qodo_no_review=True
     ) == []
 
+
+def test_incremental_answer_does_not_spend_full_slot():
+    comments = [
+        _comment("iap", "@coderabbitai full review", "2026-01-01T01:00:00Z"),
+        _comment("iap", "@coderabbitai review", "2026-01-01T02:00:00Z"),
+        _comment("coderabbitai[bot]", "Review finished.", "2026-01-01T02:10:00Z"),
+    ]
+    assert gate._count_full_reviews(gate._trigger_times(comments), comments) == 0
+    # A later answered full review still consumes exactly one slot.
+    comments += [
+        _comment("iap", "@coderabbitai full review", "2026-01-01T03:00:00Z"),
+        _comment("coderabbitai[bot]", "Full review finished.", "2026-01-01T03:10:00Z"),
+    ]
+    assert gate._count_full_reviews(gate._trigger_times(comments), comments) == 1
+
+
+def test_resolve_ack_does_not_spend_full_slot():
+    comments = [
+        _comment("iap", "@coderabbitai full review", "2026-01-01T01:00:00Z"),
+        _comment(
+            "coderabbitai[bot]",
+            "Action performed\n\nComments resolved. Approval is disabled; enable "
+            "`reviews.auto_approvals.enabled` to allow explicit top-level "
+            "`@coderabbitai resolve` or `@coderabbitai approve` commands.",
+            "2026-01-01T01:30:00Z",
+        ),
+        _comment("coderabbitai[bot]", "Review triggered.", "2026-01-01T01:31:00Z"),
+    ]
+    assert gate._count_full_reviews(gate._trigger_times(comments), comments) == 0
+    # The later real completion still counts the open full request once.
+    comments.append(
+        _comment("coderabbitai[bot]", "Full review finished.", "2026-01-01T02:00:00Z")
+    )
+    assert gate._count_full_reviews(gate._trigger_times(comments), comments) == 1
+
+
+def test_completion_mentioning_rate_limit_still_counts():
+    comments = [
+        _comment("iap", "@coderabbitai full review", "2026-01-01T01:00:00Z"),
+        _comment(
+            "coderabbitai[bot]",
+            "Full review finished. Note: PR reviews are subject to rate limits; "
+            "see the rate-limit policy for details.",
+            "2026-01-01T01:10:00Z",
+        ),
+    ]
+    assert gate._count_full_reviews(gate._trigger_times(comments), comments) == 1
+
+
+def test_premature_trigger_window():
+    push = "2026-01-01T01:00:00Z"
+    qodo = "2026-01-01T02:00:00Z"
+    # Before the head existed: an older head's request, never premature.
+    assert not gate._premature_trigger([("2026-01-01T00:30:00Z", True)], push, qodo)
+    # Between push and Qodo's review of this head: premature.
+    assert gate._premature_trigger([("2026-01-01T01:30:00Z", True)], push, qodo)
+    assert gate._premature_trigger([("2026-01-01T01:59:59Z", False)], push, qodo)
+    # After Qodo published: fine. No Qodo review: not provable here.
+    assert not gate._premature_trigger([("2026-01-01T02:30:00Z", True)], push, qodo)
+    assert not gate._premature_trigger([("2026-01-01T01:30:00Z", True)], push, None)
+    assert not gate._premature_trigger([("2026-01-01T01:30:00Z", True)], None, qodo)
+    assert not gate._premature_trigger([], push, qodo)
+
+
+def test_head_qodo_time_picks_earliest_naming_review():
+    head = "a" * 40
+    comments = [
+        _comment("qodo-code-review[bot]",
+                 "<h3>Code Review by Qodo</h3> github.com/x/y/commit/" + head,
+                 "2026-01-01T02:00:00Z"),
+        _comment("qodo-code-review[bot]",
+                 "<h3>Code Review by Qodo</h3> github.com/x/y/commit/" + "b" * 40,
+                 "2026-01-01T01:00:00Z"),
+        _comment("qodo-code-review[bot]",
+                 "<h3>Code Review by Qodo</h3> github.com/x/y/commit/" + head,
+                 "2026-01-01T03:00:00Z"),
+    ]
+    assert gate._head_qodo_time(comments, head) == "2026-01-01T02:00:00Z"
+    assert gate._head_qodo_time(comments, "c" * 40) is None
+
+
+def test_proven_premature_survives_fork_override():
+    # Missing coverage is waived by the override ...
+    assert gate.evaluate(
+        [CR_CLEAN], BODY_CLEAN, coderabbit_trigger_no_qodo=True, qodo_no_review=True
+    ) == []
+    # ... but a timestamp-proven premature request is not.
+    problems = gate.evaluate(
+        [CR_CLEAN], BODY_CLEAN, coderabbit_trigger_out_of_order=True, qodo_no_review=True
+    )
+    assert any("current head not drained" in p for p in problems)

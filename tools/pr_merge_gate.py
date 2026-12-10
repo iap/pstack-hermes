@@ -72,6 +72,22 @@ CODERABBIT_TRIGGER_RE = re.compile(
     r"^@coderabbit(?:ai)?\s+(full\s+)?review(?:\s+--[\w-]+(?:=\S+)?)*\s*$",
     re.IGNORECASE,
 )
+# Reply classification for full-review counting. Each CodeRabbit comment is
+# exactly one kind (answer wins over rate), so a completion that mentions
+# rate limits still counts and a rate-limit refusal never becomes an answer.
+# Generic acknowledgments ("Action performed", "Review triggered") match
+# neither: a thread-resolution ack must not spend a review slot.
+CODERABBIT_ANSWER_MARKERS = (
+    "review finished",
+    "no issues found",
+    "actionable comments",
+)
+CODERABBIT_RATE_MARKERS = (
+    "review rate limited",
+    "included review limit is currently reached",
+    "next included review will be available",
+    "more included reviews will be available",
+)
 NOOP_CHECK_MARKERS = (
     "no files to review",
     "review limit reached",
@@ -193,63 +209,58 @@ def _trigger_times(comments: list[dict]) -> list[tuple[str, bool]]:
     return out
 
 
+def _classify_bot_reply(body: str) -> str | None:
+    """Classify one CodeRabbit reply: "answer", "rate", or None (other).
+
+    Mutually exclusive per comment: a completion marker wins over rate-limit
+    wording, so rate-limit discussion inside real review content cannot
+    erase a completed request. Acknowledgments (thread resolution, review
+    start) match neither and consume nothing.
+    """
+    text = body.casefold()
+    if any(marker in text for marker in CODERABBIT_ANSWER_MARKERS):
+        return "answer"
+    if any(marker in text for marker in CODERABBIT_RATE_MARKERS):
+        return "rate"
+    return None
+
+
 def _count_full_reviews(triggers: list[tuple[str, bool]], comments: list[dict]) -> int:
     """Full-review requests that consumed a slot.
 
-    A request consumes a slot only when CodeRabbit actually answers it and
-    it is not a rate-limit retry: a trigger followed by a rate-limit reply
-    before the next trigger is a retry, and a trigger never answered at
-    all (no answered-reply timestamp after it) never consumed a slot.
+    Events are paired in time order over *all* review requests, full and
+    incremental alike: a request opens a slot, a rate-limit reply closes
+    the most recent open request without consuming it (a retry then opens a
+    fresh slot), and an answered reply closes the most recent open request
+    and consumes it - incrementing the count only when that request was a
+    full review. An answer therefore cannot spend a full-review slot for an
+    incremental request, and a request that was never answered consumes no
+    slot at all.
     """
-    full_times = sorted(t for t, is_full in triggers if is_full and t)
-    rate_times = sorted(
-        str(comment.get("created_at") or "")
-        for comment in comments
-        if _login(comment) in CODERABBIT_LOGINS
-        and any(
-            marker in str(comment.get("body") or "").casefold()
-            for marker in ("rate limit", "limit reached", "reviews will be available")
-        )
-    )
-    answered_times = sorted(
-        str(comment.get("created_at") or "")
-        for comment in comments
-        if _login(comment) in CODERABBIT_LOGINS
-        and any(
-            marker in str(comment.get("body") or "").casefold()
-            for marker in (
-                "review finished",
-                "action performed",
-                "actionable comments",
-                "no issues found",
-            )
-        )
-        and str(comment.get("created_at") or "")
-    )
-    # Walk events in time order: a trigger opens a slot, a rate-limit reply
-    # closes it without consuming (a retry then opens a fresh slot), and an
-    # answered reply closes the most recent open trigger and consumes it.
-    # An answer cannot retroactively cover two triggers, so an earlier
-    # trigger that was never answered consumes no slot.
-    events: list[tuple[str, str]] = []
-    for t in full_times:
-        events.append((t, "trigger"))
-    for t in rate_times:
-        events.append((t, "rate"))
-    for t in answered_times:
-        events.append((t, "answer"))
-    events.sort(key=lambda e: (e[0], {"trigger": 0, "rate": 1, "answer": 2}[e[1]]))
+    events: list[tuple[str, int, str, bool]] = []
+    for when, is_full in triggers:
+        if when:
+            events.append((when, 0, "trigger", is_full))
+    for comment in comments:
+        if _login(comment) not in CODERABBIT_LOGINS:
+            continue
+        when = str(comment.get("created_at") or "")
+        if not when:
+            continue
+        kind = _classify_bot_reply(str(comment.get("body") or ""))
+        if kind is not None:
+            events.append((when, 1, kind, False))
+    events.sort(key=lambda e: (e[0], e[1]))
     count = 0
-    stack: list[str] = []
-    for when, kind in events:
+    stack: list[bool] = []
+    for _when, _order, kind, is_full in events:
         if kind == "trigger":
-            stack.append(when)
+            stack.append(is_full)
         elif kind == "rate":
             if stack:
                 stack.pop()
         else:  # answered
-            if stack:
-                stack.pop()
+            if stack and stack.pop():
                 count += 1
     return count
 
@@ -274,6 +285,41 @@ def _qodo_reviewed_head(comments: list[dict], head_sha: str) -> bool:
         if head_sha in QODO_COMMIT_RE.findall(body):
             return True
     return False
+
+
+def _head_qodo_time(comments: list[dict], head_sha: str) -> str | None:
+    """Earliest timestamp of a Qodo code-review comment naming the head."""
+    if not head_sha:
+        return None
+    times = []
+    for comment in comments:
+        if _login(comment) not in QODO_LOGINS:
+            continue
+        body = str(comment.get("body") or "")
+        if "code review by qodo" not in body.casefold():
+            continue
+        if head_sha in QODO_COMMIT_RE.findall(body):
+            when = str(comment.get("created_at") or "")
+            if when:
+                times.append(when)
+    return min(times) if times else None
+
+
+def _premature_trigger(
+    triggers: list[tuple[str, bool]], push_time: str | None, qodo_time: str | None
+) -> bool:
+    """True when a review request was made for this head before Qodo reviewed it.
+
+    Only timestamp-proven prematurity counts: a request in [push_time,
+    qodo_time). Requests before the head was pushed belong to older heads,
+    and missing coverage alone (no qodo_time) is reported through the
+    waiver-aware no-review path, never as an ordering failure - so the
+    fork override (`--allow-no-qodo-review`) cannot erase a proven
+    premature request, and cannot be blocked by a head Qodo never reached.
+    """
+    if not push_time or not qodo_time:
+        return False
+    return any(push_time <= when < qodo_time for when, _is_full in triggers if when)
 
 
 def _first_qodo_time(comments: list[dict]) -> str | None:
@@ -712,15 +758,24 @@ def fetch(
     # Closure model: CodeRabbit is triggered once Qodo's findings on the
     # current head are drained (or the ledger records that Qodo did not
     # review this head after the bounded wait). Late Qodo findings on the
-    # same head are drained in the same closure round, so order is advisory
-    # and only the head-specific review or waiver satisfies the gate.
+    # same head are drained in the same closure round. Ordering failures are
+    # timestamp-proven only (a request between this head's push and its Qodo
+    # review); missing coverage alone is the waiver-aware no-review path.
     triggers = _trigger_times(comments)
     coderabbit_full_reviews = _count_full_reviews(triggers, comments)
     first_trigger = min((t for t, _ in triggers if t), default=None)
     qodo_reviewed = _qodo_reviewed_head(comments, sha)
-    coderabbit_trigger_out_of_order = bool(first_trigger) and not (
-        qodo_reviewed or qodo_no_review
-    )
+    push_time: str | None = None
+    try:
+        commit_obj = gh_json(["gh", "api", f"repos/{repo}/commits/{sha}"])
+        push_time = str(
+            ((commit_obj or {}).get("commit") or {}).get("committer", {}).get("date") or ""
+        ) or None
+    except Exception:
+        push_time = None
+    coderabbit_trigger_out_of_order = _premature_trigger(
+        triggers, push_time, _head_qodo_time(comments, sha)
+    ) and not qodo_no_review
     coderabbit_trigger_no_qodo = bool(first_trigger) and not qodo_reviewed
 
     reviews_obj = gh_json(

@@ -51,9 +51,12 @@ contributor-facing short form and must stay consistent with this file.
    Post exactly one CodeRabbit request per head SHA, and only after Bot 1 is
    drained on the current head: every Qodo finding on that head fixed or
    answered with evidence, with its re-review published and triaged (or the
-   bounded wait expired and ledgered). Findings that arrive later on the
-   same head drain in the closure round (step 4 of the Round loop) - late
-   arrival does not restart the sequence. Command choice, capacity check,
+   bounded wait expired and ledgered). The gate proves an early request by
+   timestamps - a trigger between this head's push and its Qodo review -
+   while missing coverage alone stays on the waiver-aware path, so the fork
+   override waives absence but never a proven premature request. Findings
+   that arrive later on the same head drain in the closure round (step 4 of
+   the Round loop) - late arrival does not restart the sequence. Command choice, capacity check,
    and the single-retry exceptions are in
    [Trigger discipline](#trigger-discipline-anti-spam).
 
