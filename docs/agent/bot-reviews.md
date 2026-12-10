@@ -395,7 +395,12 @@ pass), `latestReviews` may be empty or point at an ancestor: fall back to the
 check-runs query below and require the newest `coderabbit` run from the
 `coderabbitai` app on this PR and head to be a non-no-op `success` (its
 summary must not say skipped, no-files, or rate-limited) with zero unresolved
-threads. An old review object never proves current-head coverage by itself.
+threads - and require evidence tying that run to this PR (its details/output
+links this PR, or CodeRabbit's completion comment on this PR): a
+commit-scoped query alone cannot distinguish two PRs sharing a head SHA. If
+the association is empty or ambiguous, leave the requested verdict
+unverified. An old review object never proves current-head coverage by
+itself.
 
 **SHA check.** A CodeRabbit review thread is current only when its
 `commit.oid` equals `headRefOid`; any other `commit.oid` (or an
@@ -406,9 +411,10 @@ Qodo's open-PR review is recorded at its own commit and is not a
 current-head verdict. Never post a Qodo trigger in the automatic setup.
 To verify an owner-requested review that posted only a check run (no new
 review object): confirm the `coderabbit` check from the `coderabbitai` app
-on this PR and head concluded `success` and is not a no-op or rate-limit
-response (Tooling check-runs query below), and that no review threads
-remain unresolved. Neither an old review object nor a standalone pre-merge
+on this PR and head concluded `success`, is not a no-op or rate-limit
+response (Tooling check-runs query below), is tied to this PR by its
+details/output link or by CodeRabbit's completion comment on this PR, and
+that no review threads remain unresolved. Neither an old review object nor a standalone pre-merge
 check proves current coverage, and when no review was requested no
 fallback verdict is needed.
 
