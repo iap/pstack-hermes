@@ -79,8 +79,6 @@ CODERABBIT_TRIGGER_RE = re.compile(
 # neither: a thread-resolution ack must not spend a review slot.
 CODERABBIT_ANSWER_MARKERS = (
     "review finished",
-    "no issues found",
-    "actionable comments",
 )
 CODERABBIT_RATE_MARKERS = (
     "review rate limited",
@@ -288,7 +286,13 @@ def _qodo_reviewed_head(comments: list[dict], head_sha: str) -> bool:
 
 
 def _head_qodo_time(comments: list[dict], head_sha: str) -> str | None:
-    """Earliest timestamp of a Qodo code-review comment naming the head."""
+    """Earliest creation timestamp of a Qodo code-review comment naming the head.
+
+    Creation time is the sound bound for in-place edits: Qodo edits one
+    comment per PR, so `updated_at` moves on every later resolution edit and
+    would false-positive legitimate requests. A request in the unprovable
+    edit window therefore drains in closure instead of stamping premature.
+    """
     if not head_sha:
         return None
     times = []
@@ -303,6 +307,33 @@ def _head_qodo_time(comments: list[dict], head_sha: str) -> str | None:
             if when:
                 times.append(when)
     return min(times) if times else None
+
+
+def _head_push_time(events: list[dict], head_sha: str, pr_created_at: str) -> str | None:
+    """When this exact SHA became the PR head, from GitHub's own events.
+
+    The latest `synchronize` event carrying this SHA is the push; the
+    committer date is not proof (a commit created locally before an older
+    head's legitimate request would misattribute it). With no synchronize
+    events at all the head is the initial commit, pushed at PR creation;
+    synchronize events for other heads but none for this SHA mean the
+    association cannot be proven, so no prematurity is stamped.
+    """
+    any_sync = False
+    times = []
+    for event in events:
+        if event.get("event") != "synchronize":
+            continue
+        any_sync = True
+        if str(event.get("commit_id") or "") == head_sha:
+            when = str(event.get("created_at") or "")
+            if when:
+                times.append(when)
+    if times:
+        return max(times)
+    if any_sync:
+        return None
+    return pr_created_at or None
 
 
 def _premature_trigger(
@@ -493,7 +524,7 @@ def evaluate(
             f"CodeRabbit full review requested {coderabbit_full_reviews} times; "
             "the budget is one per PR"
         )
-    if coderabbit_trigger_out_of_order:
+    if coderabbit_trigger_out_of_order and not qodo_no_review:
         problems.append(
             "Qodo findings on the current head not drained before the "
             "CodeRabbit request; triage Qodo's review of this head first"
@@ -755,6 +786,17 @@ def fetch(
     qodo_commit = _latest_qodo_commit(comments)
     qodo_no_review = _ledger_no_qodo(sha, comments)
 
+    pull_obj = gh_json(["gh", "api", f"repos/{repo}/pulls/{pr}"])
+    try:
+        head_repo_obj = pull_obj["head"]["repo"]  # type: ignore[index]
+        head_repo = str(head_repo_obj["full_name"]) if isinstance(head_repo_obj, dict) else None
+    except (KeyError, TypeError) as exc:
+        raise RuntimeError(f"unexpected pull response: {exc}") from exc
+    ledger_required = _ledger_applies(head_repo, repo)
+    if not ledger_required:
+        ledger_head = None
+
+
     # Closure model: CodeRabbit is triggered once Qodo's findings on the
     # current head are drained (or the ledger records that Qodo did not
     # review this head after the bounded wait). Late Qodo findings on the
@@ -767,15 +809,19 @@ def fetch(
     qodo_reviewed = _qodo_reviewed_head(comments, sha)
     push_time: str | None = None
     try:
-        commit_obj = gh_json(["gh", "api", f"repos/{repo}/commits/{sha}"])
-        push_time = str(
-            ((commit_obj or {}).get("commit") or {}).get("committer", {}).get("date") or ""
-        ) or None
+        events_obj = gh_json(
+            ["gh", "api", "--paginate", "--slurp", f"repos/{repo}/issues/{pr}/events?per_page=100"]
+        )
+        event_pages: list[list[dict]] = (
+            events_obj if isinstance(events_obj, list) else [events_obj]  # type: ignore[assignment]
+        )
+        events = [e for page in event_pages for e in (page or [])]
+        push_time = _head_push_time(events, sha, str(pull_obj.get("created_at") or ""))
     except Exception:
         push_time = None
     coderabbit_trigger_out_of_order = _premature_trigger(
         triggers, push_time, _head_qodo_time(comments, sha)
-    ) and not qodo_no_review
+    )
     coderabbit_trigger_no_qodo = bool(first_trigger) and not qodo_reviewed
 
     reviews_obj = gh_json(
@@ -789,16 +835,6 @@ def fetch(
         coderabbit_review_ancestor = str(
             (compare_obj or {}).get("status") or ""
         ) in {"ahead", "identical"}
-
-    pull_obj = gh_json(["gh", "api", f"repos/{repo}/pulls/{pr}"])
-    try:
-        head_repo_obj = pull_obj["head"]["repo"]  # type: ignore[index]
-        head_repo = str(head_repo_obj["full_name"]) if isinstance(head_repo_obj, dict) else None
-    except (KeyError, TypeError) as exc:
-        raise RuntimeError(f"unexpected pull response: {exc}") from exc
-    ledger_required = _ledger_applies(head_repo, repo)
-    if not ledger_required:
-        ledger_head = None
 
     # A check run is commit-scoped, so bind a CodeRabbit check to THIS pull
     # request before it can stand in for a review verdict; two PRs sharing a

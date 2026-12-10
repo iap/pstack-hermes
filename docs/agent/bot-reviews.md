@@ -52,12 +52,14 @@ contributor-facing short form and must stay consistent with this file.
    drained on the current head: every Qodo finding on that head fixed or
    answered with evidence, with its re-review published and triaged (or the
    bounded wait expired and ledgered). The gate proves an early request by
-   timestamps - a trigger between this head's push and its Qodo review -
-   while missing coverage alone stays on the waiver-aware path, so the fork
-   override waives absence but never a proven premature request. Findings
-   that arrive later on the same head drain in the closure round (step 4 of
-   the Round loop) - late arrival does not restart the sequence. Command choice, capacity check,
-   and the single-retry exceptions are in
+   timestamps - a trigger between this head's push (from GitHub synchronize
+   events, never the committer date) and its Qodo review (creation time, the
+   sound bound for in-place edits). A ledgered timeout, or the fork
+   `--allow-no-qodo-review` override, waives both missing coverage and a
+   premature request; without either, both block. Findings that arrive
+   later on the same head drain in the closure round (step 4 of the Round
+   loop) - late arrival does not restart the sequence. Command choice,
+   capacity check, and the single-retry exceptions are in
    [Trigger discipline](#trigger-discipline-anti-spam).
 
 ## Bot-authored PRs (dependabot)

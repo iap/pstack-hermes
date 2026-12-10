@@ -760,13 +760,44 @@ def test_head_qodo_time_picks_earliest_naming_review():
     assert gate._head_qodo_time(comments, "c" * 40) is None
 
 
-def test_proven_premature_survives_fork_override():
-    # Missing coverage is waived by the override ...
+def test_waiver_covers_premature_and_missing():
+    # The maintainer-authorized timeout (ledger marker, or the fork
+    # --allow-no-qodo-review override merged into qodo_no_review) waives
+    # both missing coverage and a premature request; without it, both block.
     assert gate.evaluate(
         [CR_CLEAN], BODY_CLEAN, coderabbit_trigger_no_qodo=True, qodo_no_review=True
     ) == []
-    # ... but a timestamp-proven premature request is not.
-    problems = gate.evaluate(
+    assert gate.evaluate(
         [CR_CLEAN], BODY_CLEAN, coderabbit_trigger_out_of_order=True, qodo_no_review=True
-    )
+    ) == []
+    problems = gate.evaluate([CR_CLEAN], BODY_CLEAN, coderabbit_trigger_out_of_order=True)
     assert any("current head not drained" in p for p in problems)
+
+
+def test_walkthrough_does_not_double_count():
+    comments = [
+        _comment("iap", "@coderabbitai full review", "2026-01-01T01:00:00Z"),
+        _comment("iap", "@coderabbitai full review", "2026-01-01T02:00:00Z"),
+        _comment(
+            "coderabbitai[bot]",
+            "<!-- coderabbit-ai-generated:v1 -->\n\n## Actionable comments\n",
+            "2026-01-01T02:05:00Z",
+        ),
+        _comment("coderabbitai[bot]", "Full review finished.", "2026-01-01T02:10:00Z"),
+    ]
+    # The walkthrough summary does not close the stale first request; only
+    # the second full review consumed a slot.
+    assert gate._count_full_reviews(gate._trigger_times(comments), comments) == 1
+
+
+def test_head_push_time_from_events():
+    events = [
+        {"event": "synchronize", "commit_id": "b" * 40, "created_at": "2026-01-01T02:00:00Z"},
+        {"event": "synchronize", "commit_id": "a" * 40, "created_at": "2026-01-01T03:00:00Z"},
+        {"event": "commented", "created_at": "2026-01-01T01:30:00Z"},
+    ]
+    assert gate._head_push_time(events, "a" * 40, "2026-01-01T01:00:00Z") == "2026-01-01T03:00:00Z"
+    # No synchronize events: initial head, pushed at PR creation.
+    assert gate._head_push_time([], "a" * 40, "2026-01-01T01:00:00Z") == "2026-01-01T01:00:00Z"
+    # Synchronize exists for other heads but not this SHA: no proof.
+    assert gate._head_push_time(events, "c" * 40, "2026-01-01T01:00:00Z") is None
