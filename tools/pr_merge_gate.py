@@ -13,7 +13,8 @@ This tool checks the machine-readable half: the check runs, the CodeRabbit
 verdict on the head (its latest review's commit, or a clean check when no
 review object follows), the head named by the latest Qodo comment, the
 unchecked boxes in the PR body's ``## Bot review (gate)`` section, unresolved
-review threads, and that the round-ledger comment names the current head
+review threads, whether Qodo reviewed the current head before CodeRabbit
+was requested, and that the round-ledger comment names the current head
 (same-repo PRs only; the ledger workflow does not publish for forks). Qodo
 triage decisions and local gates stay human - the tool never claims they are
 done, only that nothing machine-visible blocks the merge.
@@ -195,12 +196,13 @@ def _trigger_times(comments: list[dict]) -> list[tuple[str, bool]]:
 def _count_full_reviews(triggers: list[tuple[str, bool]], comments: list[dict]) -> int:
     """Full-review requests that consumed a slot.
 
-    A rate-limited request consumes no slot, so a full-review trigger preceded
-    by a CodeRabbit rate-limit reply (and no earlier uncounted trigger) is a
-    retry, not a second review.
+    A request consumes a slot only when CodeRabbit actually answers it and
+    it is not a rate-limit retry: a trigger followed by a rate-limit reply
+    before the next trigger is a retry, and a trigger never answered at
+    all (no answered-reply timestamp after it) never consumed a slot.
     """
     full_times = sorted(t for t, is_full in triggers if is_full and t)
-    rate_limits = sorted(
+    rate_times = sorted(
         str(comment.get("created_at") or "")
         for comment in comments
         if _login(comment) in CODERABBIT_LOGINS
@@ -209,19 +211,77 @@ def _count_full_reviews(triggers: list[tuple[str, bool]], comments: list[dict]) 
             for marker in ("rate limit", "limit reached", "reviews will be available")
         )
     )
+    answered_times = sorted(
+        str(comment.get("created_at") or "")
+        for comment in comments
+        if _login(comment) in CODERABBIT_LOGINS
+        and any(
+            marker in str(comment.get("body") or "").casefold()
+            for marker in (
+                "review finished",
+                "action performed",
+                "actionable comments",
+                "no issues found",
+            )
+        )
+        and str(comment.get("created_at") or "")
+    )
+    # Walk events in time order: a trigger opens a slot, a rate-limit reply
+    # closes it without consuming (a retry then opens a fresh slot), and an
+    # answered reply closes the most recent open trigger and consumes it.
+    # An answer cannot retroactively cover two triggers, so an earlier
+    # trigger that was never answered consumes no slot.
+    events: list[tuple[str, str]] = []
+    for t in full_times:
+        events.append((t, "trigger"))
+    for t in rate_times:
+        events.append((t, "rate"))
+    for t in answered_times:
+        events.append((t, "answer"))
+    events.sort(key=lambda e: (e[0], {"trigger": 0, "rate": 1, "answer": 2}[e[1]]))
     count = 0
-    previous: str | None = None
-    for when in full_times:
-        if previous is not None and any(previous < rl < when for rl in rate_limits):
-            pass  # retry after a rate-limited attempt: no slot consumed
-        else:
-            count += 1
-        previous = when
+    stack: list[str] = []
+    for when, kind in events:
+        if kind == "trigger":
+            stack.append(when)
+        elif kind == "rate":
+            if stack:
+                stack.pop()
+        else:  # answered
+            if stack:
+                stack.pop()
+                count += 1
     return count
 
 
+def _qodo_reviewed_head(comments: list[dict], head_sha: str) -> bool:
+    """True when a Qodo code-review comment names the current head.
+
+    A Qodo review of an older head does not cover the current head: Qodo
+    re-reviews automatically on every new head, so a trigger that compared
+    only against the first-ever Qodo review passed while the current head's
+    re-review was still unpublished. The ledger no-review marker remains the
+    timed waiver for a head Qodo never reviewed.
+    """
+    if not head_sha:
+        return False
+    for comment in comments:
+        if _login(comment) not in QODO_LOGINS:
+            continue
+        body = str(comment.get("body") or "")
+        if "code review by qodo" not in body.casefold():
+            continue
+        if head_sha in QODO_COMMIT_RE.findall(body):
+            return True
+    return False
+
+
 def _first_qodo_time(comments: list[dict]) -> str | None:
-    """Earliest timestamp of a Qodo code-review comment, or None."""
+    """Earliest timestamp of a Qodo code-review comment, or None.
+
+    Kept for compatibility with older tests and callers; the gate itself
+    uses the head-specific _qodo_reviewed_head check.
+    """
     times = [
         str(comment.get("created_at") or "")
         for comment in comments
@@ -389,13 +449,14 @@ def evaluate(
         )
     if coderabbit_trigger_out_of_order:
         problems.append(
-            "CodeRabbit was requested before Qodo reviewed this PR; "
-            "handle Qodo's findings first"
+            "Qodo findings on the current head not drained before the "
+            "CodeRabbit request; triage Qodo's review of this head first"
         )
     if coderabbit_trigger_no_qodo and not qodo_no_review:
         problems.append(
-            "CodeRabbit was requested but Qodo has not reviewed; wait for Qodo "
-            "or record `Qodo: no review` (--allow-no-qodo-review on a fork)"
+            "CodeRabbit was requested but Qodo has not reviewed the current "
+            "head; wait for its re-review or record `Qodo: no review on <head>` "
+            "(--allow-no-qodo-review on a fork)"
         )
     section = bot_section(body)
     if section is None:
@@ -648,18 +709,19 @@ def fetch(
     qodo_commit = _latest_qodo_commit(comments)
     qodo_no_review = _ledger_no_qodo(sha, comments)
 
-    # CodeRabbit trigger discipline: count human review requests and check that
-    # the first one followed Qodo's first review. CodeRabbit updates a single
-    # check run per head, so the trigger comments (not check runs) are the only
-    # countable record.
+    # Closure model: CodeRabbit is triggered once Qodo's findings on the
+    # current head are drained (or the ledger records that Qodo did not
+    # review this head after the bounded wait). Late Qodo findings on the
+    # same head are drained in the same closure round, so order is advisory
+    # and only the head-specific review or waiver satisfies the gate.
     triggers = _trigger_times(comments)
     coderabbit_full_reviews = _count_full_reviews(triggers, comments)
     first_trigger = min((t for t, _ in triggers if t), default=None)
-    qodo_first = _first_qodo_time(comments)
-    coderabbit_trigger_out_of_order = bool(
-        first_trigger and qodo_first and first_trigger < qodo_first
+    qodo_reviewed = _qodo_reviewed_head(comments, sha)
+    coderabbit_trigger_out_of_order = bool(first_trigger) and not (
+        qodo_reviewed or qodo_no_review
     )
-    coderabbit_trigger_no_qodo = bool(first_trigger and qodo_first is None)
+    coderabbit_trigger_no_qodo = bool(first_trigger) and not qodo_reviewed
 
     reviews_obj = gh_json(
         ["gh", "api", "--paginate", "--slurp", f"repos/{repo}/pulls/{pr}/reviews?per_page=100"]
