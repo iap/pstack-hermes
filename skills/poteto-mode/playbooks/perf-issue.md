@@ -3,9 +3,12 @@
 **You own the measurement story. Plan, review, verify the numbers.** Tie every fix to a measurement, don't read source instead of measuring.
 
 1. Capture a baseline trace via the matching control skill. Load
-   **benchmark-checklist** with `skill_view` (`pstack:benchmark-checklist` on
-   plugin installs, bare `benchmark-checklist` for `skills.external_dirs`
-   installs) and vet the setup before the run (what the script times,
+   **benchmark-checklist** with `skill_view` using its registered plugin ID
+   (`pstack:benchmark-checklist` on current plugin installs; on older
+   releases that register portable skills under a hashed ID, check
+   `skills_list` for the `agent-plugin-<slug>-<digest>:benchmark-checklist`
+   form; bare `benchmark-checklist` for `skills.external_dirs` installs) and
+   vet the setup before the run (what the script times,
    machine load) and the result after it (output validity, timed work
    completed) before accepting the number. If checks fail or evidence is
    inconclusive, fix the setup and re-capture. If Hermes refuses to load the

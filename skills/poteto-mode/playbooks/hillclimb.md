@@ -7,8 +7,11 @@ Core discipline: one change, one measurement, keep or revert. Never stack untest
 1. Ground the workload and architecture before choosing the metric. Run the **how** skill over the target, name the realistic workload dimensions that can move the result (data size, history, state, concurrency), and select a case that reproduces the user's complaint. If no case reproduces it, fix the repro instead of hillclimbing. Then fix one metric, the direction that counts as better, and a checkable stop predicate that pairs a target with a floor on attempts so a lucky early win can't end the run (the example "at least 50% better than baseline and at least 10 iterations" is this shape). Use the user's numbers when given, otherwise agree them.
 2. Build the measurement harness, prove its sensitivity, then freeze it (the **build-the-lever** principle skill). Run contrasting realistic workloads and confirm the target case reproduces the symptom while easier cases separate as expected. If the harness cannot distinguish them, revise the workload or metric.
    Before freezing, vet the harness with **benchmark-checklist** (load via
-   `skill_view`: `pstack:benchmark-checklist` on plugin installs, bare name
-   for `skills.external_dirs` installs; if Hermes refuses to load it, report
+   `skill_view` using its registered plugin ID (`pstack:benchmark-checklist`
+   on current plugin installs; on older releases that register portable
+   skills under a hashed ID, check `skills_list` for the
+   `agent-plugin-<slug>-<digest>:benchmark-checklist` form; bare name for
+   `skills.external_dirs` installs); if Hermes refuses to load it, report
    validation incomplete and how to resume after enabling it - do not skip
    silently or override the setting): provisional trial runs must validate
    outputs and time only completed work. Fix the setup and rerun until they
