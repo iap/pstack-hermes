@@ -23,6 +23,7 @@ Update mode changes the rest of the flow:
 - Step 1 mines only history since the skill was last edited (`git log -1 --format=%cI <path>`).
 - Step 2 asks what's changed or missing, not what to capture from zero.
 - Step 4 edits the existing file in place. Preserve sections the user hasn't contradicted. Revise ones with new evidence. Add new sections only for genuinely new rules.
+- **Draft-only intent is checked before Step 4.** If the user asked for a draft/proposal (not an applied revision), do not edit the discoverable skill in place: read it as input, present the proposed text or diff in chat (or save it outside discoverable skill directories), and leave the active skill unchanged until the user explicitly asks to apply the revision.
 
 ### 1. Mine their history
 
