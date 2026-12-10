@@ -16,14 +16,16 @@ environment-dependent and must be resolved at runtime.
 
 The panel's `stack` field (`graphite` | `github` | `local`, chosen in
 `setup-pstack`, absent = graphite-with-fallback) resolves the forge once
-per program. `graphite`: `gt` owns topology/restacks when available and
-never merges or retargets; PR create/edit/view/watch/merge use `gh`;
-missing `gt` degrades to github behavior with restacks incomplete, never a
-hard failure and never a substitute invented on the spot. `github`: `gh`
-only. `local`: git-native frontier, no forge operations; gateway/tailnet
-access is manual user setup, never auto-installed. Playbooks carry the
-short form of this paragraph because they ship in the release archive
-without `docs/`; keep the short forms identical when this text changes.
+per program. `gt` owns topology/restacks only when the resolved stack is
+`graphite` and `gt` is available (never merges or retargets); `github`
+uses only `gh`, and neither `github` nor `local` invokes `gt`. PR
+operations use `gh` on forge-backed stacks. Missing `gt` under `graphite`
+degrades to github behavior with restacks incomplete, never a hard failure
+and never a substitute invented on the spot. `local`: git-native frontier,
+branch-only - no push or forge command; gateway/tailnet access is manual
+user setup, never auto-installed. Playbooks carry the short form of this
+paragraph because they ship in the release archive without `docs/`; keep
+the short forms identical when this text changes.
 
 ## Shipped surfaces
 

@@ -5,7 +5,7 @@ pstack picks a model per role. Three layers, highest precedence first:
 1. **Your panel** — `pstack-models.json` beside the hermes `config.yaml`
    of the profile you configure (written by `setup-pstack`; survives
    plugin updates; carries the model `roles`, the reasoning `budget`, and
-   the `stack` preset). `/setup-pstack` first asks which profile: `default`
+   the `stack` preset). `setup-pstack` (registered `pstack:setup-pstack` on plugin installs; `/setup-pstack` on filesystem installs) first asks which profile: `default`
    (the current profile, recommended — applies to the running session
    now)    or `poteto` (creates a lean `poteto` profile with
    `hermes profile create poteto --no-skills`, installs only this package
