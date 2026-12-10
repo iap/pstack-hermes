@@ -283,7 +283,7 @@ def test_close_after_merge_closes_and_deletes():
             (f"gh pr close 267 --repo {REPO}", _proc(0, "", "")),
             (_head_prefix(), _proc(0, json.dumps({"headRefOid": OID_267}), "")),
             (
-                f"git push --force-with-lease=refs/heads/{ORIGINAL}:{OID_267} "
+                f"git push --no-follow-tags --force-with-lease=refs/heads/{ORIGINAL}:{OID_267} "
                 f"origin --delete refs/heads/{ORIGINAL}",
                 _proc(0, "", ""),
             ),
@@ -307,7 +307,7 @@ def test_close_reports_a_failed_delete():
             (f"gh pr close 267 --repo {REPO}", _proc(0, "", "")),
             (_head_prefix(), _proc(0, json.dumps({"headRefOid": OID_267}), "")),
             (
-                f"git push --force-with-lease=refs/heads/{ORIGINAL}:{OID_267} "
+                f"git push --no-follow-tags --force-with-lease=refs/heads/{ORIGINAL}:{OID_267} "
                 f"origin --delete refs/heads/{ORIGINAL}",
                 _proc(1, "", "stale info"),
             ),
@@ -437,7 +437,7 @@ def test_close_reopens_when_the_delete_lease_sees_a_late_change(capsys):
                 ],
             ),
             (
-                f"git push --force-with-lease=refs/heads/{ORIGINAL}:{OID_267} "
+                f"git push --no-follow-tags --force-with-lease=refs/heads/{ORIGINAL}:{OID_267} "
                 f"origin --delete refs/heads/{ORIGINAL}",
                 _proc(1, "", "stale info"),
             ),
@@ -502,7 +502,7 @@ def test_close_reports_a_failed_delete_for_an_already_closed_pr(capsys):
                 _proc(0, f"abc\trefs/heads/{ORIGINAL}\n", ""),
             ),
             (
-                f"git push --force-with-lease=refs/heads/{ORIGINAL}:{OID_267} "
+                f"git push --no-follow-tags --force-with-lease=refs/heads/{ORIGINAL}:{OID_267} "
                 f"origin --delete refs/heads/{ORIGINAL}",
                 _proc(1, "", "stale info"),
             ),
@@ -662,7 +662,7 @@ def test_prepare_restores_the_owned_tip_when_the_final_commit_fails(capsys):
                 "git commit -m chore(deps): weekly dependabot batch",
                 _proc(1, "", "hook failed"),
             ),
-            ("git reset --hard " + tip2, _proc(0, "", "")),
+            ("git reset --soft " + tip2, _proc(0, "", "")),
         ]
     )
     args = SimpleNamespace(
@@ -672,7 +672,7 @@ def test_prepare_restores_the_owned_tip_when_the_final_commit_fails(capsys):
     assert dependabot_batch.cmd_prepare(args, runner) == 1
     joined = [" ".join(call) for call in runner.calls]
     assert f"git reset --soft {base}" in joined
-    assert f"git reset --hard {tip2}" in joined
+    assert f"git reset --soft {tip2}" in joined
     assert f"git update-ref refs/dependabot-batch/{branch} {tip2}" in joined
     assert "final batch commit failed" in capsys.readouterr().err
 
@@ -698,7 +698,7 @@ def test_prepare_cleans_up_when_a_temp_commit_fails(capsys):
             ("git merge --squash ", _proc(0, "", "")),
             ("git diff --cached --quiet", _proc(1, "", "")),
             ("git commit -m temp: batch #267", _proc(1, "", "hook failed")),
-            ("git reset --hard HEAD", _proc(0, "", "")),
+            ("git reset --soft HEAD", _proc(0, "", "")),
         ]
     )
     args = SimpleNamespace(
@@ -707,10 +707,42 @@ def test_prepare_cleans_up_when_a_temp_commit_fails(capsys):
     )
     assert dependabot_batch.cmd_prepare(args, runner) == 1
     joined = [" ".join(call) for call in runner.calls]
-    assert "git reset --hard HEAD" in joined
+    assert "git reset --soft HEAD" in joined
     assert f"git update-ref refs/dependabot-batch/{branch} {base}" in joined
-    assert not any("git reset --soft" in line for line in joined)
+    assert not any("git reset --hard" in line for line in joined)
     assert "temp commit failed" in capsys.readouterr().err
+
+
+def test_prepare_aborts_squash_on_conflict(capsys):
+    ndjson = "\n".join(json.dumps(row) for row in RAW)
+    base = "1" * 40
+    runner = FakeRunner(
+        [
+            ("gh api --paginate", _proc(0, ndjson, "")),
+            ("git status --porcelain", _proc(0, "", "")),
+            ("git fetch origin --prune", _proc(0, "", "")),
+            ("git fetch --no-prune --no-prune-tags origin dependabot/", _proc(0, "", "")),
+            ("git rev-parse --verify --quiet refs/heads/", _proc(1, "", "")),
+            ("git rev-parse --verify --quiet refs/remotes/origin/", _proc(1, "", "")),
+            ("git switch -c ", _proc(0, "", "")),
+            (
+                "git rev-parse HEAD",
+                [_proc(0, base + "\n"), _proc(0, base + "\n")],
+            ),
+            ("git rev-parse FETCH_HEAD", _proc(0, OID_267 + "\n")),
+            ("git merge --squash ", _proc(1, "", "conflict")),
+            ("git merge --abort", _proc(0, "", "")),
+        ]
+    )
+    args = SimpleNamespace(
+        repo=REPO, root=Path("."), date="2026-12-08", base="master",
+        branch="", push=False, create_pr=False, skip_gates=False,
+    )
+    assert dependabot_batch.cmd_prepare(args, runner) == 1
+    joined = [" ".join(call) for call in runner.calls]
+    assert "git merge --abort" in joined
+    assert not any("--hard" in line for line in joined)
+    assert "conflict applying #267" in capsys.readouterr().err
 
 
 def test_close_rejects_unpinned_supersedes_entry():

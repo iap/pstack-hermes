@@ -261,8 +261,15 @@ Superseded updates:
 
 
 def _subprocess_env() -> dict[str, str]:
-    """Bind `gh` to github.com, matching the only origin URL this tool accepts."""
-    return {**os.environ, "GH_HOST": "github.com"}
+    """Bind `gh` to github.com, matching the only origin URL this tool accepts.
+
+    Inherited GIT_DIR/GIT_WORK_TREE are cleared so `--root` cannot be
+    overridden by the caller's environment.
+    """
+    env = {**os.environ, "GH_HOST": "github.com"}
+    env.pop("GIT_DIR", None)
+    env.pop("GIT_WORK_TREE", None)
+    return env
 
 
 def run(cmd: list[str], cwd: Path | None = None) -> subprocess.CompletedProcess:
@@ -380,9 +387,11 @@ def _set_owned_tip(branch: str, root: Path, runner) -> str:
 
 
 def _changed_paths(root: Path, base_rev: str, runner) -> set[str]:
-    proc = runner(["git", "diff", "--name-only", f"{base_rev}..HEAD"], root)
+    proc = runner(
+        ["git", "diff", "--name-only", "-z", "--no-renames", f"{base_rev}..HEAD"], root
+    )
     _expect(proc, "git diff --name-only")
-    return set(proc.stdout.splitlines())
+    return {part for part in proc.stdout.split("\0") if part}
 
 
 def cmd_plan(args, runner=run) -> int:
@@ -498,7 +507,10 @@ def cmd_prepare(args, runner=run) -> int:
                 return 1
             merged = runner(["git", "merge", "--squash", fetched], root)
             if merged.returncode != 0:
-                runner(["git", "reset", "--hard", "HEAD"], root)
+                # Abort the squash merge: restores the pre-merge index/worktree
+                # without discarding unrelated tracked edits a --hard reset
+                # would wipe.
+                runner(["git", "merge", "--abort"], root)
                 _set_owned_tip(branch, root, runner)
                 print(
                     f"dependabot-batch: conflict applying #{pr['number']} ({head}); "
@@ -511,7 +523,7 @@ def cmd_prepare(args, runner=run) -> int:
                 continue
             committed = runner(["git", "commit", "-m", f"temp: batch #{pr['number']}"], root)
             if committed.returncode != 0:
-                runner(["git", "reset", "--hard", "HEAD"], root)
+                runner(["git", "reset", "--soft", "HEAD"], root)
                 _set_owned_tip(branch, root, runner)
                 detail = (committed.stderr or committed.stdout).strip()[:300]
                 print(
@@ -539,7 +551,9 @@ def cmd_prepare(args, runner=run) -> int:
                 "git commit",
             )
         except RuntimeError as exc:
-            _expect(runner(["git", "reset", "--hard", prev_tip_sha], root), "git reset --hard")
+            # Soft-reset back to the pre-squash tip: preserves the worktree
+            # (including any unrelated tracked edits) for a rerun.
+            _expect(runner(["git", "reset", "--soft", prev_tip_sha], root), "git reset --soft")
             _set_owned_tip(branch, root, runner)
             print(
                 f"dependabot-batch: final batch commit failed ({exc}); branch {branch!r} "
@@ -612,7 +626,8 @@ def cmd_prepare(args, runner=run) -> int:
             # empty expected OID means the remote branch must not exist yet.
             _expect(
                 runner(
-                    ["git", "push", f"--force-with-lease=refs/heads/{branch}:",
+                    ["git", "push", "--no-follow-tags",
+                     f"--force-with-lease=refs/heads/{branch}:",
                      "origin", f"{gated_tip}:refs/heads/{branch}"],
                     root,
                 ),
@@ -840,7 +855,8 @@ def cmd_close(args, runner=run) -> int:
                 failures += 1
                 continue
         deleted = runner(
-            ["git", "push", f"--force-with-lease=refs/heads/{head}:{want}",
+            ["git", "push", "--no-follow-tags",
+             f"--force-with-lease=refs/heads/{head}:{want}",
              "origin", "--delete", f"refs/heads/{head}"],
             root,
         )
