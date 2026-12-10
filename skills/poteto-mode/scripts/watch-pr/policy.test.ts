@@ -291,6 +291,37 @@ it("blocks READY when a review-bot check is skipped", async () => {
   });
 });
 
+it("clears a stack when CodeRabbit is optional and its check skipped", async () => {
+  const readyBottom = await readSnapshot({
+    reader: fakeReader({
+      fastPath: {
+        kind: "checks",
+        checks: [passingCheck("ci"), skippedCheck("CodeRabbit")],
+      },
+    }),
+    context: context(22),
+    pendingHistory: "omit",
+    allowDraft: false,
+  });
+  const readyUpstack = await readSnapshot({
+    reader: fakeReader(),
+    context: context(23),
+    pendingHistory: "omit",
+    allowDraft: false,
+  });
+  const blocked = selectTierMajorStackDecision([readyBottom, readyUpstack]);
+  expect(blocked).toMatchObject({
+    kind: "blocker",
+    blocker: { kind: "merge-gate", reason: "review-automation-skipped" },
+  });
+  const decision = selectTierMajorStackDecision(
+    [readyBottom, readyUpstack],
+    false,
+    true,
+  );
+  expect(decision).toMatchObject({ kind: "clear" });
+});
+
 it("reports READY when CodeRabbit is optional and its check skipped", async () => {
   const snapshot = await readSnapshot({
     reader: fakeReader({

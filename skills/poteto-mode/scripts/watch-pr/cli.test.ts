@@ -172,7 +172,7 @@ describe("rendering", () => {
 
     const rendered = renderPretty(verdict);
     expect(rendered).toContain("BLOCKER: review-automation-skipped");
-    expect(rendered).toContain("skipping is not clean");
+    expect(rendered).toContain("--coderabbit-optional");
   });
 
   it("reports conflict ahead of required approval", () => {

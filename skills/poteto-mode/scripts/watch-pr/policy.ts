@@ -304,7 +304,7 @@ export function selectTierMajorStackDecision(
       if (blocker !== null) return { kind: "blocker", blocker };
     }
   for (const row of rows) {
-    const blocker = gateBlocker(row, allowDraft);
+    const blocker = gateBlocker(row, allowDraft, coderabbitOptional);
     if (blocker !== null) return { kind: "blocker", blocker };
   }
   for (const row of rows) {

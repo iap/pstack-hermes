@@ -283,7 +283,6 @@ def test_latest_qodo_commit_helper():
          "body": "https://github.com/o/r/commit/" + "d" * 40},
     ]
     assert gate._latest_qodo_commit(comments) == "b" * 40
-    assert gate._flatten_pages([[{"a": 1}], [{"b": 2}]]) == [{"a": 1}, {"b": 2}]
 
 def test_late_completion_does_not_supersede_newer_started_run():
     old = CR_CLEAN | {

@@ -122,7 +122,7 @@ function renderBlocker(blocker: T.MergeBlocker | StatusQueryBlocker): string {
           : blocker.reason === "draft-pr"
             ? "mark the PR ready for review before waiting for the merge queue"
             : blocker.reason === "review-automation-skipped"
-              ? "re-request the skipped review-bot check on this head; skipping is not clean"
+              ? "a review-bot check was skipped on this head; on approval-only repos re-run with --coderabbit-optional, otherwise treat skipping as no verdict"
               : "resolve the changes-requested review before waiting for the merge queue";
       return [
         `BLOCKER: ${blocker.reason}`,

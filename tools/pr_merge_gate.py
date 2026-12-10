@@ -56,14 +56,8 @@ FAILING = {
 UNFINISHED = {"QUEUED", "IN_PROGRESS", "WAITING", "REQUESTED", "PENDING", "EXPECTED"}
 # `stale` is a completed-but-worthless check-run conclusion: the verdict is gone.
 STALE = {"STALE"}
-CODERABBIT_LOGINS = frozenset({"coderabbitai[bot]"})
 QODO_LOGINS = frozenset({"qodo-code-review[bot]", "qodo-code-review"})
 QODO_COMMIT_RE = re.compile(r"github\.com/[^/\s]+/[^/\s]+/commit/([0-9a-f]{40})")
-NOOP_CHECK_MARKERS = (
-    "no files to review",
-    "review limit reached",
-    "review rate limited",
-)
 
 BOT_SECTION_RE = re.compile(r"^##\s+Bot review \(gate\).*?$", re.MULTILINE)
 NEXT_SECTION_RE = re.compile(r"^##\s+", re.MULTILINE)
@@ -104,21 +98,6 @@ def _conclusion(entry: dict) -> str:
 def _app(entry: dict) -> str:
     app = entry.get("app")
     return str(app.get("slug") or "") if isinstance(app, dict) else ""
-
-
-def _flatten_pages(value: object) -> list[dict]:
-    """Flatten `gh api --paginate --slurp` output into one list of objects."""
-    if isinstance(value, dict):
-        return [value]
-    if not isinstance(value, list):
-        return []
-    out: list[dict] = []
-    for item in value:
-        if isinstance(item, list):
-            out.extend(x for x in item if isinstance(x, dict))
-        elif isinstance(item, dict):
-            out.append(item)
-    return out
 
 
 def _login(entry: dict) -> str:
