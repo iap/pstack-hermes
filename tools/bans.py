@@ -121,6 +121,51 @@ def _top_level_matches(name: str) -> bool:
 _PACKAGE_TOP_LEVEL_FOLDED = frozenset(name.lower() for name in PACKAGE_TOP_LEVEL)
 
 
+def _walk_stack(
+    root: Path, start: Path, *raw_parts: str, require_exist: bool = False
+) -> list[str] | None:
+    """Final component stack of a link walk, or None when the walk leaves staged content.
+
+    Same component semantics as _walk_is_staged (see its docstring). With
+    require_exist, every entered component (before `..` cancels it) must
+    exist on disk — a missing intermediate hop (missing/../real.txt)
+    reports None even though normalization lands on a real file.
+    """
+    try:
+        stack = list(start.relative_to(root).parts)
+    except ValueError:
+        return None
+    pending: list[str] = []
+    for raw in raw_parts:
+        pending.extend(Path(raw).parts)
+    expansions = 0
+    while pending:
+        part = pending.pop(0)
+        if part == "..":
+            if not stack:
+                return None
+            stack.pop()
+        elif part == ".":
+            continue
+        else:
+            if (not stack and not _top_level_matches(part)) or _is_ignored_name(part):
+                return None
+            stack.append(part)
+            walked = root.joinpath(*stack)
+            if require_exist and not walked.exists() and not walked.is_symlink():
+                return None
+            if walked.is_symlink():
+                expansions += 1
+                if expansions > 40:
+                    return None
+                stack.pop()
+                target = os.readlink(walked)
+                if _is_absolute_or_rooted(target):
+                    return None
+                pending = list(Path(target).parts) + pending
+    return stack
+
+
 def _walk_is_staged(root: Path, start: Path, *raw_parts: str) -> bool:
     """True when every name a relative link walk enters is staged content.
 
@@ -135,37 +180,7 @@ def _walk_is_staged(root: Path, start: Path, *raw_parts: str) -> bool:
     prefix. Expansion is capped; a walk needing more splices than the cap
     is a link loop and reports False.
     """
-    try:
-        stack = list(start.relative_to(root).parts)
-    except ValueError:
-        return False
-    pending: list[str] = []
-    for raw in raw_parts:
-        pending.extend(Path(raw).parts)
-    expansions = 0
-    while pending:
-        part = pending.pop(0)
-        if part == "..":
-            if not stack:
-                return False
-            stack.pop()
-        elif part == ".":
-            continue
-        else:
-            if (not stack and not _top_level_matches(part)) or _is_ignored_name(part):
-                return False
-            stack.append(part)
-            walked = root.joinpath(*stack)
-            if walked.is_symlink():
-                expansions += 1
-                if expansions > 40:
-                    return False
-                stack.pop()
-                target = os.readlink(walked)
-                if _is_absolute_or_rooted(target):
-                    return False
-                pending = list(Path(target).parts) + pending
-    return True
+    return _walk_stack(root, start, *raw_parts) is not None
 
 
 def _reject_symlink_loops(candidates: list[Path]) -> None:
@@ -253,11 +268,28 @@ def _reject_directory_cycles(pkg: Path, entries: list[Path]) -> None:
                 walk(child.resolve(), active | {target_id})
                 checked.add(target_id)
 
-    # Start at the package root and visit only its allowlisted children,
-    # top-level directory links included: assets -> . re-enters the root
-    # the walk started from, while assets -> skills/ok enters an
-    # unvisited directory and stays valid.
-    walk(pkg, frozenset({identity(pkg)}))
+    # Start from the allowlisted entries with the package root kept on
+    # the active path: assets -> . re-enters the root and is refused,
+    # assets -> skills/ok enters an unvisited directory and stays valid,
+    # and links under non-allowlist roots (tools/ scratch) never run.
+    root_active = frozenset({identity(pkg)})
+    for entry in entries:
+        if not entry.is_dir():
+            continue
+        try:
+            entry_id = identity(entry)
+        except OSError:
+            continue
+        if entry_id in root_active:
+            raise ValueError(
+                f"directory link {entry} re-enters the package root; "
+                "refusing to stage a cyclic package tree"
+            )
+        if entry.is_symlink():
+            walk(entry.resolve(), root_active | {entry_id})
+        else:
+            walk(entry, root_active | {entry_id})
+        checked.add(entry_id)
 
 
 def _reject_escaping_symlinks(pkg: Path, entries: list[Path]) -> None:
@@ -335,14 +367,20 @@ def _reject_escaping_symlinks(pkg: Path, entries: list[Path]) -> None:
             target = candidate.resolve()
         except RuntimeError as exc:
             raise ValueError(f"symlink {candidate} cannot be resolved ({exc}); refusing to stage") from exc
-        if not target.exists():
-            # Non-strict resolve() happily returns an in-package path for a
-            # dangling target; preserved unchanged it would stage as a
-            # broken link and doctor would validate a tree that differs
-            # from the source. Retained links must be followable. (Checked
-            # on the resolved target: Path.exists() on the link itself
-            # normalizes `..` before following on win32 and reports valid
-            # `../../` targets as missing.)
+        # Every intermediate component the walk enters must exist:
+        # resolve() normalizes missing/../real.txt away, but the kernel
+        # (and the staged copy) cannot follow through a nonexistent hop.
+        # Verified per hop during the walk (see _walk_stack's
+        # require_exist), not via Path.exists() on the link itself, which
+        # normalizes `..` before following on win32 and false-negatives
+        # valid `../../` targets. Non-strict resolve() happily returns an
+        # in-package path for a dangling target; preserved unchanged it
+        # would stage as a broken link and doctor would validate a tree
+        # that differs from the source. Retained links must be followable.
+        if _walk_stack(
+            lexical_root, Path(os.path.abspath(candidate.parent)), candidate.name,
+            require_exist=True,
+        ) is None:
             raise ValueError(
                 f"symlink {candidate} -> {raw} cannot be followed in the source tree; "
                 "refusing to stage a dangling link"

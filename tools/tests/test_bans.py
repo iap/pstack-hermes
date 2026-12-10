@@ -401,6 +401,39 @@ def test_stage_package_copy_accepts_acyclic_sibling_dir_link(tmp_path):
     assert (dest / "skills" / "ok" / "SKILL.md").is_file()
 
 
+def test_stage_package_copy_rejects_link_through_missing_hop(tmp_path):
+    pkg = tmp_path / "pkg"
+    ok = pkg / "skills" / "ok"
+    ok.mkdir(parents=True)
+    (ok / "real.txt").write_text("real", encoding="utf-8")
+    (pkg / "plugin.json").write_text("{}", encoding="utf-8")
+    # missing/ does not exist: the kernel cannot follow through it even
+    # though normalization lands on the real file.
+    _symlink("missing/../real.txt", ok / "alias.txt")
+    dest = tmp_path / "staged"
+
+    with pytest.raises(ValueError, match="cannot be followed"):
+        bans.stage_package_copy(pkg, dest)
+
+    assert not dest.exists()
+
+
+def test_stage_package_copy_ignores_cycles_outside_allowlist(tmp_path):
+    pkg = tmp_path / "pkg"
+    (pkg / "skills").mkdir(parents=True)
+    (pkg / "plugin.json").write_text("{}", encoding="utf-8")
+    tools = pkg / "tools"
+    tools.mkdir()
+    # tools/ is not staged content: a cycle there must not veto staging.
+    _symlink("..", tools / "scratch")
+    dest = tmp_path / "staged"
+
+    bans.stage_package_copy(pkg, dest)
+
+    assert (dest / "plugin.json").is_file()
+    assert not (dest / "tools").exists()
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="junctions are Windows-only")
 def test_stage_package_copy_rejects_junction(tmp_path):
     pkg = tmp_path / "pkg"
