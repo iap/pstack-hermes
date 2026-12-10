@@ -111,26 +111,36 @@ def _is_ignored_name(name: str) -> bool:
 _STAGE_IGNORE_NAMES_FOLDED = frozenset(name.lower() for name in STAGE_IGNORE_NAMES)
 
 
-def _top_level_matches(name: str) -> bool:
-    """True when *name* is an allowlisted top-level entry under this fs's lookup."""
+def _top_level_matches(name: str, selected: frozenset[str]) -> bool:
+    """True when *name* denotes a top-level entry actually selected for copying.
+
+    Matching is against the selected inventory under this filesystem's
+    lookup semantics (case-folded on Windows), so a link into an
+    uppercase SKILLS directory on a case-sensitive NTFS root - which the
+    canonical lookup never selected - is not approved by folding alone.
+    """
+    if name in selected:
+        return True
     if sys.platform == "win32":
-        return name.lower() in _PACKAGE_TOP_LEVEL_FOLDED
-    return name in PACKAGE_TOP_LEVEL
-
-
-_PACKAGE_TOP_LEVEL_FOLDED = frozenset(name.lower() for name in PACKAGE_TOP_LEVEL)
+        return name.lower() in {entry.lower() for entry in selected}
+    return False
 
 
 def _walk_stack(
-    root: Path, start: Path, *raw_parts: str, require_exist: bool = False
+    root: Path, start: Path, *raw_parts: str, require_exist: bool = False,
+    selected: frozenset[str] | None = None,
 ) -> list[str] | None:
     """Final component stack of a link walk, or None when the walk leaves staged content.
 
     Same component semantics as _walk_is_staged (see its docstring). With
     require_exist, every entered component (before `..` cancels it) must
     exist on disk — a missing intermediate hop (missing/../real.txt)
-    reports None even though normalization lands on a real file.
+    reports None even though normalization lands on a real file. *selected*
+    is the set of top-level entry names actually being copied; when None
+    it defaults to the full PACKAGE_TOP_LEVEL allowlist.
     """
+    if selected is None:
+        selected = frozenset(PACKAGE_TOP_LEVEL)
     try:
         stack = list(start.relative_to(root).parts)
     except ValueError:
@@ -148,7 +158,7 @@ def _walk_stack(
         elif part == ".":
             continue
         else:
-            if (not stack and not _top_level_matches(part)) or _is_ignored_name(part):
+            if (not stack and not _top_level_matches(part, selected)) or _is_ignored_name(part):
                 return None
             stack.append(part)
             walked = root.joinpath(*stack)
@@ -166,7 +176,9 @@ def _walk_stack(
     return stack
 
 
-def _walk_is_staged(root: Path, start: Path, *raw_parts: str) -> bool:
+def _walk_is_staged(
+    root: Path, start: Path, *raw_parts: str, selected: frozenset[str] | None = None
+) -> bool:
     """True when every name a relative link walk enters is staged content.
 
     Each component is checked before ``..`` cancels it, so a hop such as
@@ -180,7 +192,7 @@ def _walk_is_staged(root: Path, start: Path, *raw_parts: str) -> bool:
     prefix. Expansion is capped; a walk needing more splices than the cap
     is a link loop and reports False.
     """
-    return _walk_stack(root, start, *raw_parts) is not None
+    return _walk_stack(root, start, *raw_parts, selected=selected) is not None
 
 
 def _reject_symlink_loops(candidates: list[Path]) -> None:
@@ -292,7 +304,23 @@ def _reject_directory_cycles(pkg: Path, entries: list[Path]) -> None:
         checked.add(entry_id)
 
 
-def _reject_escaping_symlinks(pkg: Path, entries: list[Path]) -> None:
+def _copy_link_typed(src: str, dst: str) -> None:
+    """copytree copy_function that recreates links with explicit directory typing.
+
+    The stock copystat path creates symlinks untyped; on Windows a
+    directory link copied before its target exists in staging (assets is
+    copied before skills) becomes a file-type link that does not
+    traverse. Passing the source link's type keeps doctor a usable tree.
+    """
+    if os.path.islink(src):
+        os.symlink(os.readlink(src), dst, target_is_directory=Path(src).is_dir())
+    else:
+        shutil.copy2(src, dst)
+
+
+def _reject_escaping_symlinks(
+    pkg: Path, entries: list[Path], selected: frozenset[str]
+) -> None:
     """Refuse links that staging cannot safely relocate.
 
     Rejected before anything is created: Windows junctions (always
@@ -357,7 +385,8 @@ def _reject_escaping_symlinks(pkg: Path, entries: list[Path]) -> None:
         # pre-pass above keeps plain a <-> b detection lexical and
         # version-independent.
         if not _walk_is_staged(
-            lexical_root, Path(os.path.abspath(candidate.parent)), candidate.name
+            lexical_root, Path(os.path.abspath(candidate.parent)), candidate.name,
+            selected=selected,
         ):
             raise ValueError(
                 f"symlink {candidate} -> {raw}, which is not staged content; "
@@ -379,7 +408,7 @@ def _reject_escaping_symlinks(pkg: Path, entries: list[Path]) -> None:
         # that differs from the source. Retained links must be followable.
         if _walk_stack(
             lexical_root, Path(os.path.abspath(candidate.parent)), candidate.name,
-            require_exist=True,
+            require_exist=True, selected=selected,
         ) is None:
             raise ValueError(
                 f"symlink {candidate} -> {raw} cannot be followed in the source tree; "
@@ -392,7 +421,7 @@ def _reject_escaping_symlinks(pkg: Path, entries: list[Path]) -> None:
             )
         parts = target.relative_to(root).parts
         if parts and (
-            not _top_level_matches(parts[0])
+            not _top_level_matches(parts[0], selected)
             or any(_is_ignored_name(part) for part in parts)
         ):
             raise ValueError(
@@ -435,14 +464,15 @@ def stage_package_copy(pkg: Path, dest: Path) -> Path:
                 f"staging destination {dest} is inside package entry {entry.name}; "
                 "use a temporary directory outside the package"
             )
-    _reject_escaping_symlinks(pkg, entries)
+    selected = frozenset(entry.name for entry in entries)
+    _reject_escaping_symlinks(pkg, entries, selected)
     _reject_directory_cycles(pkg, entries)
     dest.mkdir(parents=True, exist_ok=True)
     for entry in entries:
         target = dest / entry.name
         if entry.is_dir() and not entry.is_symlink():
             shutil.copytree(
-                entry, target, symlinks=True,
+                entry, target, symlinks=True, copy_function=_copy_link_typed,
                 ignore=shutil.ignore_patterns(*STAGE_IGNORE_NAMES),
             )
         elif entry.is_symlink():

@@ -434,6 +434,52 @@ def test_stage_package_copy_ignores_cycles_outside_allowlist(tmp_path):
     assert not (dest / "tools").exists()
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="case-variant top-level dirs cannot coexist on case-insensitive NTFS; "
+    "the folded-match hazard exists only on case-sensitive roots",
+)
+def test_stage_package_copy_rejects_link_into_case_variant_top_level(tmp_path):
+    pkg = tmp_path / "pkg"
+    upper = pkg / "SKILLS"
+    upper.mkdir(parents=True)
+    (upper / "ok").mkdir()
+    (upper / "ok" / "real.txt").write_text("real", encoding="utf-8")
+    (pkg / "plugin.json").write_text("{}", encoding="utf-8")
+    (pkg / "skills").mkdir()
+    (pkg / "skills" / "ok").mkdir()
+    _symlink("../../SKILLS/ok/real.txt", pkg / "skills" / "ok" / "alias.txt")
+    dest = tmp_path / "staged"
+
+    # Canonical lookup selects lowercase skills/ (empty), never SKILLS/:
+    # a folded match approving the link would stage a dangling alias.
+    with pytest.raises(ValueError):
+        bans.stage_package_copy(pkg, dest)
+
+    assert not dest.exists()
+
+
+def test_stage_package_copy_reads_skill_through_nested_dir_link(tmp_path):
+    pkg = tmp_path / "pkg"
+    (pkg / "skills" / "ok").mkdir(parents=True)
+    (pkg / "skills" / "ok" / "SKILL.md").write_text("skill-bytes", encoding="utf-8")
+    (pkg / "plugin.json").write_text("{}", encoding="utf-8")
+    assets = pkg / "assets"
+    assets.mkdir()
+    native_target = str(Path("..", "skills"))
+    try:
+        (assets / "shared").symlink_to(native_target, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlink creation not permitted on this host")
+    if not (assets / "shared").is_dir():
+        pytest.skip("nested dir link does not traverse on this host/platform")
+    dest = tmp_path / "staged"
+
+    bans.stage_package_copy(pkg, dest)
+
+    assert (dest / "assets" / "shared" / "ok" / "SKILL.md").read_text(encoding="utf-8") == "skill-bytes"
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="junctions are Windows-only")
 def test_stage_package_copy_rejects_junction(tmp_path):
     pkg = tmp_path / "pkg"
