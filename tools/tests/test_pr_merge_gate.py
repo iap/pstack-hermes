@@ -791,13 +791,27 @@ def test_walkthrough_does_not_double_count():
 
 
 def test_head_push_time_from_events():
-    events = [
-        {"event": "synchronize", "commit_id": "b" * 40, "created_at": "2026-01-01T02:00:00Z"},
-        {"event": "synchronize", "commit_id": "a" * 40, "created_at": "2026-01-01T03:00:00Z"},
+    created = "2026-01-01T01:00:00Z"
+    force = [
+        {"event": "head_ref_force_pushed", "commit_id": "b" * 40,
+         "created_at": "2026-01-01T02:00:00Z"},
+        {"event": "head_ref_force_pushed", "commit_id": "a" * 40,
+         "created_at": "2026-01-01T03:00:00Z"},
+        {"event": "head_ref_force_pushed", "commit_id": "a" * 40,
+         "created_at": "2026-01-01T04:00:00Z"},
         {"event": "commented", "created_at": "2026-01-01T01:30:00Z"},
     ]
-    assert gate._head_push_time(events, "a" * 40, "2026-01-01T01:00:00Z") == "2026-01-01T03:00:00Z"
-    # No synchronize events: initial head, pushed at PR creation.
-    assert gate._head_push_time([], "a" * 40, "2026-01-01T01:00:00Z") == "2026-01-01T01:00:00Z"
-    # Synchronize exists for other heads but not this SHA: no proof.
-    assert gate._head_push_time(events, "c" * 40, "2026-01-01T01:00:00Z") is None
+    # Latest force-push naming this SHA is when it became the head.
+    assert gate._head_push_time(force, "a" * 40, created, 5) == "2026-01-01T04:00:00Z"
+    # A synchronize-shaped record must not be trusted: the REST feed has none.
+    sync_only = [
+        {"event": "synchronize", "commit_id": "a" * 40, "created_at": "2026-01-01T03:00:00Z"}
+    ]
+    assert gate._head_push_time(sync_only, "a" * 40, created, 5) is None
+    # Single-commit PR, no force-push events: initial head at PR creation.
+    assert gate._head_push_time([], "a" * 40, created, 1) == created
+    assert gate._head_push_time(sync_only, "a" * 40, created, 1) == created
+    # Any force-push history, or a multi-commit PR: association unproven.
+    assert gate._head_push_time(force, "c" * 40, created, 1) is None
+    assert gate._head_push_time([], "a" * 40, created, 5) is None
+    assert gate._head_push_time([], "a" * 40, created, None) is None
