@@ -17,10 +17,15 @@ Pstack skills speak these Hermes tools directly (names are the Hermes
 primitives, never Cursor equivalents):
 
 - `delegate_task` — spawn subagents (single `goal` or batched `tasks`),
-  optionally in the background; also `continue`/`steer`/`stop`/`list`
-  actions for running children.
-- `clarify` — ask the user a question (TUI picker; plain text when the TUI
-  is unavailable).
+  optionally in the background. `list`/`steer`/`stop` control a running
+  child (`steer` changes its instructions); `continue` separately resumes a
+  *finished* child by ID as its next turn (same session) - it is rejected
+  for a still-running child.
+- `clarify` — ask the user a question (TUI picker; plain text in an
+  interactive session without the TUI). Headless one-shot runs
+  (`hermes -z`, `chat -q`) return `undelivered` with no answer: supply the
+  decision explicitly or restart interactively - never treat absence as
+  confirmation.
 - `session_search` — search prior session history.
 - `search_files`, `read_file` — glob/grep-style search and file reads.
 - `skill_view` — load a skill by its registered ID (`pstack:<skill>` on
@@ -38,15 +43,18 @@ skill teaches this redirect; load it before translating a request.
 
 ## Delegation
 
-- There is **no `subagent_type` parameter** and **no per-task `model`
-  parameter** on `delegate_task` (verified signature): a task carries
-  `goal`/`context`, and the legacy `role` field is depth-derived, not a
-  type selector.
-- Children route on the profile's `delegation.model` / `delegation.provider`
-  (global, in `config.yaml`), falling back to the parent chat model when
-  unset. Per-role panel slugs are recorded intent; backends that forward
-  per-task selection honor them, the default backend may not (tracking:
-  #359).
+- The top-level `delegate_task` signature has **no `subagent_type` and no
+  `model` parameter** (verified): a task carries `goal`/`context`, and the
+  legacy `role` field is depth-derived, not a type selector. Batched task
+  entries and opt-in backends may carry their own route selection - do not
+  pass a raw panel slug as a route argument without verifying the selected
+  backend's task schema.
+- On the default backend (checked on Hermes 0.23.2 only; other backends
+  unverified, tracking #359), children route on the profile's
+  `delegation.model` / `delegation.provider` (global, in `config.yaml`),
+  falling back to the parent chat model only when none is configured.
+  Per-role panel slugs are recorded intent; backends that forward per-task
+  selection honor them, the default backend may not.
 - Every child starts with **fresh context** - pass what it needs in
   `context`; do not assume shared memory. Nesting is depth-limited
   (`delegation.max_spawn_depth`).
@@ -58,10 +66,12 @@ skill teaches this redirect; load it before translating a request.
   discards it. Resolve the home from the `Path` in `hermes profile show`
   (never by appending to `HERMES_HOME`, which points at the profile itself
   in a named-profile session).
-- `inherit-parent` is always valid: the child runs on the parent chat model
-  (Hermes has no Cursor-style `auto` selector; the parent model *is* the
-  inherit-parent semantic). Without a panel or role entry, skills omit
-  `model` and use the effective delegation model.
+- `inherit-parent` is always valid: it leaves the per-task model unset, so
+  the child uses the effective delegation model (`delegation.model` when
+  configured, else the parent chat model) - it does not force the parent
+  model over a configured delegation model. Without a panel or role entry,
+  skills omit `model` the same way. (Hermes has no Cursor-style `auto`
+  selector.)
 - The package ships `config/models.json` as the reference panel (18 roles).
   `setup-pstack` presets (`frontier`, `stealth/free`, `custom`) and budgets
   (`large`/`medium`/`small`; retired `unlimited` reads as `large`) are
@@ -100,13 +110,16 @@ skill teaches this redirect; load it before translating a request.
 - **Profile targeting**: `default` configures the confirmed current profile
   (applies immediately); the sticky profile from bare `hermes profile` is
   never inferred to be the session's profile - confirm via `clarify`.
-- **Lean poteto profile**: `hermes profile create poteto --no-skills`
-  (no bundled skills, no cloned config; the current model block is seeded
-  and provider logins fall back to the default profile's auth). API keys
-  kept only in the default profile's `.env` are **not** copied - add needed
-  keys to the target `.env` before restarting with `hermes -p poteto chat`.
-  Then install only this package into it and verify the `poteto-mode`
-  consumer before writing a panel.
+- **Lean poteto profile** (#326, shipped in #347):
+  `hermes profile create poteto --no-skills` skips nonessential bundled
+  skills (essentials such as the host `hermes-agent` skill still seed) and
+  leaves messaging channels behind. Credential mirroring is **on by
+  default**: the launch profile's `.env` keys and model are mirrored into
+  the new profile (auth stays shared unless the profile gets its own) -
+  pass `--no-credentials` for a no-copy profile, noting it also skips model
+  seeding while shared default-profile logins may remain reachable. Then
+  install only this package into it and verify the `poteto-mode` consumer
+  before writing a panel; restart with `hermes -p poteto chat`.
 - **Readiness pits**: check `skills.disabled` and the target platform's
   `platform_disabled:` for the consumer's registered name; filesystem
   discovery (`skills list --enabled-only`) does not list plugin-registered
@@ -115,8 +128,10 @@ skill teaches this redirect; load it before translating a request.
 ## Troubleshooting (hand-off)
 
 Hermes itself misbehaving (gateway down, TUI slow, MCP not loading,
-commands not firing) is not this package's bug surface: load the packaged
-`hermes-agent` skill first, run `hermes doctor` preflight, and route to the
+commands not firing) is not this package's bug surface: load
+`pstack:hermes-agent` first (named explicitly - a bare `hermes-agent`
+lookup can resolve to the host's essential bundled skill of the same name),
+run `hermes doctor` preflight, and route to the
 `hermes-guide` plugin's `diagnosing-*` skills when installed. Porting
 behavior belongs to this repository's issues; a host defect that reproduces
 with the plugin disabled belongs upstream (`NousResearch/hermes-agent`).
@@ -125,6 +140,9 @@ with the plugin disabled belongs upstream (`NousResearch/hermes-agent`).
 
 - `subagent_type` selection and per-task model routing guarantees on the
   default delegation backend (see Delegation; tracking #359).
+- Upstream `agents/` definitions: not loaded. The portable plugin format
+  loads `plugin.json`, `skills/`, and `mcp.json` only (agents parity:
+  #329).
 - A model `auto` selector - use `inherit-parent` or omit `model`.
 - Cursor tool names and path conventions - the mapping home is
   [`docs/hermes-vocabulary.md`](../hermes-vocabulary.md).
