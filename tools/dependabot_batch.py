@@ -71,6 +71,11 @@ GATE_COMMANDS = [
     ),
     ("pins", ["uv", "run", "--frozen", "python", "tools/check_pins.py"], None),
     ("dependabot", ["uv", "run", "--frozen", "python", "tools/check_dependabot.py"], None),
+    (
+        "dual_lock",
+        ["uv", "run", "--frozen", "python", "tools/check_dual_lock.py"],
+        None,
+    ),
 ]
 
 
@@ -253,9 +258,8 @@ Superseded updates:
 
 ## Bot review (gate)
 - [ ] Qodo [bot] findings triaged (fixed or answered with evidence) on this head
-- [ ] CodeRabbit requested (`@coderabbitai full review` / `review`) and clean on this head (`commit.oid == headRefOid`)
+- [ ] CodeRabbit feedback triaged when a review ran (owner-optional; approval-only, no routine review)
 - [ ] All Bot 1 + Bot 2 review threads resolved (per-bot triggers fired; cross-repo-conflict dismissals closed by maintainer resolution; `@coderabbitai resolve` as a whole comment after every CodeRabbit finding is fixed/answered)
-- [ ] No `skipping` / `pending` CodeRabbit check
 - [ ] Round ledger comment updated (round, head SHA, bot, open findings, action, status)
 """
 
@@ -507,10 +511,16 @@ def cmd_prepare(args, runner=run) -> int:
                 return 1
             merged = runner(["git", "merge", "--squash", fetched], root)
             if merged.returncode != 0:
-                # Abort the squash merge: restores the pre-merge index/worktree
-                # without discarding unrelated tracked edits a --hard reset
-                # would wipe.
-                runner(["git", "merge", "--abort"], root)
+                # Squash merges write no MERGE_HEAD, so --abort cannot undo
+                # one. Reset only the paths this squash touched (plus the
+                # index) back to HEAD, preserving unrelated tracked edits.
+                touched = runner(
+                    ["git", "diff", "--name-only", "-z", "--no-renames", "HEAD"], root
+                )
+                paths = [p for p in touched.stdout.split("\0") if p]
+                runner(["git", "reset"], root)
+                if paths:
+                    runner(["git", "checkout", "HEAD", "--", *paths], root)
                 _set_owned_tip(branch, root, runner)
                 print(
                     f"dependabot-batch: conflict applying #{pr['number']} ({head}); "
@@ -523,7 +533,9 @@ def cmd_prepare(args, runner=run) -> int:
                 continue
             committed = runner(["git", "commit", "-m", f"temp: batch #{pr['number']}"], root)
             if committed.returncode != 0:
-                runner(["git", "reset", "--soft", "HEAD"], root)
+                # --keep (not --soft): unstage the failed squash result so
+                # the next run starts from a clean tree at the owned tip.
+                runner(["git", "reset", "--keep", "HEAD"], root)
                 _set_owned_tip(branch, root, runner)
                 detail = (committed.stderr or committed.stdout).strip()[:300]
                 print(

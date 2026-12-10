@@ -698,7 +698,7 @@ def test_prepare_cleans_up_when_a_temp_commit_fails(capsys):
             ("git merge --squash ", _proc(0, "", "")),
             ("git diff --cached --quiet", _proc(1, "", "")),
             ("git commit -m temp: batch #267", _proc(1, "", "hook failed")),
-            ("git reset --soft HEAD", _proc(0, "", "")),
+            ("git reset --keep HEAD", _proc(0, "", "")),
         ]
     )
     args = SimpleNamespace(
@@ -707,7 +707,7 @@ def test_prepare_cleans_up_when_a_temp_commit_fails(capsys):
     )
     assert dependabot_batch.cmd_prepare(args, runner) == 1
     joined = [" ".join(call) for call in runner.calls]
-    assert "git reset --soft HEAD" in joined
+    assert "git reset --keep HEAD" in joined
     assert f"git update-ref refs/dependabot-batch/{branch} {base}" in joined
     assert not any("git reset --hard" in line for line in joined)
     assert "temp commit failed" in capsys.readouterr().err
@@ -731,7 +731,9 @@ def test_prepare_aborts_squash_on_conflict(capsys):
             ),
             ("git rev-parse FETCH_HEAD", _proc(0, OID_267 + "\n")),
             ("git merge --squash ", _proc(1, "", "conflict")),
-            ("git merge --abort", _proc(0, "", "")),
+            ("git diff --name-only -z --no-renames HEAD", _proc(0, "uv.lock\0", "")),
+            ("git reset ", _proc(0, "", "")),
+            ("git checkout HEAD -- uv.lock", _proc(0, "", "")),
         ]
     )
     args = SimpleNamespace(
@@ -740,8 +742,8 @@ def test_prepare_aborts_squash_on_conflict(capsys):
     )
     assert dependabot_batch.cmd_prepare(args, runner) == 1
     joined = [" ".join(call) for call in runner.calls]
-    assert "git merge --abort" in joined
-    assert not any("--hard" in line for line in joined)
+    assert "git checkout HEAD -- uv.lock" in joined
+    assert not any("--hard" in line or "--abort" in line for line in joined)
     assert "conflict applying #267" in capsys.readouterr().err
 
 
