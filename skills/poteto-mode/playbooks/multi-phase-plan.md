@@ -56,7 +56,7 @@ Tests alone are not sufficient verification. A PR is verified only when its unit
 
 ### PR mechanics, for every PR
 
-- [ ] Resolve the forge once. Use `gt` for stack topology and restacks when available; PR create, edit, view, watch, ready, and merge use `gh` unless the operator explicitly opted into `origin pr`. Record the fallback when `gt` is unavailable; missing `gt` is not a failure. Never route PR operations through `gt`.
+- [ ] Resolve the stack from the panel `stack` field when present (`graphite`/`github`/`local`); absent means graphite-with-fallback. Graphite (`gt`) owns topology/restacks when available and never merges or retargets; PR operations use `gh`. Missing `gt` under the graphite stack is an expected fallback (restacks incomplete), not a failure. Origin opt-in uses `origin pr`. Never route PR operations through `gt`. Record the fallback.
 - [ ] Open the PR ready, never draft, with `gh pr create --base <base-branch>`. On the operator's Origin opt-in, use `origin pr create --status open --base <base-branch>` only when `command -v origin` succeeds and Origin resolves the repository; otherwise fall back to `gh`. A stack child targets its parent branch.
 - [ ] Run the repo's lint and typecheck once before the PR-facing push. Push with hooks on.
 - [ ] Run the external slop-strip pass before each commit (`/deslop` when installed); record it as incomplete when absent. Run `/no-comments` before review.
