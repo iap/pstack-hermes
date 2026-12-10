@@ -811,3 +811,22 @@ def test_head_push_time_from_events():
     ]
     assert gate._head_push_time(sync_only, "a" * 40) is None
     assert gate._head_push_time(force, "c" * 40) is None
+
+
+def test_reviewed_head_uses_footer_not_first_link():
+    a, b = "a" * 40, "b" * 40
+    comments = [
+        _comment(
+            "qodo-code-review[bot]",
+            "<h3>Code Review by Qodo</h3> mentions github.com/x/y/commit/" + a
+            + " then footer github.com/x/y/commit/" + b,
+            "2026-01-01T01:00:00Z",
+        )
+    ]
+    # Only the footer names the reviewed head; the earlier mention does not.
+    assert gate._reviewed_head_of(comments[0]["body"]) == b
+    assert not gate._qodo_reviewed_head(comments, a)
+    assert gate._qodo_reviewed_head(comments, b)
+    assert gate._head_qodo_time(comments, a) is None
+    assert gate._head_qodo_time(comments, b) == "2026-01-01T01:00:00Z"
+    assert gate._latest_qodo_commit(comments) == b

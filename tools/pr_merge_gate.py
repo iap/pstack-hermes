@@ -170,19 +170,30 @@ def _latest_coderabbit_review(reviews: list[dict]) -> dict | None:
     )
 
 
+def _reviewed_head_of(body: str) -> str | None:
+    """Head SHA a Qodo comment reviewed: its last commit link (the footer).
+
+    Qodo comments can mention an earlier commit before the reviewed-head
+    footer, so only the last link names the reviewed head; a single-link
+    review is accepted as before.
+    """
+    matches = QODO_COMMIT_RE.findall(body or "")
+    return matches[-1] if matches else None
+
+
 def _latest_qodo_commit(comments: list[dict]) -> str | None:
     """Head SHA named by the newest Qodo issue comment that records one."""
     found: list[tuple[str, int, str]] = []
     for comment in comments:
         if _login(comment) not in QODO_LOGINS:
             continue
-        matches = QODO_COMMIT_RE.findall(str(comment.get("body") or ""))
-        if matches:
+        reviewed = _reviewed_head_of(str(comment.get("body") or ""))
+        if reviewed:
             found.append(
                 (
                     str(comment.get("created_at") or ""),
                     int(comment.get("id") or 0),
-                    matches[-1],
+                    reviewed,
                 )
             )
     return max(found)[2] if found else None
@@ -280,7 +291,7 @@ def _qodo_reviewed_head(comments: list[dict], head_sha: str) -> bool:
         body = str(comment.get("body") or "")
         if "code review by qodo" not in body.casefold():
             continue
-        if head_sha in QODO_COMMIT_RE.findall(body):
+        if _reviewed_head_of(body) == head_sha:
             return True
     return False
 
@@ -302,7 +313,7 @@ def _head_qodo_time(comments: list[dict], head_sha: str) -> str | None:
         body = str(comment.get("body") or "")
         if "code review by qodo" not in body.casefold():
             continue
-        if head_sha in QODO_COMMIT_RE.findall(body):
+        if _reviewed_head_of(body) == head_sha:
             when = str(comment.get("created_at") or "")
             if when:
                 times.append(when)
