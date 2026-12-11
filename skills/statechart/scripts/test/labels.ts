@@ -368,7 +368,7 @@ const rewritten = (s: string) =>
 const fromSvg = (s: string) =>
   s
     .replace(/<\/tspan>\s*<tspan[^>]*>/g, " ")
-    .replace(/<[^>]*>/g, "")
+    .replace(/<[^>]*>/g, "")  // codeql[js/incomplete-multi-character-sanitization] Test helper over own generated SVG; see note above.
     .replace(
       /&#x([0-9a-f]+);|&#(\d+);|&(quot|lt|gt|apos|nbsp|amp);/gi,
       (_, h, d, n) =>

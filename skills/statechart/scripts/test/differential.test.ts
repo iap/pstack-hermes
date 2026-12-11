@@ -254,9 +254,9 @@ function viewOf(v: NonNullable<Model["view"]>, vars: string[], actions: string[]
     const colors = v.groups.map((g, k) => [g, COLORS[k]]);
     lines.push(
       // codeql[js/code-construction] Test fixture: builds a view module from this suite's own literal cases via JSON.stringify.
-      `export const colors = Object.fromEntries(${JSON.stringify(colors)});`,
+      `export const colors = Object.fromEntries(${JSON.stringify(colors)});`,  // codeql[js/code-construction] Test fixture (see note above).
       // codeql[js/code-construction] Test fixture: builds a view module from this suite's own literal cases via JSON.stringify.
-      `export const group = (v) => pick(v[VARS[0]], 3, ${JSON.stringify(v.groups)});`,
+      `export const group = (v) => pick(v[VARS[0]], 3, ${JSON.stringify(v.groups)});`,  // codeql[js/code-construction] Test fixture (see note above).
     );
   }
   return `${lines.join("\n")}\n`;

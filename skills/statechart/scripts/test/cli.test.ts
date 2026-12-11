@@ -919,7 +919,7 @@ test("a view with a group in a theme color draws that color and names the group 
   assert.ok(chartLines.includes(`  class ${legend} teal`));
 });
 
-const byX = (labels: unknown[]) => `export const state = (v) => ${JSON.stringify(labels)}[v.x];\n`;
+const byX = (labels: unknown[]) => `export const state = (v) => ${JSON.stringify(labels)}[v.x];\n`;  // codeql[js/code-construction] Test fixture: serializes this suite's own literal labels.
 
 const fanOut = (n: number) => {
   const lines = ["strict digraph DiskGraph {", '0 [label="x = 0",style = filled]'];
@@ -933,7 +933,7 @@ const fanOut = (n: number) => {
 
 test("a flat view names a label with U+0000 as written when a loop cannot take a step out of it", () => {
   const view = writeView(
-    `export const state = (v) => (v.playback === "Stopped" || v.volume === "Muted" ? ${JSON.stringify("a\0b")} : v.playback);\n`,
+    `export const state = (v) => (v.playback === "Stopped" || v.volume === "Muted" ? ${JSON.stringify("a\0b")} : v.playback);\n`  // codeql[js/code-construction] Test fixture: literal label via JSON.stringify.
   );
   const r = run(path.join(corpus, "MediaPlayerProps"), { view });
   assert.equal(r.status, 2);
