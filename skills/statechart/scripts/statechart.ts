@@ -103,7 +103,14 @@ const codeOf = (error: unknown) =>
 try {
   if (command.mode === "tla" && !fs.existsSync(command.configFile))
     throw new Error(`Cannot find the TLC config ${command.configFile}. Pass --config FILE.`);
-  if (command.mode === "lean" && !fs.existsSync(command.leanFile))
+  if (
+    command.mode === "lean" &&
+    !(
+      process.env.STATECHART_TEST_HOOKS === "1" &&
+      process.env.STATECHART_LEAN_REPLAY
+    ) &&
+    !fs.existsSync(command.leanFile)
+  )
     throw new Error(`Cannot find Lean file ${command.leanFile}.`);
   if (command.mode === "lean" && command.viewFile && !fs.existsSync(command.viewFile))
     throw new Error(`Cannot find the view file ${command.viewFile}.`);

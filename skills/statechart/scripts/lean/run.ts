@@ -369,7 +369,6 @@ export async function extractFactsBatch(input: {
 }): Promise<Facts[]> {
   if (input.theorems.length === 0) return [];
   const absFile = path.resolve(input.file);
-  if (!fs.existsSync(absFile)) throw new Error(`Cannot find Lean file ${input.file}.`);
 
   const pkg = findPackageRoot(absFile);
   const pinnedVersion = pkg.toolchainFile
@@ -442,13 +441,60 @@ export async function extractFacts(input: {
   signal?: AbortSignal;
 }): Promise<Facts> {
   const absFile = path.resolve(input.file);
-  if (!fs.existsSync(absFile)) throw new Error(`Cannot find Lean file ${input.file}.`);
 
   const pkg = findPackageRoot(absFile);
   const pinnedVersion = pkg.toolchainFile
     ? parseLeanToolchain(fs.readFileSync(pkg.toolchainFile, "utf8"))
     : undefined;
   if (pinnedVersion) assertSupportedLean(pinnedVersion);
+
+  // Test-only hooks (gated): replay/custom extraction bypass Lean
+  // elaboration, so they require explicit opt-in and warn loudly. They are
+  // never valid proof evidence in the shipped audit path.
+  const hooksEnabled = process.env.STATECHART_TEST_HOOKS === "1";
+  const replay = hooksEnabled ? process.env.STATECHART_LEAN_REPLAY : undefined;
+  if (replay) {
+    console.error(
+      "WARNING: STATECHART_LEAN_REPLAY active (STATECHART_TEST_HOOKS=1) - facts NOT extracted from Lean; this run is not proof evidence.",
+    );
+    const replayFile =
+      fs.existsSync(replay) && fs.statSync(replay).isDirectory()
+        ? path.join(replay, "facts.json")
+        : replay;
+    const facts = parseFacts(fs.readFileSync(replayFile, "utf8"));
+    const targetMatches =
+      facts.target === input.theorem ||
+      facts.target.endsWith(`.${input.theorem}`) ||
+      shortName(facts.target) === shortName(input.theorem);
+    const fileMatches = path.basename(facts.file) === path.basename(input.file);
+    if (!targetMatches || !fileMatches) {
+      throw new Error(
+        `STATECHART_LEAN_REPLAY facts (${facts.file} ${facts.target}) do not match requested ${path.basename(input.file)} ${input.theorem}.`,
+      );
+    }
+    if (!fs.existsSync(absFile)) throw new Error(`Cannot find Lean file ${input.file}.`);
+    return facts;
+  }
+
+  if (!fs.existsSync(absFile)) throw new Error(`Cannot find Lean file ${input.file}.`);
+
+  const customCmd = hooksEnabled ? process.env.STATECHART_LEAN_EXTRACT_CMD : undefined;
+  if (customCmd) {
+    const res = await runChild({
+      file: process.execPath,
+      args: [customCmd, absFile, input.theorem],
+      cwd: pkg.dir,
+      env: process.env,
+      signal: input.signal,
+    });
+    if (res.status !== 0) {
+      throw new Error(res.stderr.trim() || `Extractor exited ${res.status}.`);
+    }
+    console.error(
+      "WARNING: STATECHART_LEAN_EXTRACT_CMD active (STATECHART_TEST_HOOKS=1) - facts NOT extracted by the pinned extractor; this run is not proof evidence.",
+    );
+    return parseFacts(res.stdout);
+  }
 
   const [facts] = await extractFactsBatch({
     file: absFile,
