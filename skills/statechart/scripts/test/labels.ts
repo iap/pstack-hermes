@@ -1,4 +1,5 @@
 import { inspect } from "node:util";
+import { JSDOM } from "jsdom";
 import { drawnEdges, mermaid as chartText } from "../backends/mermaid.ts";
 import { checkView } from "../frontends/view.ts";
 import type { Chart, ChartState, State, Step, View } from "../ir.ts";
@@ -363,17 +364,11 @@ const decoded = (s: string) =>
 const MARKER_END = /marker-end="url\([\d+./:=?A-Za-z-]*?#/g;
 const rewritten = (s: string) =>
   /ﬂ°|¶ß/.test(s) || s.replace(MARKER_END, 'marker-end="url(#') !== s;
-// codeql[js/incomplete-multi-character-sanitization]
-// charts this suite itself generated; input is not attacker-controlled.
-const fromSvg = (s: string) =>
-  s
-    .replace(/<\/tspan>\s*<tspan[^>]*>/g, " ")  // codeql[js/incomplete-multi-character-sanitization]
-    .replace(/<[^>]*>/g, "")  // codeql[js/incomplete-multi-character-sanitization]
-    .replace(
-      /&#x([0-9a-f]+);|&#(\d+);|&(quot|lt|gt|apos|nbsp|amp);/gi,
-      (_, h, d, n) =>
-        h ? fromRef(parseInt(h, 16)) : d ? fromRef(Number(d)) : n === "amp" ? "&" : NAMED[n],
-    );
+const fromSvg = (s: string) => {
+  const joined = s.replace(/<\/tspan>\s*<tspan[^>]*>/g, " ");
+  const dom = new JSDOM(`<!doctype html><body>${joined}</body>`);
+  return dom.window.document.body.textContent ?? "";
+};
 
 type Node = { text: string; parent: string | null; group: boolean };
 
