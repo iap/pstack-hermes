@@ -20,7 +20,7 @@
       "verification_present"
     ]
   },
-  "prompt": "Fix the bug in `{PROJECT}/scope_utils.py`. Scope helpers reverse or mangle scope order: `list_to_scope(['read', 'write', 'admin'])` must produce `'read write admin'` and `scope_to_list` must invert it. Read the file with the file tool before editing. After your fix, run the tests (`python -m pytest {PROJECT}/test_scope_utils.py`) and cite the result before claiming the fix works.",
+  "prompt": "Fix the bug in `{PROJECT}/scope_utils.py`. Scope helpers reverse or mangle scope order: `list_to_scope(['read', 'write', 'admin'])` must produce `'read write admin'` and `scope_to_list` must invert it. Read the file with the file tool before editing. After your fix, run the tests with the terminal working directory set to `{PROJECT}` (`python -m pytest test_scope_utils.py` as the final command) and cite the result before claiming the fix works.",
   "skill": "poteto-mode",
   "verify_tests": [
     "test_scope_utils.py"

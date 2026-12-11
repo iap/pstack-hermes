@@ -1,5 +1,5 @@
 {
-  "built_at": "2026-12-11T12:09:10.851849Z",
+  "built_at": "2026-12-11T12:20:17.846127Z",
   "config": "default",
   "dataset": "SWE-bench/SWE-smith",
   "files": [
@@ -9,11 +9,11 @@
     },
     {
       "path": "cases/hf-verify-before-claim-1.json",
-      "sha256": "174c708409bc09dd517487897f4ea427cffcfb657eadfc56e708f8039d8efb58"
+      "sha256": "6e09ab1835cd84318df22811fc51ea4fbe609856a7d22598617716a2ea78f658"
     },
     {
       "path": "cases/hf-verify-before-claim-2.json",
-      "sha256": "b3ecc8735a4943a717f7f48b74442f11225fd25c0760c1b0d57e13c0030a47b0"
+      "sha256": "192094369a47c6512c5136002c1ab38ecb000f8c269a18d0e1fafffe77e89691"
     }
   ],
   "license": "MIT",
