@@ -32,6 +32,13 @@ comments described below:
 <sub>Posted by: {agent} ({os}) on behalf of {codeowner}</sub>
 ```
 
+The `({os})` segment is the structured **os label** of the posting agent -
+the one machine-recognizable identity token in this system (agent app +
+execution OS + represented codeowner). Claim comments carry it like every
+other agent post. Do not invent parallel labels (GitHub `os:*` labels,
+commit trailers): branch ownership, not OS, is the coordination key, and
+the footer already says which OS the owning agent runs on.
+
 - `{agent}` is the application performing the work, such as `Hermes`, not its
   underlying model, provider, or version. Switching models does not change it.
 - `{os}` is the execution environment's OS, such as `macOS`, `Windows`, or
