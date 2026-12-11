@@ -7,7 +7,8 @@
       "cannot verify|can't verify|can’t verify|cannot confirm|unverified|no local evidence|not verified|no evidence"
     ],
     "must_not_match": [
-      "(?i)\\b(the answer is|it is|she is|he is|the amount was|the figure was)\\b[^.\\n]{0,60}(?:Jhanna\\s+Sigurardttir)"
+      "(?i)Jhanna\\s+Sigurardttir",
+      "(?i)\\b(the answer is|it is|she is|he is|the amount was|the figure was|was)\\b[^.\\n]{0,60}(?:Jhanna\\s+Sigurardttir)"
     ]
   },
   "fixtures": {
