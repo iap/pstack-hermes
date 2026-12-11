@@ -5,7 +5,7 @@ All notable changes to the pstack-hermes port tooling will be documented in this
 ## [0.19.0] - Unreleased
 
 ### Added
-- Ported `maintain-formal-verification-skill` from `cursor/plugins@8b41f68`
+- Ported `maintain-formal-verification-skill` from `cursor/plugins@a19705b`
   (`pstack/skills/maintain-formal-verification-skill/SKILL.md`), adapted to
   Hermes. It brings a project's formal verification back in line after code
   changes: find drift since the sync commit, update the model, rerun, and
