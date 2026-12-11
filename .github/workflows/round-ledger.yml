@@ -52,6 +52,10 @@ jobs:
       GH_REPO: ${{ github.repository }}
       DISPATCH_PR: ${{ github.event.inputs.pr }}
       EVENT_PR: ${{ github.event.workflow_run.pull_requests[0].number }}
+      # The head the triggering CI run covered. The live PR head can already be
+      # newer, and a ledger naming a head with no checks lets the gate pass on
+      # unverified code, so record the triggering head (empty on dispatch).
+      CI_HEAD: ${{ github.event.workflow_run.head_sha }}
       OWNER: ${{ github.repository_owner }}
       REPO: ${{ github.event.repository.name }}
       SERVER_URL: ${{ github.server_url }}
@@ -69,13 +73,29 @@ jobs:
           work="$(mktemp -d)"
           trap 'rm -rf "$work"' EXIT
 
-          HEAD="$(gh pr view "$PR" --json headRefOid --jq .headRefOid)" || { echo "::error::gh pr view failed"; exit 1; }
+          if [ -n "${CI_HEAD:-}" ]; then
+            HEAD="$CI_HEAD"
+          else
+            HEAD="$(gh pr view "$PR" --json headRefOid --jq .headRefOid)" || { echo "::error::gh pr view failed"; exit 1; }
+          fi
+          # Check rollups below come from the live PR. If a newer head landed
+          # while this CI run finished, publishing would pair an old SHA with
+          # new checks; the newer head's own CI refresh will replace it.
+          live_head="$(gh pr view "$PR" --json headRefOid --jq .headRefOid)" || { echo "::error::gh pr view failed"; exit 1; }
+          if [ "$HEAD" != "$live_head" ]; then
+            echo "::notice::CI finished for $HEAD but the PR head is $live_head; skipping this stale refresh"
+            exit 0
+          fi
           # Same-repo PRs only, enforced in-script too: workflow_dispatch carries
           # no pull_request payload, so the job-level guard cannot see forks.
-          head_repo="$(gh api "repos/$OWNER/$REPO/pulls/$PR" --jq .head.repo.full_name 2>/dev/null || true)"
-          if [ "$head_repo" != "$GH_REPO" ]; then
-            echo "::error::PR #$PR does not come from $GH_REPO (head repo: ${head_repo:-none/deleted fork}); refusing to comment"
+          if ! head_repo="$(gh api "repos/$OWNER/$REPO/pulls/$PR" --jq .head.repo.full_name 2>"$work/head.err")"; then
+            cat "$work/head.err" >&2
+            echo "::error::could not read the head repository for PR #$PR"
             exit 1
+          fi
+          if [ "$head_repo" != "$GH_REPO" ]; then
+            echo "::notice::PR #$PR does not come from $GH_REPO (head repo: ${head_repo:-none/deleted fork}); the ledger is not published for forks"
+            exit 0
           fi
 
           # Check rollup. `gh pr checks` exits non-zero when any check fails,
@@ -110,8 +130,15 @@ jobs:
 
           # Qodo posts issue comments, not pull-request reviews; its comment
           # footer records the reviewed commit. Parse that instead of querying
-          # latestReviews, which always read "no review yet".
-          qodo_sha="$(jq -r '[.[][] | select((.user.login // "") as $u | ["qodo-code-review[bot]","qodo-code-review"] | index($u) != null) | (.body // "") | match("github\\.com/[^/]+/[^/]+/commit/(?<sha>[0-9a-f]{40})"; "g") | .captures[0].string] | last // empty' <<<"$comments_json")"
+          # latestReviews, which always read "no review yet". Only its review
+          # comment counts (not acks or billing notices), and only links to
+          # this repository, matching tools/pr_merge_gate.py.
+          qodo_sha="$(jq -r --arg owner "$OWNER" --arg repo "$REPO" '
+            [ .[][] | select((.user.login // "") as $u | ["qodo-code-review[bot]","qodo-code-review"] | index($u) != null) | select((.body // "") | test("Code Review by Qodo"; "i")) | (.body // "") ] as $bodies
+            | ( [ $bodies[] | split("\n")[] | select(test("review updated until commit"; "i")) | match("[0-9a-f]{40}"; "g") | .string ] | last )
+              // ( [ $bodies[] | match("github\\.com/" + $owner + "/" + $repo + "/commit/(?<sha>[0-9a-f]{40})"; "gi") | .captures[0].string ] | last )
+              // empty
+          ' <<<"$comments_json")"
           if [ -n "$qodo_sha" ]; then
             qodo_at="issue comment"
           else
