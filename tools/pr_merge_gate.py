@@ -64,7 +64,9 @@ QODO_COMMIT_RE = re.compile(r"github\.com/[^/\s]+/[^/\s]+/commit/([0-9a-f]{40})"
 QODO_REVIEW_MARKER_RE = re.compile(r"code review by qodo", re.IGNORECASE)
 # A CodeRabbit success whose summary says skipped, no files, or rate-limited is
 # a no-op, not a verdict (docs/agent/bot-reviews.md "SHA check").
-CODERABBIT_NOOP_RE = re.compile(r"skip|no (?:reviewable )?files|rate.?limit", re.IGNORECASE)
+CODERABBIT_NOOP_RE = re.compile(
+    r"\breview (?:was )?skipped\b|no (?:reviewable )?files|rate.?limit", re.IGNORECASE
+)
 
 BOT_SECTION_RE = re.compile(r"^##\s+Bot review \(gate\).*?$", re.MULTILINE)
 NEXT_SECTION_RE = re.compile(r"^##\s+", re.MULTILINE)
@@ -170,6 +172,22 @@ def bot_section(body: str) -> tuple[list[str], list[str]] | None:
     return checked, unchecked
 
 
+def _run_key(entry: dict) -> tuple[int, str]:
+    """Creation order for one check run.
+
+    Order by creation, never completion: an older run that finishes late must
+    not supersede a newer run. GitHub ids increase with creation and exist
+    even when started_at is null (queued runs), so id is the primary key; the
+    start stamp breaks ties for id-less entries.
+    """
+    stamp = entry.get("started_at") or entry.get("created_at") or ""
+    try:
+        run_id = int(entry.get("id") or 0)
+    except (TypeError, ValueError):
+        run_id = 0
+    return (run_id, str(stamp))
+
+
 def _coderabbit_noop(entry: dict) -> bool:
     """True when a CodeRabbit run's own summary says it reviewed nothing."""
     output = entry.get("output")
@@ -188,13 +206,13 @@ def _coderabbit_success(entry: dict) -> bool:
     )
 
 
-def _coderabbit_problems(check_runs: list[dict], key) -> list[str]:
-    """CodeRabbit failures per check name, cleared only by a later success.
+def _coderabbit_problems(check_runs: list[dict]) -> list[str]:
+    """CodeRabbit failures and hidden pending runs, per check name.
 
     A skipped, neutral, or no-op run is not a verdict and never clears an
-    earlier failure of the same check; a later non-no-op success does. Each
-    check name is tracked separately: a pre-merge success is not evidence
-    that the review check passed.
+    earlier failure or an unfinished run of the same check; a later non-no-op
+    success does. Each check name is tracked separately: a pre-merge success
+    is not evidence that the review check passed.
     """
     groups: dict[str, list[dict]] = {}
     for entry in check_runs or []:
@@ -202,24 +220,41 @@ def _coderabbit_problems(check_runs: list[dict], key) -> list[str]:
             groups.setdefault(_name(entry), []).append(entry)
     problems: list[str] = []
     for name, runs in sorted(groups.items()):
-        ordered = sorted(runs, key=key)
+        ordered = sorted(runs, key=_run_key)
 
         def last(predicate, ordered=ordered) -> dict | None:
             return next((entry for entry in reversed(ordered) if predicate(entry)), None)
 
         success = last(_coderabbit_success)
         failure = last(lambda e: _conclusion(e) in FAILING or _conclusion(e) in STALE)
-        if failure is not None and (success is None or key(failure) > key(success)):
+        if failure is not None and (success is None or _run_key(failure) > _run_key(success)):
             problems.append(f"check failed: {name} ({_conclusion(failure)})")
+        unfinished = last(lambda e: _status(e) in UNFINISHED or _conclusion(e) in UNFINISHED)
+        if unfinished is not None and unfinished is not ordered[-1]:
+            # A later non-conclusive run must not hide a still-unfinished one.
+            conclusive = last(
+                lambda e: _conclusion(e) == "SUCCESS"
+                or _conclusion(e) in FAILING
+                or _conclusion(e) in STALE
+            )
+            if conclusive is None or _run_key(unfinished) > _run_key(conclusive):
+                problems.append(
+                    f"check not finished: {name} "
+                    f"({_status(unfinished) or _conclusion(unfinished)})"
+                )
     return problems
 
 
 def _coderabbit_verdict_present(check_runs: list[dict]) -> bool:
-    """True when a CodeRabbit run on this head concluded a real clean review."""
-    return any(
-        _app(entry) == CODERABBIT_APP and _coderabbit_success(entry)
+    """True when the newest CodeRabbit run on this head is a real clean review."""
+    runs = [
+        entry
         for entry in check_runs or []
-    )
+        if _app(entry) == CODERABBIT_APP and not entry.get("_synthetic")
+    ]
+    if not runs:
+        return False
+    return _coderabbit_success(max(runs, key=_run_key))
 
 
 def evaluate(
@@ -248,18 +283,6 @@ def evaluate(
         # before its CI runs).
         problems.append("no check runs on this head; CI has not reported")
 
-    def _latest_key(entry: dict) -> tuple[int, str]:
-        # Order by creation, never completion: an older run that finishes late
-        # must not supersede a newer run. GitHub ids increase with creation
-        # and exist even when started_at is null (queued runs), so id is the
-        # primary key; the start stamp breaks ties for id-less entries.
-        stamp = entry.get("started_at") or entry.get("created_at") or ""
-        try:
-            run_id = int(entry.get("id") or 0)
-        except (TypeError, ValueError):
-            run_id = 0
-        return (run_id, str(stamp))
-
     latest: dict[tuple[str, str], dict] = {}
     synthetic: list[dict] = []
     for entry in check_runs or []:
@@ -271,7 +294,7 @@ def evaluate(
             continue
         app = _app(entry)
         key = (_name(entry), app)
-        if key not in latest or _latest_key(entry) >= _latest_key(latest[key]):
+        if key not in latest or _run_key(entry) >= _run_key(latest[key]):
             latest[key] = entry
 
     for entry in [*latest.values(), *synthetic]:
@@ -310,7 +333,7 @@ def evaluate(
                     "a matching name is not a bot verdict"
                 )
 
-    problems.extend(_coderabbit_problems(check_runs, _latest_key))
+    problems.extend(_coderabbit_problems(check_runs))
 
     if head_sha is not None:
         if qodo_commit != head_sha and not qodo_no_review:
@@ -441,12 +464,29 @@ def _ledger_head(comments: list[dict]) -> str | None:
     return _select_ledger(comments)[0]
 
 
+def _outside_fenced_blocks(text: str) -> str:
+    """Drop fenced code blocks so an example cannot act as a directive."""
+    kept: list[str] = []
+    fence: str | None = None
+    for line in text.splitlines():
+        marker = re.match(r"^[ \t]*(`{3,}|~{3,})", line)
+        if fence is None and marker:
+            fence = marker.group(1)[0]
+            continue
+        if fence is not None:
+            if marker and marker.group(1)[0] == fence:
+                fence = None
+            continue
+        kept.append(line)
+    return "\n".join(kept)
+
+
 def _ledger_no_qodo(head: str, comments: list[dict]) -> bool:
     """True when the ledger's manual section records `Qodo: no review on <head>`.
 
-    The waiver must be a standalone line in the same ledger comment that names
-    this head. Free text anywhere in the section (a quotation, a triage row)
-    does not waive the Qodo coverage leg.
+    The waiver must be a standalone top-level line, outside code blocks, in the
+    same ledger comment that names this head. A quotation, an indented or
+    fenced example, or a triage row does not waive the Qodo coverage leg.
     """
     if not head:
         return False
@@ -454,10 +494,10 @@ def _ledger_no_qodo(head: str, comments: list[dict]) -> bool:
     if ledger_head != head:
         return False
     pattern = re.compile(
-        rf"^\s*[-*]?\s*Qodo:\s*no review on\s*`?{re.escape(head)}`?\s*$",
+        rf"^[-*]?[ \t]*Qodo:[ \t]*no review on[ \t]*`?{re.escape(head)}`?[ \t]*$",
         re.IGNORECASE | re.MULTILINE,
     )
-    return bool(pattern.search(manual))
+    return bool(pattern.search(_outside_fenced_blocks(manual)))
 
 
 def _ledger_applies(head_repo: str | None, repo: str) -> bool:
@@ -487,9 +527,14 @@ def _pr_association(entry: dict, pr: int) -> bool | None:
     is kept and never treated as a clean verdict.
     """
     links = entry.get("pull_requests")
-    if not isinstance(links, list) or not links:
-        return None
-    return any(isinstance(link, dict) and link.get("number") == pr for link in links)
+    if isinstance(links, list) and links:
+        return any(isinstance(link, dict) and link.get("number") == pr for link in links)
+    # Empty metadata (fork branches): the run's own details link can still name
+    # the PR. Only a positive match counts; no link stays unknown.
+    match = re.search(r"/pulls?/(\d+)(?:[/?]|$)", str(entry.get("details_url") or ""))
+    if match:
+        return int(match.group(1)) == pr
+    return None
 
 
 def fetch(

@@ -193,12 +193,41 @@ def test_pr_association_distinguishes_mismatch_from_unknown():
     assert gate._pr_association({"pull_requests": []}, 380) is None
 
 
+def test_pr_association_falls_back_to_details_link():
+    run_ = {"pull_requests": [], "details_url": "https://app.coderabbit.ai/change-stack/o/r/pull/380"}
+    assert gate._pr_association(run_, 380) is True
+    assert gate._pr_association(run_, 379) is False
+    assert gate._pr_association({"pull_requests": []}, 380) is None
+
+
 def test_ambiguous_coderabbit_success_does_not_clear_failure():
     bad = run("CodeRabbit", "failure") | {"id": 1}
     ambiguous = run("CodeRabbit", "success") | {"id": 2, "_pr_ambiguous": True}
     problems = gate.evaluate([bad, ambiguous], BODY_CLEAN)
     assert any("check failed: CodeRabbit" in p for p in problems)
     assert not gate._coderabbit_verdict_present([ambiguous])
+
+
+def test_skipped_retry_does_not_hide_pending_run():
+    pending = run("CodeRabbit", "", status="in_progress") | {"id": 1}
+    skipped = run("CodeRabbit", "skipped") | {"id": 2}
+    problems = gate.evaluate([pending, skipped], BODY_CLEAN)
+    assert any("check not finished: CodeRabbit" in p for p in problems)
+
+
+def test_noop_regex_ignores_skipped_file_mentions():
+    assert gate._coderabbit_noop({"output": {"title": "Review skipped"}})
+    assert gate._coderabbit_noop({"output": {"summary": "Result: Skipped - rate limit"}})
+    assert not gate._coderabbit_noop(
+        {"output": {"summary": "Reviewed 10 files; 2 skipped as generated"}}
+    )
+
+
+def test_verdict_present_uses_the_newest_run():
+    success = run("CodeRabbit", "success") | {"id": 1}
+    skipped = run("CodeRabbit", "skipped") | {"id": 2}
+    assert gate._coderabbit_verdict_present([success])
+    assert not gate._coderabbit_verdict_present([success, skipped])
 
 
 def test_empty_check_runs_block_a_known_head():
@@ -306,6 +335,9 @@ def test_ledger_waiver_must_be_a_standalone_line():
     for manual in (
         f"- triage row: an earlier note said Qodo: no review on {head}\n",
         f"> Qodo: no review on {head}\n",
+        f"    - Qodo: no review on {head}\n",
+        f"```\n- Qodo: no review on {head}\n```\n",
+        f"- Qodo: no review on\n  {head}\n",
     ):
         assert not gate._ledger_no_qodo(head, [_ledger_comment(_ledger_body(head, manual))])
     assert gate._ledger_no_qodo(head, [_ledger_comment(_ledger_body(head, f"- Qodo: no review on {head}\n"))])

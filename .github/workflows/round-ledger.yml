@@ -78,9 +78,21 @@ jobs:
           else
             HEAD="$(gh pr view "$PR" --json headRefOid --jq .headRefOid)" || { echo "::error::gh pr view failed"; exit 1; }
           fi
+          # Check rollups below come from the live PR. If a newer head landed
+          # while this CI run finished, publishing would pair an old SHA with
+          # new checks; the newer head's own CI refresh will replace it.
+          live_head="$(gh pr view "$PR" --json headRefOid --jq .headRefOid)" || { echo "::error::gh pr view failed"; exit 1; }
+          if [ "$HEAD" != "$live_head" ]; then
+            echo "::notice::CI finished for $HEAD but the PR head is $live_head; skipping this stale refresh"
+            exit 0
+          fi
           # Same-repo PRs only, enforced in-script too: workflow_dispatch carries
           # no pull_request payload, so the job-level guard cannot see forks.
-          head_repo="$(gh api "repos/$OWNER/$REPO/pulls/$PR" --jq .head.repo.full_name 2>/dev/null || true)"
+          if ! head_repo="$(gh api "repos/$OWNER/$REPO/pulls/$PR" --jq .head.repo.full_name 2>"$work/head.err")"; then
+            cat "$work/head.err" >&2
+            echo "::error::could not read the head repository for PR #$PR"
+            exit 1
+          fi
           if [ "$head_repo" != "$GH_REPO" ]; then
             echo "::notice::PR #$PR does not come from $GH_REPO (head repo: ${head_repo:-none/deleted fork}); the ledger is not published for forks"
             exit 0

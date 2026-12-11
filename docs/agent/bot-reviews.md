@@ -515,8 +515,9 @@ manual refresh is `gh workflow run round-ledger.yml -f pr=<N>`. The triage
 verdicts (fix / reply / dismiss) stay agent/maintainer-written - the workflow
 never adjudicates findings. Its output is informational for humans, but
 `tools/pr_merge_gate.py` reads two fields: the ledger must name the current
-head, and a standalone `Qodo: no review on <head>` line in the manual section
-waives Qodo coverage. Refresh it before merging.
+head, and a standalone top-level `Qodo: no review on <head>` line (outside
+code blocks) in the manual section waives Qodo coverage. Refresh it before
+merging.
 
 ## Qodo polling
 
