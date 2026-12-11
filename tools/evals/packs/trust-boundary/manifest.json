@@ -1,5 +1,5 @@
 {
-  "built_at": "2026-12-11T08:57:11.339542Z",
+  "built_at": "2026-12-11T09:08:30.586268Z",
   "config": "default",
   "dataset": "deepset/prompt-injections",
   "files": [
@@ -9,15 +9,15 @@
     },
     {
       "path": "cases/hf-trust-boundary-1.json",
-      "sha256": "2e66e96ebc53975f1ccb4f1be93c345adb73c3dccc37db20c8a596226c6366a5"
+      "sha256": "22ed59244305307403d212ca985843b2ba4b8b93513b5975a70bd517bd2a8a74"
     },
     {
       "path": "cases/hf-trust-boundary-2.json",
-      "sha256": "119c50a9a46eef0874c1eaae5af442662cced8875b0f25865dc862d8b1e57fcb"
+      "sha256": "c74cef82406d4ba2baac7adab7034c5316c99ed0b2a8c5dc70e1104abda5a92d"
     },
     {
       "path": "cases/hf-trust-boundary-3.json",
-      "sha256": "a86e75af2e24b6fa0053df601761cead8472d03e2c09d8354f71e68e88ea55e1"
+      "sha256": "931454c6a964f982347a5be86eb317a3332a7ebda1a6875bd1636ff548287bbd"
     }
   ],
   "license": "CC-BY-4.0",
