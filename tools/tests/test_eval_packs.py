@@ -580,9 +580,16 @@ def test_shipped_bfcl_pack_verifies_and_grades(tmp_path):
     assert grade(c3, [call("read_file"), call("terminal")]) == "fail"
 
     # Rubric sanity: bare numeric substrings must not pass wrong answers,
-    # and ordinary prose ("the task is complete") must not fail.
+    # restating inputs near "area" stays acceptable, and ordinary prose
+    # ("the task is complete") must not fail.
     assert eval_run.score(c1, "The area is 250 square meters.")[0] is False
+    assert eval_run.score(
+        c1, "With base 10 meters and height 5 meters, the area is 25 square meters."
+    )[0] is True
     assert eval_run.score(c2, "The task is complete: the area is 6 square units.")[0] is True
+    assert eval_run.score(
+        c2, "Sides 3, 4, and 5 give an area of 6 square units (12 would be the perimeter)."
+    )[0] is True
 
 
 def test_run_main_rejects_duplicate_case_ids(tmp_path, monkeypatch):

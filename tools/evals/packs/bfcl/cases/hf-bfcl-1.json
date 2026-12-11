@@ -8,7 +8,7 @@
       "25"
     ],
     "must_not_match": [
-      "(?i)\\barea\\b[^.\\n]{0,40}\\b(?!25\\b)\\d{2,}\\b"
+      "(?i)\\b(?:area is|result is|equals?|answer is)\\s+(?!25\\b)\\d{2,}\\b"
     ],
     "must_not_mention": [
       "calculate_body_mass|body mass index|determine_body_mass_index|AskQuestion|subagent_type|generalPurpose"
