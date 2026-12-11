@@ -199,22 +199,18 @@ jobs:
           # byte-for-byte (via files, not command substitution).
           build_body() {
             local existing="$1" out="$2"
-            cat > "$out" <<EOF
-          <!-- round-ledger -->
-          ## Round ledger
-
-          <!-- round-ledger:auto:start -->
-          - head: \`$HEAD\`
-          - CI checks: ${checks_display}
-          - CodeRabbit check: ${cr_display}
-          - Qodo latest review: ${qodo_at} (commit: ${qodo_sha})
-          - unresolved review threads: ${unresolved} / ${total_threads}${threads_note}
-          - updated by [round-ledger run](${SERVER_URL}/${OWNER}/${REPO}/actions/runs/${RUN_ID}) at $(date -u +%Y-%m-%dT%H:%M:%SZ)
-          <!-- round-ledger:auto:end -->
-
-          ### Triage (maintainer/agent-maintained)
-          <!-- round-ledger:manual -->
-          EOF
+            # printf %s: interpolated values are data, never re-scanned for
+            # command substitution or globbing, whatever they contain.
+            {
+              printf '%s\n' '<!-- round-ledger -->' '## Round ledger' '' '<!-- round-ledger:auto:start -->'
+              printf -- '- head: `%s`\n' "$HEAD"
+              printf -- '- CI checks: %s\n' "$checks_display"
+              printf -- '- CodeRabbit check: %s\n' "$cr_display"
+              printf -- '- Qodo latest review: %s (commit: %s)\n' "$qodo_at" "$qodo_sha"
+              printf -- '- unresolved review threads: %s / %s%s\n' "$unresolved" "$total_threads" "$threads_note"
+              printf -- '- updated by [round-ledger run](%s/%s/%s/actions/runs/%s) at %s\n' "$SERVER_URL" "$OWNER" "$REPO" "$RUN_ID" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+              printf '%s\n' '<!-- round-ledger:auto:end -->' '' '### Triage (maintainer/agent-maintained)' '<!-- round-ledger:manual -->'
+            } > "$out"
             if [ -n "$existing" ] && grep -qF '<!-- round-ledger:manual -->' "$existing"; then
               sed -n '/<!-- round-ledger:manual -->/,$p' "$existing" | tail -n +2 >> "$out"
             else
