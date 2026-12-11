@@ -73,7 +73,7 @@ QODO_UPDATED_UNTIL_RE = re.compile(r"review updated until commit", re.IGNORECASE
 # a no-op, not a verdict (docs/agent/bot-reviews.md "SHA check").
 CODERABBIT_NOOP_RE = re.compile(
     r"\breview (?:was )?skipped\b|\breview failed\b|\bpublication error\b"
-    r"|no (?:reviewable )?files|rate.?limit",
+    r"|\bsummary could not be published\b|no (?:reviewable )?files|rate.?limit",
     re.IGNORECASE,
 )
 
@@ -81,7 +81,7 @@ BOT_SECTION_RE = re.compile(r"^##\s+Bot review \(gate\).*?$", re.MULTILINE | re.
 NEXT_SECTION_RE = re.compile(r"^##\s+", re.MULTILINE)
 UNCHECKED_RE = re.compile(r"^\s*[-*]\s*\[ \]\s*(.+?)\s*$", re.MULTILINE)
 CHECKED_RE = re.compile(r"^\s*[-*]\s*\[[xX]\]\s*(.+?)\s*$", re.MULTILINE)
-BOX_NEGATION_RE = re.compile(r"\b(?:not|never|no)\b", re.IGNORECASE)
+BOX_NEGATION_RE = re.compile(r"\b(?:not|never)\b", re.IGNORECASE)
 
 # Every attestation the template asks for, keyed by a distinctive fragment.
 # Deleting a box must fail the gate, so presence is checked separately from
@@ -150,15 +150,14 @@ def _reviewed_head_of(body: str, repo: str | None = None) -> str | None:
     if not QODO_REVIEW_MARKER_RE.search(body or ""):
         return None
     # Prefer the explicit reviewed-head line: an edited Qodo comment keeps
-    # resolving-commit links from earlier rounds after it.
+    # resolving-commit links from earlier rounds after it. A line that merely
+    # quotes the phrase without a link is prose, not the header.
     until_line: str | None = None
     for line in (body or "").splitlines():
-        if QODO_UPDATED_UNTIL_RE.search(line):
+        if QODO_UPDATED_UNTIL_RE.search(line) and _commit_links(line):
             until_line = line
     if until_line is not None:
         links = _commit_links(until_line)
-        if not links:
-            return None
         return links[-1][2] if _owned(links[-1], repo) else None
     links = _commit_links(body or "")
     if not links:
@@ -187,12 +186,15 @@ def _latest_qodo_commit(comments: list[dict], repo: str | None = None) -> str | 
 def bot_section(body: str) -> tuple[list[str], list[str]] | None:
     """(checked, unchecked) labels in the bot-review section, or None when absent.
 
-    Every matching heading is considered and the last one carrying boxes wins:
-    a quoted or empty earlier heading must not hide a complete attestation.
+    HTML comments and fenced code are stripped first, so a hidden example can
+    neither supply nor hide an attestation. Every matching heading is
+    considered and the last one carrying boxes wins: an empty earlier heading
+    must not hide a complete attestation.
     """
+    visible = _outside_fenced_blocks(re.sub(r"<!--.*?-->", "", body or "", flags=re.DOTALL))
     found: tuple[list[str], list[str]] | None = None
-    for match in BOT_SECTION_RE.finditer(body or ""):
-        rest = (body or "")[match.end():]
+    for match in BOT_SECTION_RE.finditer(visible):
+        rest = visible[match.end():]
         end = NEXT_SECTION_RE.search(rest)
         section = rest[: end.start()] if end else rest
         checked = CHECKED_RE.findall(section)
@@ -203,13 +205,13 @@ def bot_section(body: str) -> tuple[list[str], list[str]] | None:
 
 
 def _box_satisfies(box: str, needle: str) -> bool:
-    """True when a checked attestation carries the needle without a negation.
+    """True when a checked attestation carries the needle without a denial.
 
-    Parentheticals are stripped first: the template's own "(owner-optional;
-    automatic approval needs no attestation)" is not a negation of the box.
+    Only `not` and `never` read as denials. `no` does not: "findings triaged:
+    no open findings" is an affirmative outcome note, and the template's own
+    "(needs no attestation)" must not reject its box.
     """
-    plain = re.sub(r"\([^)]*\)", "", box)
-    if BOX_NEGATION_RE.search(plain):
+    if BOX_NEGATION_RE.search(box):
         return False
     return needle in box.casefold()
 

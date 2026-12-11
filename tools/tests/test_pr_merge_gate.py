@@ -226,9 +226,20 @@ def test_noop_regex_ignores_skipped_file_mentions():
     assert gate._coderabbit_noop({"output": {"title": "Review skipped"}})
     assert gate._coderabbit_noop({"output": {"summary": "Result: Skipped - rate limit"}})
     assert gate._coderabbit_noop({"output": {"title": "Review failed"}})
+    assert gate._coderabbit_noop({"output": {"title": "Summary could not be published"}})
     assert not gate._coderabbit_noop(
         {"output": {"summary": "Reviewed 10 files; 2 skipped as generated"}}
     )
+
+
+def test_quoted_header_phrase_does_not_hide_the_real_header():
+    a = "a" * 40
+    body = (
+        "<h3>Code Review by Qodo</h3>\n"
+        f'Review updated until commit <a href="https://github.com/o/r/commit/{a}">{a[:7]}</a>\n'
+        "Earlier finding quoted: Review updated until commit\n"
+    )
+    assert gate._reviewed_head_of(body) == a
 
 
 def test_plain_qodo_login_is_not_trusted():
@@ -281,6 +292,27 @@ def test_negated_attestation_box_does_not_satisfy():
         "all Bot 1 + Bot 2 threads resolved",
     ):
         assert any(f"attestation missing: {label}" in p for p in problems), label
+    # `no` is an outcome note, not a denial.
+    affirmative = body.replace(
+        "- [x] Qodo [bot] findings triaged NOT done, pending",
+        "- [x] Qodo [bot] findings triaged: no open findings",
+    )
+    problems = gate.evaluate([CR_CLEAN], affirmative)
+    assert not any("Qodo findings triaged" in p for p in problems)
+
+
+def test_hidden_checked_example_cannot_replace_visible_boxes():
+    body = (
+        "## Bot review (gate)\n"
+        "- [ ] Qodo [bot] findings triaged (fixed or answered with evidence) on this head\n"
+        "- [x] CodeRabbit feedback triaged when a review ran (owner-optional)\n"
+        "- [x] All Bot 1 + Bot 2 review threads resolved\n"
+        "- [x] Round ledger comment updated\n"
+        "\n```\n## Bot review (gate)\n- [x] Qodo [bot] findings triaged\n```\n"
+        "<!--\n## Bot review (gate)\n- [x] Qodo [bot] findings triaged\n-->\n"
+    )
+    problems = gate.evaluate([CR_CLEAN], body)
+    assert any("bot-review box unchecked" in p and "Qodo" in p for p in problems)
 
 
 def test_verdict_present_uses_the_newest_run():

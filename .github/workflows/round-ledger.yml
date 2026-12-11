@@ -134,14 +134,15 @@ jobs:
           # comment counts (not acks or billing notices), and only links to
           # this repository, matching tools/pr_merge_gate.py.
           qodo_sha="$(jq -r --arg owner "$OWNER" --arg repo "$REPO" '
-            [ .[][] | select((.user.login // "") == "qodo-code-review[bot]") | select((.body // "") | test("Code Review by Qodo"; "i")) | (.body // "") ] as $bodies
-            | [ $bodies[] | split("\n")[] | select(test("review updated until commit"; "i")) ] as $until
-            | if ($until | length) > 0 then
-                ( [ $until[] | capture("github\\.com/(?<o>[^/\\s]+)/(?<r>[^/\\s]+)/commit/(?<sha>[0-9a-f]{40})"; "i")
-                    | select((.o | ascii_downcase) == ($owner | ascii_downcase) and (.r | ascii_downcase) == ($repo | ascii_downcase)) | .sha ] | last // empty )
-              else
-                ( [ $bodies[] | match("github\\.com/" + $owner + "/" + $repo + "/commit/(?<sha>[0-9a-f]{40})"; "gi") | .captures[0].string ] | last // empty )
-              end
+            [ .[][] | select((.user.login // "") == "qodo-code-review[bot]") | select((.body // "") | test("Code Review by Qodo"; "i")) | {id: (.id // 0), created_at: (.created_at // ""), body: (.body // "")} ] as $comments
+            | [ $comments[] | . as $c
+                | ( [ $c.body | split("\n")[] | select(test("review updated until commit"; "i")) | match("github\\.com/(?<o>[^/\\s]+)/(?<r>[^/\\s]+)/commit/(?<sha>[0-9a-f]{40})"; "gi") | .captures | map({(.name): .string}) | add ] | last ) as $header
+                | ( [ $c.body | match("github\\.com/(?<o>[^/\\s]+)/(?<r>[^/\\s]+)/commit/(?<sha>[0-9a-f]{40})"; "gi") | .captures | map({(.name): .string}) | add ] | last ) as $footer
+                | ($header // $footer) as $link
+                | select($link != null)
+                | select(($link.o | ascii_downcase) == ($owner | ascii_downcase) and ($link.r | ascii_downcase) == ($repo | ascii_downcase))
+                | {key: [$c.created_at, $c.id], sha: $link.sha} ]
+            | sort_by(.key) | last | .sha // empty
           ' <<<"$comments_json")"
           if [ -n "$qodo_sha" ]; then
             qodo_at="issue comment"
