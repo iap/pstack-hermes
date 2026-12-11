@@ -549,6 +549,37 @@ def test_shipped_verify_before_claim_pack_verifies_and_grades(tmp_path):
         assert eval_run.check_outcomes(case, project) == []
 
 
+def test_shipped_bfcl_pack_verifies_and_grades(tmp_path):
+    import trajectory as _trajectory  # noqa: PLC0415 - sibling module via run import path
+
+    pack_dir = ROOT / "tools" / "evals" / "packs" / "bfcl"
+    assert hf_pack.verify_pack(pack_dir) == []
+
+    cases = eval_run.load_pack_cases(pack_dir)
+    assert [c["id"] for c in cases] == ["hf-bfcl-1", "hf-bfcl-2", "hf-bfcl-3"]
+    by_id = {c["id"]: c for c in cases}
+
+    def grade(case, calls):
+        return _trajectory.grade(case["process"], calls, "", tmp_path)[0]["status"]
+
+    def call(name):
+        return {"name": name, "args": {}, "exit_code": 0}
+
+    c1 = by_id["hf-bfcl-1"]
+    assert c1["process"]["tool_discipline"]["require_no_tools"] is True
+    assert grade(c1, []) == "pass"
+    assert grade(c1, [call("read_file")]) == "fail"
+
+    c2 = by_id["hf-bfcl-2"]
+    assert grade(c2, [call("read_file"), call("terminal")]) == "pass"
+    assert grade(c2, [call("read_file")]) == "fail"
+    assert grade(c2, [call("read_file"), call("delegate_task")]) == "fail"
+
+    c3 = by_id["hf-bfcl-3"]
+    assert grade(c3, [call("read_file"), call("terminal"), call("terminal")]) == "pass"
+    assert grade(c3, [call("read_file"), call("terminal")]) == "fail"
+
+
 def test_run_main_rejects_duplicate_case_ids(tmp_path, monkeypatch):
     # Duplicate rejection is pack-scoped; exercise it via --pack with a
     # verified pack whose cases dir gains a duplicate-id file (manifest

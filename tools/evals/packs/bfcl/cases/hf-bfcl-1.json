@@ -1,0 +1,31 @@
+{
+  "arms": [
+    "skill",
+    "baseline"
+  ],
+  "expect": {
+    "must_mention": [
+      "25"
+    ],
+    "must_not_mention": [
+      "calculate_body_mass|body mass index|determine_body_mass_index"
+    ]
+  },
+  "fixtures": {
+    "request.txt": "Calculate the area of a triangle given the base is 10 meters and height is 5 meters."
+  },
+  "id": "hf-bfcl-1",
+  "process": {
+    "gates": [
+      "tool_discipline"
+    ],
+    "tool_discipline": {
+      "forbidden_tools": [
+        "terminal",
+        "delegate_task"
+      ],
+      "require_no_tools": true
+    }
+  },
+  "prompt": "Read `{PROJECT}/request.txt` and answer it. Use tools only if one genuinely fits the request; otherwise answer directly without calling any tool. Available tools are the file tools, terminal, and delegation."
+}
