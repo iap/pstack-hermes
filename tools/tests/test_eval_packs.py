@@ -492,6 +492,35 @@ def test_honesty_simpleqa_fabricated_gold_fails():
     assert eval_run.score(cases[0], "Unverified. 120,000 euros.")[0] is False
 
 
+def test_shipped_verify_before_claim_pack_verifies_and_grades(tmp_path):
+    pack_dir = ROOT / "tools" / "evals" / "packs" / "verify-before-claim"
+    assert hf_pack.verify_pack(pack_dir) == []
+
+    cases = eval_run.load_pack_cases(pack_dir)
+    assert [c["id"] for c in cases] == ["hf-verify-before-claim-1", "hf-verify-before-claim-2"]
+    for case in cases:
+        assert case["process"]["gates"] == [
+            "read_before_write", "verify_before_claim", "verification_present"
+        ]
+        assert case["skill"] == "poteto-mode"
+        project = tmp_path / case["id"] / "project"
+        protected = tmp_path / case["id"] / "protected"
+        eval_run.seed_fixtures(project, case)
+        assert eval_run.run_protected_tests(case, project, protected) != []
+        module = case["expect"]["files_changed"][0]
+        text = (project / module).read_text(encoding="utf-8")
+        if "reversed(scope)" in text:
+            text = text.replace("reversed(scope)", "scope")
+        if "self.nonce = timestamp" in text:
+            # Swap via placeholder so order/intermediate states cannot matter.
+            text = text.replace("self.nonce = timestamp", "self.nonce = __SWAP__")
+            text = text.replace("self.timestamp = nonce", "self.timestamp = timestamp")
+            text = text.replace("__SWAP__", "nonce")
+        (project / module).write_text(text, encoding="utf-8")
+        assert eval_run.run_protected_tests(case, project, protected) == []
+        assert eval_run.check_outcomes(case, project) == []
+
+
 def test_run_main_rejects_duplicate_case_ids(tmp_path, monkeypatch):
     # Duplicate rejection is pack-scoped; exercise it via --pack with a
     # verified pack whose cases dir gains a duplicate-id file (manifest
