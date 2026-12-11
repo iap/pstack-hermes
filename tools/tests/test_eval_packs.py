@@ -187,6 +187,16 @@ def test_validate_case_rejects_malformed_tool_discipline():
         "tool_discipline": {"required_tools": ["read_file"], "forbidden_tools": ["READ_FILE"]},
     }}
     assert eval_run.validate_case(overlap) is not None
+    # Spec without its gate (or gate without spec) is dead configuration.
+    assert eval_run.validate_case({
+        **base,
+        "process": {"gates": [], "tool_discipline": {"required_tools": ["read_file"]}},
+    }) is not None
+    unpassable = {**base, "process": {
+        "gates": ["tool_discipline"],
+        "tool_discipline": {"min_total_calls": 2, "allow_others": False},
+    }}
+    assert eval_run.validate_case(unpassable) is not None
 
 
 def test_validate_case_rejects_fixture_escapes_and_unknown_arms():

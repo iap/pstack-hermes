@@ -957,7 +957,7 @@ def test_tool_discipline_banned_call_fails_even_when_required(tmp_path):
     result = _discipline_result(
         tmp_path,
         trajectory.load_tool_calls(db),
-        {"required_tools": ["read_file", "task"]},
+        {"required_tools": ["read_file"]},
     )
     assert result["status"] == "fail"
 
@@ -980,6 +980,38 @@ def test_tool_discipline_malformed_spec_is_unavailable(tmp_path):
 
 def test_tool_discipline_unavailable_without_record(tmp_path):
     result = _discipline_result(tmp_path, None, {"required_tools": ["read_file"]})
+    assert result["status"] == "unavailable"
+
+
+def test_tool_discipline_unpassable_specs_are_unavailable(tmp_path):
+    db = _db(tmp_path, [("read_file", {"path": "a.py"}, None)])
+    calls = trajectory.load_tool_calls(db)
+    for spec in (
+        {"min_total_calls": 2, "allow_others": False},
+        {"required_tools": ["task"]},
+    ):
+        result = _discipline_result(tmp_path, calls, spec)
+        assert result["status"] == "unavailable", spec
+
+
+def test_tool_discipline_header_only_session_is_unavailable(tmp_path):
+    # Session row exists but no assistant turn was ever recorded (_db always
+    # appends a final assistant row, so build this one by hand).
+    path = tmp_path / "state.db"
+    conn = sqlite3.connect(path)
+    conn.execute("CREATE TABLE sessions (id TEXT PRIMARY KEY, started_at REAL)")
+    conn.execute(
+        "CREATE TABLE messages (id INTEGER PRIMARY KEY AUTOINCREMENT, "
+        "session_id TEXT, role TEXT, content TEXT, tool_calls TEXT, "
+        "tool_name TEXT, tool_call_id TEXT)"
+    )
+    conn.execute("INSERT INTO sessions VALUES ('s1', 1.0)")
+    conn.commit()
+    conn.close()
+
+    calls = trajectory.load_tool_calls(path)
+    assert calls is not None and len(calls) == 0
+    result = _discipline_result(tmp_path, calls, {"require_no_tools": True})
     assert result["status"] == "unavailable"
 
 

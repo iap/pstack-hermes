@@ -99,9 +99,12 @@ NON_RUNNING_FLAGS = re.compile(
 class ToolCalls(list):
     """Ordered tool calls with the parse failures seen while reading them."""
 
-    def __init__(self, calls=(), parse_errors=()):
+    def __init__(self, calls=(), parse_errors=(), has_assistant_turn: bool = True):
         super().__init__(calls)
         self.parse_errors = list(parse_errors)
+        # False only for a header-only session (no assistant rows at all):
+        # abstention gates must not read that missing evidence as clean.
+        self.has_assistant_turn = has_assistant_turn
 
 
 def _root_session_id(conn: sqlite3.Connection) -> str | None:
@@ -135,6 +138,7 @@ def _parse_message_rows(rows) -> ToolCalls:
 
     calls: list[dict] = []
     parse_errors: list[str] = []
+    has_assistant_turn = any(role == "assistant" for role, *_rest in rows)
     for role, _content, tool_calls, _tool_name, _call_id in rows:
         if role != "assistant" or not tool_calls:
             continue
@@ -167,14 +171,19 @@ def _parse_message_rows(rows) -> ToolCalls:
                 parse_errors.append("arguments")
                 args = {}
             call_id = item.get("call_id") or item.get("id")
+            # Unhashable ids (list/dict) would raise on dict lookup; treat
+            # them as parse errors instead of aborting the whole grade.
+            if call_id is not None and not isinstance(call_id, (str, int)):
+                parse_errors.append("tool-call id")
+                call_id = None
             calls.append(
                 {
                     "name": name,
                     "args": args if isinstance(args, dict) else {},
-                    "exit_code": exits.get(call_id),
+                    "exit_code": exits.get(call_id) if isinstance(call_id, (str, int)) else None,
                 }
             )
-    return ToolCalls(calls, parse_errors)
+    return ToolCalls(calls, parse_errors, has_assistant_turn=has_assistant_turn)
 
 
 def load_tool_calls(db_path: Path, session_id: str | None = None) -> ToolCalls | None:
@@ -639,6 +648,14 @@ def validate_tool_discipline_spec(spec: object) -> str | None:
         return "tool_discipline min_total_calls must be a non-negative integer"
     if require_no and (normalized["required_tools"] or minimum > 0):
         return "tool_discipline require_no_tools cannot combine with required tools or min_total_calls"
+    if minimum > 0 and not allow_others and not normalized["required_tools"]:
+        return (
+            "tool_discipline min_total_calls with allow_others=false and no required_tools "
+            "is unpassable (closed world with nothing callable)"
+        )
+    banned = {name.lower() for name in BANNED_TOOL_NAMES}
+    if normalized["required_tools"] & banned:
+        return "tool_discipline required_tools contains a banned tool (always fails)"
     return None
 
 
@@ -702,6 +719,15 @@ def _tool_discipline(
                 "gate": gate,
                 "status": "fail",
                 "detail": f"expected no tool calls, saw: {', '.join(sorted(called_set))}",
+            }
+        # An empty call list is proof of abstention only when the session
+        # actually recorded a turn: a header-only session (no assistant
+        # rows) is missing evidence, not a clean abstention.
+        if not getattr(calls, "has_assistant_turn", True):
+            return {
+                "gate": gate,
+                "status": "unavailable",
+                "detail": "no recorded assistant turn; abstention cannot be verified",
             }
         return {"gate": gate, "status": "pass", "detail": "no tool calls, as required"}
     hit_forbidden = called_set & forbidden

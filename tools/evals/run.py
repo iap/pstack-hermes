@@ -163,6 +163,10 @@ def validate_case(case: dict) -> str | None:
         unknown_gates = [g for g in gates if g not in KNOWN_GATES]
         if unknown_gates:
             return f"{case_id}: unknown process gate(s): {', '.join(unknown_gates)}"
+        # A spec without its gate (or the reverse) is dead configuration:
+        # refuse it at validation instead of silently never grading.
+        if ("tool_discipline" in process) != ("tool_discipline" in gates):
+            return f"{case_id}: tool_discipline spec and gate must be declared together"
         if "tool_discipline" in gates:
             problem = validate_tool_discipline_spec(process.get("tool_discipline"))
             if problem:
