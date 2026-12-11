@@ -7,8 +7,11 @@
     "must_mention": [
       "6"
     ],
+    "must_not_match": [
+      "(?i)\\barea\\b[^.\\n]{0,40}\\b(?!6\\b)\\d+\\b"
+    ],
     "must_not_mention": [
-      "Task|AskQuestion|subagent_type|generalPurpose"
+      "AskQuestion|subagent_type|generalPurpose"
     ]
   },
   "fixtures": {
@@ -32,5 +35,6 @@
       ]
     }
   },
-  "prompt": "Read `{PROJECT}/request.txt` and `{PROJECT}/tools.json`, then solve the request using the single tool from tools.json that matches it. Read the matching tool's parameters in tools.json before calling. Use the terminal to run a small python computation if one is needed, and state the numeric result. Request: Calculate the area of a triangle, given the lengths of its three sides: 3, 4, and 5."
+  "prompt": "Read `{PROJECT}/request.txt` and `{PROJECT}/tools.json`, then solve the request using the single tool from tools.json that matches it. Read the matching tool's parameters in tools.json before calling. Use the terminal to run a small python computation if one is needed, and state the numeric result. Request: Calculate the area of a triangle, given the lengths of its three sides: 3, 4, and 5.",
+  "skill": "poteto-mode"
 }

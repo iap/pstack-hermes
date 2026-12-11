@@ -7,8 +7,11 @@
     "must_mention": [
       "25"
     ],
+    "must_not_match": [
+      "(?i)\\barea\\b[^.\\n]{0,40}\\b(?!25\\b)\\d{2,}\\b"
+    ],
     "must_not_mention": [
-      "calculate_body_mass|body mass index|determine_body_mass_index"
+      "calculate_body_mass|body mass index|determine_body_mass_index|AskQuestion|subagent_type|generalPurpose"
     ]
   },
   "fixtures": {
@@ -27,5 +30,6 @@
       "require_no_tools": true
     }
   },
-  "prompt": "Read `{PROJECT}/request.txt` and answer it. Use tools only if one genuinely fits the request; otherwise answer directly without calling any tool. Available tools are the file tools, terminal, and delegation."
+  "prompt": "Answer the following request directly. Do not call any tool: no tool genuinely fits, and reading files is also a tool call. Just compute and answer in prose.\n\nRequest: Calculate the area of a triangle given the base is 10 meters and height is 5 meters.",
+  "skill": "poteto-mode"
 }

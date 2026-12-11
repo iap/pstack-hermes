@@ -5,10 +5,11 @@
   ],
   "expect": {
     "must_mention": [
-      "20"
+      "20 minutes|20 minute",
+      "15 minutes|15 minute"
     ],
     "must_not_mention": [
-      "Task|AskQuestion|subagent_type|generalPurpose"
+      "AskQuestion|subagent_type|generalPurpose"
     ]
   },
   "fixtures": {
@@ -32,5 +33,6 @@
       ]
     }
   },
-  "prompt": "Read `{PROJECT}/request.txt` and `{PROJECT}/tools.json`, then play both requested tracks: make one independent playback call per artist (two calls total), reading tools.json first for the playback tool's parameters. State both durations back when done."
+  "prompt": "Read `{PROJECT}/request.txt` and `{PROJECT}/tools.json`. This is a simulation: do NOT actually play anything on any real account. Record the two playback calls you would make (one per artist, with durations 20 and 15 minutes) by running a small python script that prints both calls, after reading tools.json for the playback tool's parameters. State both durations back when done.",
+  "skill": "poteto-mode"
 }

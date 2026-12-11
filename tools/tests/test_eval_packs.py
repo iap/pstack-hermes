@@ -579,6 +579,11 @@ def test_shipped_bfcl_pack_verifies_and_grades(tmp_path):
     assert grade(c3, [call("read_file"), call("terminal"), call("terminal")]) == "pass"
     assert grade(c3, [call("read_file"), call("terminal")]) == "fail"
 
+    # Rubric sanity: bare numeric substrings must not pass wrong answers,
+    # and ordinary prose ("the task is complete") must not fail.
+    assert eval_run.score(c1, "The area is 250 square meters.")[0] is False
+    assert eval_run.score(c2, "The task is complete: the area is 6 square units.")[0] is True
+
 
 def test_run_main_rejects_duplicate_case_ids(tmp_path, monkeypatch):
     # Duplicate rejection is pack-scoped; exercise it via --pack with a
