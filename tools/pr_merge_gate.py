@@ -69,8 +69,10 @@ QODO_REVIEW_MARKER_RE = re.compile(r"code review by qodo", re.IGNORECASE)
 # Qodo states the reviewed head in a header line; finding "resolving commit"
 # links can appear later in the same edited comment and are not the head.
 QODO_UPDATED_UNTIL_RE = re.compile(r"review updated until commit", re.IGNORECASE)
-# A CodeRabbit success whose summary says skipped, failed, or rate-limited is
-# a no-op, not a verdict (docs/agent/bot-reviews.md "SHA check").
+# A CodeRabbit success whose summary says skipped, failed, publication
+# error, summary-unpublished, no-files, or rate-limited is a no-op, not a
+# verdict (docs/agent/bot-reviews.md "SHA check"). Keep this list and the
+# SSOT list in sync.
 CODERABBIT_NOOP_RE = re.compile(
     r"\breview (?:was )?skipped\b|\breview failed\b|\bpublication error\b"
     r"|\bsummary could not be published\b|no (?:reviewable )?files|rate.?limit",
@@ -88,14 +90,9 @@ BOX_NEGATION_RE = re.compile(r"\b(?:not|never)\b", re.IGNORECASE)
 # whether the box is ticked.
 REQUIRED_BOXES: dict[str, str | tuple[str, ...]] = {
     "Qodo findings triaged": "qodo [bot] findings triaged",
-    # One CodeRabbit attestation. The legacy needles keep PRs opened from the
-    # previous template valid during the rollout; they attest triage, never
-    # approval - live checks carry the truth either way.
-    "CodeRabbit feedback triaged": (
-        "coderabbit feedback triaged",
-        "coderabbit requested",
-        "coderabbit approval",
-    ),
+    # One CodeRabbit attestation; it attests triage, never approval - live
+    # checks carry the truth either way.
+    "CodeRabbit feedback triaged": "coderabbit feedback triaged",
     "all Bot 1 + Bot 2 threads resolved": "review threads resolved",
     "round ledger updated": "round ledger comment updated",
 }
@@ -141,11 +138,12 @@ def _owned(link: tuple[str, str, str], repo: str | None) -> bool:
 
 
 def _reviewed_head_of(body: str, repo: str | None = None) -> str | None:
-    """Head SHA a Qodo review comment reviewed: its last commit link (footer).
+    """Head SHA a Qodo review comment reviewed.
 
-    Only a comment carrying Qodo's review marker counts. The link is
-    identified first and its repository checked after: a foreign footer is a
-    non-certifying comment, never a reason to promote an earlier mention.
+    Prefers the `Review updated until commit` header line when it names a
+    same-repo commit; otherwise the last same-repo commit link. Only a
+    comment carrying Qodo's review marker counts, and a foreign link makes
+    the comment non-certifying — never a reason to promote an earlier mention.
     """
     if not QODO_REVIEW_MARKER_RE.search(body or ""):
         return None
@@ -516,7 +514,10 @@ def _outside_fenced_blocks(text: str) -> str:
     kept: list[str] = []
     fence: tuple[str, int] | None = None
     for line in text.splitlines():
-        marker = re.match(r"^[ \t]*(`{3,}|~{3,})[ \t]*(\S.*)?$", line)
+        # \s (not [ \t]): a fence opener indented with Unicode whitespace
+        # (NBSP etc.) is still a fence to Markdown readers; ASCII-only
+        # anchoring would leak the fenced example as visible text.
+        marker = re.match(r"^\s*(`{3,}|~{3,})\s*(\S.*)?$", line)
         if fence is None:
             if marker:
                 fence = (marker.group(1)[0], len(marker.group(1)))

@@ -8,9 +8,9 @@ reviews:
   review_status: false
   auto_review:
     enabled: false
-  # Lock-file-only PRs need a review verdict too; the defaults exclude these
-  # paths entirely, which makes the bot-review gate unsatisfiable for them.
-  # Exact default patterns re-include them without becoming an allowlist.
+  # Lock-file-only PRs are reviewable when the CODEOWNER requests one;
+  # exact default patterns re-include them without becoming an allowlist.
+  # (Approval-only: a skipped check with no requested review never blocks.)
   path_filters:
     - "**/*.lock"
   # Automatic approvals: a clean manual review approves itself once required

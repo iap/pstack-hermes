@@ -409,7 +409,9 @@ owner-requested review published no new review object (clean incremental
 pass), `latestReviews` may be empty or point at an ancestor: fall back to the
 check-runs query below and require the newest `coderabbit` run from the
 `coderabbitai` app on this PR and head to be a non-no-op `success` (its
-summary must not say skipped, no-files, or rate-limited) with zero unresolved
+summary must not say skipped, failed, publication-error,
+summary-unpublished, no-files, or rate-limited — the gate's
+`CODERABBIT_NOOP_RE` list) with zero unresolved
 threads - and require evidence tying that run to this PR (its details/output
 links this PR, or CodeRabbit's completion comment on this PR): a
 commit-scoped query alone cannot distinguish two PRs sharing a head SHA. If
@@ -531,9 +533,11 @@ gh api --paginate "repos/$OWNER/$REPO/issues/$PR/comments?per_page=100" \
 ```
 
 Read the full bodies, including any edited-in-place findings. The gate reads
-the reviewed head from the `Review updated until commit` line when present,
-and otherwise from the last commit link
-(`github.com/<owner>/<repo>/commit/<40-character-lowercase-hex-SHA>`). A
+the reviewed head from a `Review updated until commit` line naming this
+repository when present (a header phrase without a this-repo commit link is
+prose and is ignored, never a fallback), and otherwise from the last
+same-repo commit link
+(`github.com/<owner>/<repo>/commit/<40-hex-SHA>`, case-insensitive). A
 comment whose link names another repository is non-certifying, never a reason
 to fall back to an earlier mention. The gate then selects the newest such
 comment by `created_at` and numeric comment ID. Compare that

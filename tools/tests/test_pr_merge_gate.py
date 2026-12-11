@@ -695,10 +695,27 @@ def test_absent_qodo_coverage_blocks_without_waiver():
     ) == []
 
 
-def test_legacy_template_body_still_attests():
+def test_legacy_template_body_no_longer_attests():
+    # Legacy needles were dropped once no open PR used the old template:
+    # an old-format body must now fail the attestation leg explicitly.
     legacy = BODY_CLEAN.replace(
         "- [x] CodeRabbit feedback triaged when a review ran (owner-optional)",
         "- [x] CodeRabbit requested (`@coderabbitai full review` / `review`) and clean on this head\n"
         "- [x] No `skipping` / `pending` CodeRabbit check",
     )
-    assert gate.evaluate([CR_CLEAN], legacy) == []
+    problems = gate.evaluate([CR_CLEAN], legacy)
+    assert any("CodeRabbit feedback triaged" in p for p in problems)
+
+
+def test_unicode_space_fence_hides_example_boxes():
+    # NBSP-indented fence: the example inside must not leak as visible boxes.
+    body = (
+        "## Bot review (gate)\n"
+        "\u00a0```\n"
+        "- [x] Qodo [bot] findings triaged (fixed or answered with evidence) on this head\n"
+        "```\n"
+        "- [x] real box\n"
+    )
+    visible = gate._outside_fenced_blocks(body)
+    assert "Qodo [bot] findings triaged" not in visible
+    assert "real box" in visible
