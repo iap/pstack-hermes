@@ -408,12 +408,33 @@ def test_verify_all_ignores_private_work_dirs(tmp_path):
 
 def test_rebuild_recovers_orphaned_backup(tmp_path):
     pack_dir = _build(tmp_path)
-    backup = tmp_path / ".demo-backup-999"
+    sidecar = pack_dir / "fixtures"
+    sidecar.mkdir()
+    (sidecar / "note.txt").write_text("keep me", encoding="utf-8")
+    work = tmp_path / ".hf-pack-work"
+    work.mkdir()
+    backup = work / "demo-backup-999"
     pack_dir.replace(backup)
     rebuilt = _build(tmp_path, rows=(3,))
 
     assert (rebuilt / "cases" / "hf-demo-1.json").is_file()
+    assert (rebuilt / "fixtures" / "note.txt").read_text(encoding="utf-8") == "keep me"
     assert hf_pack.verify_pack(rebuilt) == []
+
+
+def test_build_refuses_symlinked_work_root(tmp_path):
+    _build(tmp_path)
+    work = tmp_path / ".hf-pack-work"
+    target = tmp_path / "elsewhere"
+    target.mkdir()
+    try:
+        work.symlink_to(target, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlink creation not permitted on this host")
+
+    with pytest.raises(ValueError, match="work root"):
+        _build(tmp_path, rows=(3,))
+    assert list(target.iterdir()) == []
 
 
 def test_run_main_rejects_duplicate_case_ids(tmp_path, monkeypatch):

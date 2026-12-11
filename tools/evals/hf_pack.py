@@ -311,6 +311,16 @@ def build_pack(pack: str, dataset: str, revision: str, license_name: str,
             raise ValueError(f"transformed case {seq} invalid: {problem}")
         staged_cases.append((f"cases/{case_id}.json", _json_bytes(case)))
     pack_dir = packs_dir / pack
+    work_root = packs_dir / ".hf-pack-work"
+    if work_root.is_symlink():
+        raise ValueError(f"pack work root {work_root} is a symlink; refusing")
+    if not pack_dir.exists():
+        # Interrupted-swap recovery: restore the stranded snapshot from the
+        # work dir BEFORE collecting sidecars, so its files are preserved.
+        for orphan in sorted(work_root.glob(f"{pack}-backup-*")) if work_root.is_dir() else []:
+            if orphan.is_dir() and not orphan.is_symlink():
+                orphan.replace(pack_dir)
+                break
     cases_dir = pack_dir / "cases"
     if pack_dir.is_symlink() or cases_dir.is_symlink():
         raise ValueError(f"pack destination {pack_dir} or its cases/ is a symlink; refusing")
@@ -362,14 +372,7 @@ def build_pack(pack: str, dataset: str, revision: str, license_name: str,
     import tempfile
 
     packs_dir.mkdir(parents=True, exist_ok=True)
-    work_root = packs_dir / ".hf-pack-work"
     work_root.mkdir(parents=True, exist_ok=True)
-    pack_dir = packs_dir / pack
-    if not pack_dir.exists():
-        for orphan in sorted(packs_dir.glob(f".{pack}-backup-*")):
-            if orphan.is_dir() and not orphan.is_symlink():
-                orphan.replace(pack_dir)
-                break
     staging_root = Path(tempfile.mkdtemp(prefix=f"{pack}-staging-", dir=work_root))
     staging = staging_root / pack
     staging.mkdir(parents=True)
