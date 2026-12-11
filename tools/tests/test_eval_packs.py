@@ -398,6 +398,24 @@ def test_failed_rebuild_preserves_previous_pack(tmp_path, monkeypatch):
     assert hf_pack.verify_pack(pack_dir) == []
 
 
+def test_verify_all_ignores_private_work_dirs(tmp_path):
+    _build(tmp_path)
+    (tmp_path / ".hf-pack-work" / "demo-staging-x" / "demo").mkdir(parents=True)
+    (tmp_path / ".demo-backup-1").mkdir()
+
+    assert hf_pack.verify_all(tmp_path) == []
+
+
+def test_rebuild_recovers_orphaned_backup(tmp_path):
+    pack_dir = _build(tmp_path)
+    backup = tmp_path / ".demo-backup-999"
+    pack_dir.replace(backup)
+    rebuilt = _build(tmp_path, rows=(3,))
+
+    assert (rebuilt / "cases" / "hf-demo-1.json").is_file()
+    assert hf_pack.verify_pack(rebuilt) == []
+
+
 def test_run_main_rejects_duplicate_case_ids(tmp_path, monkeypatch):
     # Duplicate rejection is pack-scoped; exercise it via --pack with a
     # verified pack whose cases dir gains a duplicate-id file (manifest

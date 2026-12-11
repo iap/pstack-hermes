@@ -192,12 +192,42 @@ def verify_pack(pack_dir: Path) -> list[str]:
 
 def verify_all(packs_dir: Path = PACKS_DIR) -> list[str]:
     # A missing packs root is a caller typo, not an empty success.
+    # Private work dirs (name starts with ".") are build scratch, never packs.
     if not packs_dir.is_dir():
         return [f"{packs_dir}: packs directory not found"]
     problems: list[str] = []
-    for pack_dir in sorted(p for p in packs_dir.iterdir() if p.is_dir()):
+    for pack_dir in sorted(
+        p for p in packs_dir.iterdir() if p.is_dir() and not p.name.startswith(".")
+    ):
         problems.extend(verify_pack(pack_dir))
     return problems
+
+
+def _carry_modes(old_pack: Path, new_pack: Path) -> None:
+    """Restrict regenerated paths to no broader than their previous modes.
+
+    Rebuilding under umask 022 must not widen an owner-only (0700) pack or
+    0600 sidecars: copy each existing path's mode onto its replacement
+    (min of old/new), defaulting new paths to the pack root's old mode.
+    """
+    if not old_pack.is_dir():
+        return
+    import stat as _stat
+
+    def _mode(path: Path) -> int:
+        return _stat.S_IMODE(path.stat().st_mode)
+
+    for old_path in [old_pack, *sorted(old_pack.rglob("*"))]:
+        rel = old_path.relative_to(old_pack)
+        new_path = new_pack / rel if str(rel) != "." else new_pack
+        if new_path.exists():
+            try:
+                current = _mode(new_path)
+                target = _mode(old_path) & current
+                if target != current:
+                    new_path.chmod(target)
+            except OSError:
+                pass
 
 
 def default_fetch_rows(dataset: str, revision: str, config: str, split: str,
@@ -324,14 +354,23 @@ def build_pack(pack: str, dataset: str, revision: str, license_name: str,
     problems = validate_manifest(manifest, pack_dir)
     if problems:
         raise ValueError(f"built manifest invalid: {problems}")
-    # Publish atomically: build the complete replacement in a private
-    # staging dir on the same filesystem, verify it there, then swap.
-    # A failure at any point before the swap leaves the previous pack
-    # byte-for-byte intact; the swap itself rolls back on error.
+    # Publish atomically: build the complete replacement in a private work
+    # dir on the same filesystem (outside pack discovery), verify it there,
+    # then swap. A failure before the swap leaves the previous pack intact;
+    # the swap rolls back on error. An interrupted swap strands the old
+    # pack at the backup path; the next build restores it first.
     import tempfile
 
     packs_dir.mkdir(parents=True, exist_ok=True)
-    staging_root = Path(tempfile.mkdtemp(prefix=f".{pack}-staging-", dir=packs_dir))
+    work_root = packs_dir / ".hf-pack-work"
+    work_root.mkdir(parents=True, exist_ok=True)
+    pack_dir = packs_dir / pack
+    if not pack_dir.exists():
+        for orphan in sorted(packs_dir.glob(f".{pack}-backup-*")):
+            if orphan.is_dir() and not orphan.is_symlink():
+                orphan.replace(pack_dir)
+                break
+    staging_root = Path(tempfile.mkdtemp(prefix=f"{pack}-staging-", dir=work_root))
     staging = staging_root / pack
     staging.mkdir(parents=True)
     backup: Path | None = None
@@ -346,11 +385,12 @@ def build_pack(pack: str, dataset: str, revision: str, license_name: str,
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(data)
         (staging / MANIFEST_NAME).write_bytes(_json_bytes(manifest))
+        _carry_modes(pack_dir, staging)
         post = verify_pack(staging)
         if post:
             raise ValueError(f"built pack does not verify: {post}")
         if pack_dir.exists():
-            backup = packs_dir / f".{pack}-backup-{os.getpid()}"
+            backup = work_root / f"{pack}-backup-{os.getpid()}"
             pack_dir.replace(backup)
         try:
             staging.replace(pack_dir)
@@ -364,6 +404,10 @@ def build_pack(pack: str, dataset: str, revision: str, license_name: str,
     finally:
         if staging_root.exists():
             shutil.rmtree(staging_root, ignore_errors=True)
+        try:
+            work_root.rmdir()
+        except OSError:
+            pass
     return pack_dir
 
 
