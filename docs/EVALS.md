@@ -112,14 +112,15 @@ in the pytest tier, and no workflow fetches dataset rows.
 ### Run a pack
 
 ```sh
-uv run --frozen python tools/evals/run.py --pack trust-boundary --arm offline --reps 1
+uv run --frozen python tools/evals/run.py --model tencent/hy4-flash:free \
+  --pack trust-boundary --arm offline --reps 1
 ```
 
-`run.py` verifies the pack before it loads the cases, so a modified case never
-reaches a live sweep. `--packs-dir` overrides the pack root (default
-`tools/evals/packs`). Pack sweeps follow the live-run policy above: one rep is
-a smoke signal, `--reps 3` comes before any delta claim, and a provider 429 or
-timeout is a runner error to re-run by hand, never a retry loop.
+`run.py` verifies the pack before it loads the cases, so a case that no longer
+matches the manifest never reaches a live sweep. `--packs-dir` overrides the
+pack root (default `tools/evals/packs`). Pack sweeps follow the live-run policy
+above: one rep is a smoke signal, `--reps 3` comes before any delta claim, and a
+provider 429 or timeout is a runner error to re-run by hand, never a retry loop.
 
 ### Build a pack
 
@@ -149,7 +150,7 @@ Manifest fields:
 | `built_at` | ISO-8601 UTC timestamp ending in `Z` |
 | `config`, `split` | dataset config and split used for the fetch |
 | `rows` | selected row indices, one case per row |
-| `files` | `{path, sha256}` for every file in the pack, sorted by path |
+| `files` | `{path, sha256}` for every pack file except `manifest.json`, sorted by path |
 
 Manifest policy:
 
@@ -157,13 +158,15 @@ Manifest policy:
 - Take the license from the dataset card, not from an issue text (#316: the
   card is CC-BY-4.0). Only the three allowlisted licenses are accepted.
 - Put the dataset attribution and license in the pack README.
-- List and hash every file. `verify` rejects an unlisted file, a missing file,
-  and a hash mismatch.
+- List and hash every pack file except `manifest.json`. `verify` rejects an
+  unlisted file, a missing file, and a hash mismatch.
 - Treat a foreign or unverified pack as untrusted code, not data. `verify`
   proves snapshot integrity, not content safety.
-- The verification skills from milestone #4 (`benchmark-checklist`,
-  `principle-explain-the-number`, `correct`, #301 to #303) apply when you read
-  a pack result.
+- The verification skills from milestone #4
+  ([benchmark-checklist](../skills/benchmark-checklist/SKILL.md),
+  [principle-explain-the-number](../skills/principle-explain-the-number/SKILL.md),
+  [correct](../skills/correct/SKILL.md), #301 to #303) apply when you read a
+  pack result.
 
 ## Reading a sweep
 

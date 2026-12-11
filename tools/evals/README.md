@@ -107,7 +107,8 @@ uv run --frozen python tools/evals/hf_pack.py verify
 uv run --frozen python tools/evals/hf_pack.py verify --pack trust-boundary
 
 # Live run (verifies the pack first)
-uv run --frozen python tools/evals/run.py --pack trust-boundary --arm offline
+uv run --frozen python tools/evals/run.py --model tencent/hy4-flash:free \
+  --pack trust-boundary --arm offline
 
 # Maintainer only, needs network
 uv run --frozen python tools/evals/hf_pack.py build --pack <name> \
@@ -120,8 +121,8 @@ is offline and is the only pack step that runs in CI, through pytest. `build`
 never runs in CI. The manifest pins `dataset`, `revision` (40-character
 lowercase SHA), `license` (`MIT`, `Apache-2.0`, or `CC-BY-4.0`, from the
 dataset card), `config`, `split`, `rows`, `built_at`, and `{path, sha256}` for
-every file. Case ids are `hf-<pack>-<n>`, one per row. `docs/EVALS.md` has the
-workflow and the live-run policy.
+every file except `manifest.json`. Case ids are `hf-<pack>-<n>`, one per row.
+`docs/EVALS.md` has the workflow and the live-run policy.
 
 ## Known limitation: oneshot cwd
 
