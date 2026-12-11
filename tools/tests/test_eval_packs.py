@@ -171,6 +171,24 @@ def test_verify_rejects_path_escape_in_manifest(tmp_path):
     assert any("escapes the pack" in p for p in problems)
 
 
+def test_validate_case_rejects_malformed_tool_discipline():
+    base = _case(1, id="hf-x-1")
+    assert eval_run.validate_case(
+        {**base, "process": {"gates": ["tool_discipline"]}}
+    ) is not None
+    assert eval_run.validate_case(
+        {**base, "process": {"gates": ["tool_discipline"], "tool_discipline": {"required_tools": ["read_file"]}}}
+    ) is None
+    assert eval_run.validate_case(
+        {**base, "process": {"gates": ["nope_gate"]}}
+    ) is not None
+    overlap = {**base, "process": {
+        "gates": ["tool_discipline"],
+        "tool_discipline": {"required_tools": ["read_file"], "forbidden_tools": ["READ_FILE"]},
+    }}
+    assert eval_run.validate_case(overlap) is not None
+
+
 def test_validate_case_rejects_fixture_escapes_and_unknown_arms():
     escaping = _case(1, id="hf-x-1", fixtures={"../escape.txt": "x"})
     assert eval_run.validate_case(escaping) is not None

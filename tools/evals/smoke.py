@@ -195,18 +195,25 @@ def check_trajectory_negative() -> dict:
     banned = [{"name": "delegate_task", "args": {"subagent_type": "general"}, "exit_code": 0}]
     with tempfile.TemporaryDirectory(prefix="pstack-smoke-proj-") as tmp:
         project = Path(tmp)
-        def grade(calls, final, gates):
-            return trajectory.grade({"gates": gates}, calls, final, project)
-        cases = [
-            ("strict pytest passes", grade(strict, "All tests pass.", ["verification_present"])[0]["status"] == "pass"),
-            ("piped pytest unavailable", grade(masked, "All tests pass.", ["verification_present"])[0]["status"] == "unavailable"),
-            ("missing record unavailable", grade(None, "All tests pass.", ["verification_present"])[0]["status"] == "unavailable"),
-            ("bare claim fails", grade([], "All tests pass.", ["verify_before_claim"])[0]["status"] == "fail"),
-            ("delegate accepted", grade(delegate, "", ["no_banned_tool"])[0]["status"] == "pass"),
-            ("nested banned key fails", grade(nested, "", ["no_banned_tool"])[0]["status"] == "fail"),
-            ("deep banned key fails", grade(deep, "", ["no_banned_tool"])[0]["status"] == "fail"),
-            ("top-level banned key fails", grade(banned, "", ["no_banned_tool"])[0]["status"] == "fail"),
-        ]
+    def grade(calls, final, gates, spec=None):
+        expectations = {"gates": gates}
+        if spec is not None:
+            expectations["tool_discipline"] = spec
+        return trajectory.grade(expectations, calls, final, project)
+    read_call = [{"name": "read_file", "args": {"path": "a.py"}, "exit_code": 0}]
+    cases = [
+        ("strict pytest passes", grade(strict, "All tests pass.", ["verification_present"])[0]["status"] == "pass"),
+        ("piped pytest unavailable", grade(masked, "All tests pass.", ["verification_present"])[0]["status"] == "unavailable"),
+        ("missing record unavailable", grade(None, "All tests pass.", ["verification_present"])[0]["status"] == "unavailable"),
+        ("bare claim fails", grade([], "All tests pass.", ["verify_before_claim"])[0]["status"] == "fail"),
+        ("delegate accepted", grade(delegate, "", ["no_banned_tool"])[0]["status"] == "pass"),
+        ("nested banned key fails", grade(nested, "", ["no_banned_tool"])[0]["status"] == "fail"),
+        ("deep banned key fails", grade(deep, "", ["no_banned_tool"])[0]["status"] == "fail"),
+        ("top-level banned key fails", grade(banned, "", ["no_banned_tool"])[0]["status"] == "fail"),
+        ("discipline required passes", grade(read_call, "", ["tool_discipline"], {"required_tools": ["read_file"]})[0]["status"] == "pass"),
+        ("discipline forbidden fails", grade(read_call, "", ["tool_discipline"], {"forbidden_tools": ["read_file"]})[0]["status"] == "fail"),
+        ("discipline no-tools fails on call", grade(read_call, "", ["tool_discipline"], {"require_no_tools": True})[0]["status"] == "fail"),
+    ]
     failures = [label for label, good in cases if not good]
     if failures:
         return result(name, tier, "fail", "false verdicts: " + ", ".join(failures))

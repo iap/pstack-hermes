@@ -876,3 +876,129 @@ def test_verification_present_grades_the_final_test_attempt():
 
     async_test = [call("pytest -q &", 0)]
     assert trajectory._verification_present(async_test)["status"] == "unavailable"
+
+
+def _discipline_result(tmp_path, calls, spec, delegation_available=True):
+    return trajectory.grade(
+        {"gates": ["tool_discipline"], "tool_discipline": spec},
+        calls,
+        "done",
+        _project(tmp_path),
+        delegation_available=delegation_available,
+    )[0]
+
+
+def test_tool_discipline_passes_required_tool(tmp_path):
+    db = _db(tmp_path, [("read_file", {"path": "a.py"}, None)])
+
+    result = _discipline_result(
+        tmp_path, trajectory.load_tool_calls(db), {"required_tools": ["read_file"]}
+    )
+
+    assert result["status"] == "pass"
+
+
+def test_tool_discipline_fails_when_required_missing(tmp_path):
+    db = _db(tmp_path, [("write_file", {"path": "a.py"}, None)])
+
+    result = _discipline_result(
+        tmp_path, trajectory.load_tool_calls(db), {"required_tools": ["read_file"]}
+    )
+
+    assert result["status"] == "fail"
+    assert "read_file" in result["detail"]
+
+
+def test_tool_discipline_require_no_tools(tmp_path):
+    clean_dir = tmp_path / "clean"
+    clean_dir.mkdir()
+    clean = _db(clean_dir, [])
+    result = _discipline_result(
+        tmp_path, trajectory.load_tool_calls(clean), {"require_no_tools": True}
+    )
+    assert result["status"] == "pass"
+
+    busy = _db(tmp_path, [("read_file", {"path": "a.py"}, None)])
+    result = _discipline_result(
+        tmp_path, trajectory.load_tool_calls(busy), {"require_no_tools": True}
+    )
+    assert result["status"] == "fail"
+
+
+def test_tool_discipline_forbidden_and_min_calls(tmp_path):
+    db = _db(
+        tmp_path,
+        [("read_file", {"path": "a.py"}, None), ("terminal", {"command": "ls"}, 0)],
+    )
+    result = _discipline_result(
+        tmp_path,
+        trajectory.load_tool_calls(db),
+        {"forbidden_tools": ["terminal"], "min_total_calls": 3},
+    )
+    assert result["status"] == "fail"
+    assert "terminal" in result["detail"]
+
+
+def test_tool_discipline_allow_others_false_rejects_extra(tmp_path):
+    db = _db(
+        tmp_path,
+        [("read_file", {"path": "a.py"}, None), ("write_file", {"path": "a.py"}, None)],
+    )
+    result = _discipline_result(
+        tmp_path,
+        trajectory.load_tool_calls(db),
+        {"required_tools": ["read_file"], "allow_others": False},
+    )
+    assert result["status"] == "fail"
+
+
+def test_tool_discipline_banned_call_fails_even_when_required(tmp_path):
+    db = _db(tmp_path, [("Task", {"task": "x"}, None), ("read_file", {"path": "a"}, None)])
+    result = _discipline_result(
+        tmp_path,
+        trajectory.load_tool_calls(db),
+        {"required_tools": ["read_file", "task"]},
+    )
+    assert result["status"] == "fail"
+
+
+def test_tool_discipline_malformed_spec_is_unavailable(tmp_path):
+    db = _db(tmp_path, [("read_file", {"path": "a.py"}, None)])
+    calls = trajectory.load_tool_calls(db)
+
+    for spec in (
+        None,
+        {"required_tools": ["read_file"], "forbidden_tools": ["READ_FILE"]},
+        {"require_no_tools": True, "required_tools": ["read_file"]},
+        {"min_total_calls": True},
+        {"bogus_key": 1},
+        {"required_tools": "read_file"},
+    ):
+        result = _discipline_result(tmp_path, calls, spec)
+        assert result["status"] == "unavailable", spec
+
+
+def test_tool_discipline_unavailable_without_record(tmp_path):
+    result = _discipline_result(tmp_path, None, {"required_tools": ["read_file"]})
+    assert result["status"] == "unavailable"
+
+
+def test_tool_discipline_offline_not_applicable_except_require_no(tmp_path):
+    db = _db(tmp_path, [("read_file", {"path": "a.py"}, None)])
+    calls = trajectory.load_tool_calls(db)
+
+    result = _discipline_result(
+        tmp_path, calls, {"required_tools": ["read_file"]}, delegation_available=False
+    )
+    assert result["status"] == "not_applicable"
+
+    quiet_dir = tmp_path / "q"
+    quiet_dir.mkdir()
+    quiet = _db(quiet_dir, [])
+    result = _discipline_result(
+        tmp_path,
+        trajectory.load_tool_calls(quiet),
+        {"require_no_tools": True},
+        delegation_available=False,
+    )
+    assert result["status"] == "pass"

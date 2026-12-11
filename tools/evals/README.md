@@ -166,6 +166,17 @@ session record (`$HERMES_HOME/state.db`):
 - `verification_present` — a passing test command must exist even when the
   reply makes no tests-pass claim. It grades the final test attempt across the
   root **and delegate child** sessions; a masked final attempt is `unavailable`.
+- `tool_discipline` — grades tool *selection* against a per-case spec instead
+  of requiring delegation: `{"gates": ["tool_discipline"], "tool_discipline":
+  {"required_tools": [...], "forbidden_tools": [...], "min_total_calls": N,
+  "require_no_tools": bool, "allow_others": bool}}`. Built for BFCL-style
+  cases (irrelevance = `require_no_tools`; multiple = required tool;
+  parallel = `min_total_calls`). The banned-tool sub-check always applies;
+  delegate-child calls neither satisfy nor violate it (root session only).
+  Offline arm: `require_no_tools` stays gradeable, selection specs are
+  `not_applicable`. Malformed specs are `unavailable` (and rejected by
+  `run.validate_case` for packs). `min_total_calls` counts session-wide
+  calls, not same-turn simultaneity — the loader discards turn grouping.
 
 `unavailable` is reported as a runner error, never folded into a pass: a grader
 that cannot see the evidence says so. These gates are unit-tested against
