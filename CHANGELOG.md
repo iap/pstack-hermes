@@ -11,6 +11,10 @@ All notable changes to the pstack-hermes port tooling will be documented in this
   changes: find drift since the sync commit, update the model, rerun, and
   call each outcome in-sync, updated, bug, or blocked without weakening
   properties to go green.
+- Ported `statechart` from `cursor/plugins@a19705b`
+  (`pstack/skills/statechart/SKILL.md` plus runtime scripts), adapted to
+  Hermes. It checks a TLA+ model with TLC or a Lean 4 proof and draws it as
+  Mermaid. Upstream test corpus deferred to a follow-up issue.
 
 ## [0.18.1] - 2026-12-10
 
