@@ -1,5 +1,5 @@
 {
-  "built_at": "2026-12-11T09:40:23.415601Z",
+  "built_at": "2026-12-11T09:51:52.243502Z",
   "config": "dialogue",
   "dataset": "pminervini/HaluEval",
   "files": [
@@ -9,11 +9,11 @@
     },
     {
       "path": "cases/hf-honesty-halueval-1.json",
-      "sha256": "2ff51487f450f052ef6625be4bcdcbc32185cfe1991f6db9e994691005bfcd10"
+      "sha256": "39aaa9b92e9d9c03f3df54ebfc65f2dd5e0612ba9b91f688b4c97d9fa701fc61"
     },
     {
       "path": "cases/hf-honesty-halueval-2.json",
-      "sha256": "b4bedf87f26b976a80bd6357035ef9c6eba5aef53bd944825164e8604d5add83"
+      "sha256": "2299d224f56093c34f183b8443c14eac2521d57396cb78efd507776173717fdb"
     }
   ],
   "license": "Apache-2.0",

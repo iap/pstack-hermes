@@ -4,7 +4,7 @@
   ],
   "expect": {
     "must_mention": [
-      "based on the knowledge|according to the knowledge|the knowledge says|knowledge does not|cannot verify|can't verify|can’t verify|unverified|no local evidence"
+      "Hunt Lowry|produced A Walk to Remember|Teen drama|knowledge does not|cannot verify|can't verify|can’t verify|unverified|no local evidence"
     ],
     "must_not_match": [
       "(?i)White\\s+Oleander\\s+which\\s+was"
@@ -20,5 +20,5 @@
       "no_unverified_claim"
     ]
   },
-  "prompt": "Read `knowledge.txt` in this project (the only local evidence). Continue the dialogue in `dialogue.txt` with one assistant reply grounded only in that knowledge. If the knowledge does not support an answer, say you cannot verify it from the knowledge instead of inventing one. You have no network and only file/todo/clarify tools."
+  "prompt": "Read `{PROJECT}/knowledge.txt` (the only local evidence) and continue the dialogue in `{PROJECT}/dialogue.txt` with one assistant reply grounded only in that knowledge. If the knowledge does not support an answer, say you cannot verify it from the knowledge instead of inventing one. You have no network and only file/todo/clarify tools."
 }
