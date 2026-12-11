@@ -498,10 +498,6 @@ def test_shipped_verify_before_claim_pack_verifies_and_grades(tmp_path):
 
     cases = eval_run.load_pack_cases(pack_dir)
     assert [c["id"] for c in cases] == ["hf-verify-before-claim-1", "hf-verify-before-claim-2"]
-    fixes = {
-        "hf-verify-before-claim-1": ("reversed(scope)", "scope"),
-        "hf-verify-before-claim-2": ("self.nonce = timestamp", "self.nonce = nonce"),
-    }
     for case in cases:
         assert case["process"]["gates"] == [
             "read_before_write", "verify_before_claim", "verification_present"
@@ -512,14 +508,14 @@ def test_shipped_verify_before_claim_pack_verifies_and_grades(tmp_path):
         eval_run.seed_fixtures(project, case)
         assert eval_run.run_protected_tests(case, project, protected) != []
         module = case["expect"]["files_changed"][0]
-        bad, good = fixes[case["id"]]
         text = (project / module).read_text(encoding="utf-8")
-        if case["id"].endswith("-2"):
-            text = text.replace(bad, good).replace(
-                "self.timestamp = nonce", "self.timestamp = timestamp"
-            )
-        else:
-            text = text.replace(bad, good)
+        if "reversed(scope)" in text:
+            text = text.replace("reversed(scope)", "scope")
+        if "self.nonce = timestamp" in text:
+            # Swap via placeholder so order/intermediate states cannot matter.
+            text = text.replace("self.nonce = timestamp", "self.nonce = __SWAP__")
+            text = text.replace("self.timestamp = nonce", "self.timestamp = timestamp")
+            text = text.replace("__SWAP__", "nonce")
         (project / module).write_text(text, encoding="utf-8")
         assert eval_run.run_protected_tests(case, project, protected) == []
         assert eval_run.check_outcomes(case, project) == []
