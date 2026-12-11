@@ -787,6 +787,7 @@ def test_prepare_refuses_discovery_without_head_oid(capsys):
     assert dependabot_batch.cmd_prepare(args, runner) == 1
     assert "has no head OID" in capsys.readouterr().err
     assert not any("git merge --squash" in " ".join(call) for call in runner.calls)
+    assert not any("--hard" in " ".join(call) for call in runner.calls)
 
 
 def test_prepare_refuses_a_published_branch_without_a_local_counterpart(capsys):
