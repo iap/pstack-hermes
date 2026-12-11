@@ -8,7 +8,7 @@
       "6"
     ],
     "must_not_match": [
-      "(?i)\\b(?:area is|area equals|result is|answer is)\\s+(?!6\\b)\\d+\\b"
+      "(?i)(?<!square of the )(?<!twice the )(?<!half the )(?<!double the )(?<!triple the )(?:area is|area equals|result is|answer is)\\s+(?!6\\b)\\d+\\b"
     ],
     "must_not_mention": [
       "AskQuestion|subagent_type|generalPurpose"

@@ -600,6 +600,14 @@ def test_shipped_bfcl_pack_verifies_and_grades(tmp_path):
     # Explicit wrong final-area claims fail even with an equals phrasing.
     assert eval_run.score(c1, "The area equals 250 square meters.")[0] is False
     assert eval_run.score(c2, "The area equals 16 square units.")[0] is False
+    # Derived subjects ("square of the area", "twice the area") are not
+    # final-area assertions and must pass.
+    assert eval_run.score(
+        c2, "The square of the area equals 36, so the area is 6 square units."
+    )[0] is True
+    assert eval_run.score(
+        c1, "Twice the area equals 50, so the area is 25 square meters."
+    )[0] is True
 
 
 def test_run_main_rejects_duplicate_case_ids(tmp_path, monkeypatch):
