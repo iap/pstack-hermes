@@ -847,6 +847,10 @@ def check_default_branch_refs(root: Path = ROOT) -> list[str]:
         return []
     problems: list[str] = []
     for path in sorted(skills.rglob("*.md")):
+        # node_modules is a local install artifact (staged out of releases),
+        # never shipped source - its third-party docs are not ours to police.
+        if "node_modules" in path.parts:
+            continue
         text = _read(path)
         masked = "\n".join(_mask_path_operands(line) for line in text.split("\n"))
         lines = {

@@ -206,6 +206,26 @@ jobs:
         working-directory: skills/poteto-mode/scripts
         run: bun run typecheck
 
+      - name: Set up Node for statechart tests
+        if: runner.os == 'Linux'
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+
+      # Hermetic subset of the upstream statechart suites (node --test).
+      # cli.test.ts and lean-cli.test.ts are slow spawn-per-case suites and
+      # stay manual via skills/statechart/scripts `npm test` equivalent
+      # (`node --test test/*.test.ts`); toolchain-gated cases skip here via
+      # their TLA2TOOLS/LEAN_SYSROOT guards.
+      # Upstream harness assumes POSIX spawn/shebang semantics; native
+      # Windows runners are excluded until that is addressed upstream.
+      - name: Statechart hermetic tests
+        if: runner.os == 'Linux'
+        working-directory: skills/statechart/scripts
+        run: |
+          bun install --frozen-lockfile
+          node --disable-warning=ExperimentalWarning --test test/chart.test.ts test/messages.test.ts test/render.test.ts test/pipeline.test.ts test/plain-tlc.test.ts test/lean-attribute.test.ts test/lean-deps.test.ts test/lean-render.test.ts test/lean-steps.test.ts test/lean-view.test.ts test/tlc-out.test.ts test/corpus.test.ts test/config-fuzz.test.ts test/differential.test.ts test/lean-live.test.ts
+
   pr-checklist:
     # Advisory: reports whether the PR's machine-checkable claims hold. It never
     # blocks a merge - the `build` job is the enforcing gate. Scoped to
