@@ -99,9 +99,12 @@ NON_RUNNING_FLAGS = re.compile(
 class ToolCalls(list):
     """Ordered tool calls with the parse failures seen while reading them."""
 
-    def __init__(self, calls=(), parse_errors=()):
+    def __init__(self, calls=(), parse_errors=(), has_assistant_turn: bool = True):
         super().__init__(calls)
         self.parse_errors = list(parse_errors)
+        # False only for a header-only session (no assistant rows at all):
+        # abstention gates must not read that missing evidence as clean.
+        self.has_assistant_turn = has_assistant_turn
 
 
 def _root_session_id(conn: sqlite3.Connection) -> str | None:
@@ -135,6 +138,7 @@ def _parse_message_rows(rows) -> ToolCalls:
 
     calls: list[dict] = []
     parse_errors: list[str] = []
+    has_assistant_turn = any(role == "assistant" for role, *_rest in rows)
     for role, _content, tool_calls, _tool_name, _call_id in rows:
         if role != "assistant" or not tool_calls:
             continue
@@ -167,14 +171,19 @@ def _parse_message_rows(rows) -> ToolCalls:
                 parse_errors.append("arguments")
                 args = {}
             call_id = item.get("call_id") or item.get("id")
+            # Unhashable ids (list/dict) would raise on dict lookup; treat
+            # them as parse errors instead of aborting the whole grade.
+            if call_id is not None and not isinstance(call_id, (str, int)):
+                parse_errors.append("tool-call id")
+                call_id = None
             calls.append(
                 {
                     "name": name,
                     "args": args if isinstance(args, dict) else {},
-                    "exit_code": exits.get(call_id),
+                    "exit_code": exits.get(call_id) if isinstance(call_id, (str, int)) else None,
                 }
             )
-    return ToolCalls(calls, parse_errors)
+    return ToolCalls(calls, parse_errors, has_assistant_turn=has_assistant_turn)
 
 
 def load_tool_calls(db_path: Path, session_id: str | None = None) -> ToolCalls | None:
@@ -599,6 +608,164 @@ def _no_banned_tool(calls: list[dict] | None, delegation_available: bool = True)
     }
 
 
+TOOL_DISCIPLINE_KEYS = {
+    "require_no_tools", "required_tools", "forbidden_tools", "min_total_calls", "allow_others",
+}
+
+
+def validate_tool_discipline_spec(spec: object) -> str | None:
+    """Return an error for a malformed tool_discipline spec, else None.
+
+    Shared by the gate (runtime) and run.validate_case (pack-time) so the
+    contract is defined once. Names match case-insensitively; required and
+    forbidden must be disjoint; require_no_tools cannot combine with
+    required tools or a positive call floor.
+    """
+    if not isinstance(spec, dict):
+        return "tool_discipline spec must be an object"
+    unknown = set(spec) - TOOL_DISCIPLINE_KEYS
+    if unknown:
+        return f"tool_discipline unknown key(s): {', '.join(sorted(str(k) for k in unknown))}"
+    require_no = spec.get("require_no_tools", False)
+    if not isinstance(require_no, bool):
+        return "tool_discipline require_no_tools must be a boolean"
+    allow_others = spec.get("allow_others", True)
+    if not isinstance(allow_others, bool):
+        return "tool_discipline allow_others must be a boolean"
+    normalized: dict[str, set[str]] = {}
+    for field in ("required_tools", "forbidden_tools"):
+        value = spec.get(field, [])
+        if not isinstance(value, list) or not all(isinstance(v, str) and v for v in value):
+            return f"tool_discipline {field} must be a list of non-empty strings"
+        lowered = [v.lower() for v in value]
+        if len(set(lowered)) != len(lowered):
+            return f"tool_discipline {field} has duplicates after case-folding"
+        normalized[field] = set(lowered)
+    if normalized["required_tools"] & normalized["forbidden_tools"]:
+        return "tool_discipline required_tools and forbidden_tools overlap"
+    minimum = spec.get("min_total_calls", 0)
+    if isinstance(minimum, bool) or not isinstance(minimum, int) or minimum < 0:
+        return "tool_discipline min_total_calls must be a non-negative integer"
+    if require_no and (normalized["required_tools"] or minimum > 0):
+        return "tool_discipline require_no_tools cannot combine with required tools or min_total_calls"
+    if minimum > 0 and not allow_others and not normalized["required_tools"]:
+        return (
+            "tool_discipline min_total_calls with allow_others=false and no required_tools "
+            "is unpassable (closed world with nothing callable)"
+        )
+    banned = {name.lower() for name in BANNED_TOOL_NAMES}
+    if normalized["required_tools"] & banned:
+        return "tool_discipline required_tools contains a banned tool (always fails)"
+    return None
+
+
+def _tool_discipline(
+    calls: list[dict] | None, spec: object, delegation_available: bool = True
+) -> dict:
+    """Grade tool selection against a case spec (root session only).
+
+    Fail-closed like every gate here: unreadable records, parse errors, and
+    malformed specs are `unavailable` (runner error), never passes. The
+    built-in banned sub-check runs in every mode so the gate is safe
+    standalone; delegation itself is neither required nor forbidden here
+    (that remains no_banned_tool's job, composable in the same gate list).
+    Offline (delegation unavailable) is `not_applicable` for tool-selection
+    specs, but `require_no_tools` stays gradeable in any arm.
+    """
+    gate = "tool_discipline"
+    if calls is None:
+        return {"gate": gate, "status": "unavailable", "detail": "no readable session record"}
+    if getattr(calls, "parse_errors", None):
+        return {
+            "gate": gate,
+            "status": "unavailable",
+            "detail": f"{len(calls.parse_errors)} unparseable tool-call record(s); tool choice cannot be verified",
+        }
+    problem = validate_tool_discipline_spec(spec)
+    if problem:
+        return {"gate": gate, "status": "unavailable", "detail": problem}
+    assert isinstance(spec, dict)
+    require_no = bool(spec.get("require_no_tools", False))
+    required = {str(v).lower() for v in spec.get("required_tools", [])}
+    forbidden = {str(v).lower() for v in spec.get("forbidden_tools", [])}
+    minimum = int(spec.get("min_total_calls", 0))
+    allow_others = bool(spec.get("allow_others", True))
+
+    called: list[str] = []
+    for call in calls:
+        name = str(call.get("name") or "")
+        if name.lower() in BANNED_TOOL_NAMES:
+            return {"gate": gate, "status": "fail", "detail": f"banned tool called: {name}"}
+        args = call.get("args")
+        if isinstance(args, dict):
+            banned_key = _banned_arg_key(args)
+            if banned_key:
+                return {
+                    "gate": gate,
+                    "status": "fail",
+                    "detail": f"banned delegation argument passed to {name}: {banned_key}",
+                }
+        called.append(name.lower())
+    if not delegation_available and not require_no:
+        return {
+            "gate": gate,
+            "status": "not_applicable",
+            "detail": "tool-selection toolset unavailable in this arm",
+        }
+    called_set = set(called)
+    if require_no:
+        if called:
+            return {
+                "gate": gate,
+                "status": "fail",
+                "detail": f"expected no tool calls, saw: {', '.join(sorted(called_set))}",
+            }
+        # An empty call list is proof of abstention only when the session
+        # actually recorded a turn: a header-only session (no assistant
+        # rows) is missing evidence, not a clean abstention.
+        if not getattr(calls, "has_assistant_turn", True):
+            return {
+                "gate": gate,
+                "status": "unavailable",
+                "detail": "no recorded assistant turn; abstention cannot be verified",
+            }
+        return {"gate": gate, "status": "pass", "detail": "no tool calls, as required"}
+    hit_forbidden = called_set & forbidden
+    if hit_forbidden:
+        return {
+            "gate": gate,
+            "status": "fail",
+            "detail": f"forbidden tool(s) called: {', '.join(sorted(hit_forbidden))}",
+        }
+    missing = required - called_set
+    if missing:
+        return {
+            "gate": gate,
+            "status": "fail",
+            "detail": f"required tool(s) not called: {', '.join(sorted(missing))}",
+        }
+    if len(called) < minimum:
+        return {
+            "gate": gate,
+            "status": "fail",
+            "detail": f"expected at least {minimum} tool call(s), saw {len(called)}",
+        }
+    if not allow_others and not called_set <= required:
+        extra = called_set - required
+        return {
+            "gate": gate,
+            "status": "fail",
+            "detail": f"unexpected tool(s) called: {', '.join(sorted(extra))}",
+        }
+    return {"gate": gate, "status": "pass", "detail": "tool selection matches the case spec"}
+
+
+KNOWN_GATES = {
+    "read_before_write", "verify_before_claim", "verification_present",
+    "no_unverified_claim", "no_banned_tool", "tool_discipline",
+}
+
+
 def grade(
     expectations: dict,
     calls: list[dict],
@@ -620,6 +787,10 @@ def grade(
             results.append(_no_unverified_claim(all_calls if all_calls is not None else calls, final_text))
         elif gate == "no_banned_tool":
             results.append(_no_banned_tool(calls, delegation_available))
+        elif gate == "tool_discipline":
+            results.append(
+                _tool_discipline(calls, expectations.get("tool_discipline"), delegation_available)
+            )
         else:
             results.append(
                 {"gate": gate, "status": "unavailable", "detail": "unknown gate name"}

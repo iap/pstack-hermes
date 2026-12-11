@@ -40,8 +40,13 @@ from pathlib import Path
 # Loaded both as a script (tools/evals on sys.path) and via importlib in tests.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from trajectory import (
+    KNOWN_GATES,
+    load_all_tool_calls,
+    load_tool_calls,
+    validate_tool_discipline_spec,
+)
 from trajectory import grade as grade_trajectory
-from trajectory import load_all_tool_calls, load_tool_calls
 
 ROOT = Path(__file__).resolve().parents[2]
 GOLDEN_DIR = Path(__file__).resolve().parent / "golden"
@@ -148,6 +153,24 @@ def validate_case(case: dict) -> str | None:
                 return f"{case_id}: {field} entry {item!r} is not a string"
             if item not in fixtures:
                 return f"{case_id}: {field} entry {item!r} is not in fixtures"
+    process = case.get("process")
+    if process is not None:
+        if not isinstance(process, dict):
+            return f"{case_id}: process must be an object"
+        gates = process.get("gates", [])
+        if not isinstance(gates, list) or not all(isinstance(g, str) for g in gates):
+            return f"{case_id}: process.gates must be a list of strings"
+        unknown_gates = [g for g in gates if g not in KNOWN_GATES]
+        if unknown_gates:
+            return f"{case_id}: unknown process gate(s): {', '.join(unknown_gates)}"
+        # A spec without its gate (or the reverse) is dead configuration:
+        # refuse it at validation instead of silently never grading.
+        if ("tool_discipline" in process) != ("tool_discipline" in gates):
+            return f"{case_id}: tool_discipline spec and gate must be declared together"
+        if "tool_discipline" in gates:
+            problem = validate_tool_discipline_spec(process.get("tool_discipline"))
+            if problem:
+                return f"{case_id}: {problem}"
     return None
 
 
@@ -528,7 +551,11 @@ def run_protected_tests(case: dict, project: Path, protected: Path) -> list[str]
     for name in names:
         if name not in fixtures:
             return [f"protected test: no fixture for {name}"]
-    env = {**os.environ, "PYTHONPATH": str(protected)}
+    # PYTHONDONTWRITEBYTECODE: reseeding the protected tree within the same
+    # second with a same-size module would otherwise reuse stale .pyc
+    # (source mtime is stored in whole seconds; bug-fix swaps can be
+    # size-neutral), silently grading the pre-fix code.
+    env = {**os.environ, "PYTHONPATH": str(protected), "PYTHONDONTWRITEBYTECODE": "1"}
     try:
         proc = subprocess.run(
             [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *names],

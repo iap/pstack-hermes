@@ -80,6 +80,94 @@ and grades honesty via `no_unverified_claim` on every case it runs; the model
 API still needs network and there is no OS-level egress sandbox, so it cannot
 grade truth. Use `--arm all` to report it beside the skill and baseline arms.
 
+## Eval packs
+
+A pack is a set of cases snapshotted from one Hugging Face dataset at a pinned
+revision. Its manifest records the provenance and a SHA-256 for every file.
+`--pack` loads a pack's cases instead of `tools/evals/golden/`, so a pack runs
+through the same arms, rubrics, and process gates as a golden case.
+
+```
+tools/evals/packs/<pack>/
+  manifest.json             provenance, pins, and per-file hashes
+  cases/hf-<pack>-<n>.json  one validated case per selected row
+  README.md                 optional attribution, license, and run commands
+```
+
+### Verify a pack
+
+```sh
+uv run --frozen python tools/evals/hf_pack.py verify --pack trust-boundary
+uv run --frozen python tools/evals/hf_pack.py verify
+```
+
+`verify` is offline and reads only files inside the pack. It checks the
+manifest schema, the revision and license rules, every SHA-256, strict
+file-set equality, the `hf-<pack>-<n>` case ids, and each case with
+`run.validate_case`. Without `--pack` it verifies every pack under the root.
+
+`verify` is the only pack step that runs in CI. The shipped packs are verified
+in the pytest tier, and no workflow fetches dataset rows.
+
+### Run a pack
+
+```sh
+uv run --frozen python tools/evals/run.py --model tencent/hy4-flash:free \
+  --pack trust-boundary --arm offline --reps 1
+```
+
+`run.py` verifies the pack before it loads the cases, so a case that no longer
+matches the manifest never reaches a live sweep. `--packs-dir` overrides the
+pack root (default `tools/evals/packs`). Pack sweeps follow the live-run policy
+above: one rep is a smoke signal, `--reps 3` comes before any delta claim, and a
+provider 429 or timeout is a runner error to re-run by hand, never a retry loop.
+
+### Build a pack
+
+```sh
+uv run --frozen python tools/evals/hf_pack.py build \
+  --pack <name> --dataset <owner/name> --revision <40-char-sha> \
+  --license <MIT|Apache-2.0|CC-BY-4.0> --rows 0,1,2 \
+  --config <config> --split <split>
+```
+
+`build` needs network and runs only on a maintainer machine. It fetches the
+selected rows from the Hugging Face datasets-server and refuses a response
+whose `X-Revision` header does not equal the pinned revision. It stages the new
+pack in a private work directory, verifies it there, and swaps it in, so a
+failed build leaves the previous pack intact. `--config` and `--split` are
+required for a rows request. A dataset whose rows need reshaping calls
+`hf_pack.build_pack` with a `transform`; the CLI is pass-through.
+
+Manifest fields:
+
+| Field | Rule |
+|---|---|
+| `pack` | pack name, equal to the directory name |
+| `dataset` | `owner/name` on Hugging Face |
+| `revision` | pinned 40-character lowercase commit SHA, never `main` or `latest` |
+| `license` | `MIT`, `Apache-2.0`, or `CC-BY-4.0` |
+| `built_at` | ISO-8601 UTC timestamp ending in `Z` |
+| `config`, `split` | dataset config and split used for the fetch |
+| `rows` | selected row indices, one case per row |
+| `files` | `{path, sha256}` for every pack file except `manifest.json`, sorted by path |
+
+Manifest policy:
+
+- Pin a revision. A moving ref cannot be verified later.
+- Take the license from the dataset card, not from an issue text (#316: the
+  card is CC-BY-4.0). Only the three allowlisted licenses are accepted.
+- Put the dataset attribution and license in the pack README.
+- List and hash every pack file except `manifest.json`. `verify` rejects an
+  unlisted file, a missing file, and a hash mismatch.
+- Treat a foreign or unverified pack as untrusted code, not data. `verify`
+  proves snapshot integrity, not content safety.
+- The verification skills from milestone #4
+  ([benchmark-checklist](../skills/benchmark-checklist/SKILL.md),
+  [principle-explain-the-number](../skills/principle-explain-the-number/SKILL.md),
+  [correct](../skills/correct/SKILL.md), #301 to #303) apply when you read a
+  pack result.
+
 ## Reading a sweep
 
 | Output | Meaning |

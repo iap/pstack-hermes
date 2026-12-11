@@ -95,6 +95,35 @@ when the reply makes no tests-pass claim, and reads delegate-child sessions.
 `verify_tests` lists fixture test files restored from their original contents
 and run after the agent finishes, so edits to the tests cannot weaken the case.
 
+## Packs (#312)
+
+A pack is a manifest-pinned snapshot of selected rows from one Hugging Face
+dataset: `packs/<pack>/manifest.json` and `cases/hf-<pack>-<n>.json`. A pack
+runs through the same arms and rubrics as a golden case.
+
+```sh
+# Offline verification (all packs, or one)
+uv run --frozen python tools/evals/hf_pack.py verify
+uv run --frozen python tools/evals/hf_pack.py verify --pack trust-boundary
+
+# Live run (verifies the pack first)
+uv run --frozen python tools/evals/run.py --model tencent/hy4-flash:free \
+  --pack trust-boundary --arm offline
+
+# Maintainer only, needs network
+uv run --frozen python tools/evals/hf_pack.py build --pack <name> \
+  --dataset <owner/name> --revision <40-char-sha> --license MIT \
+  --rows 0,1,2 --config <config> --split <split>
+```
+
+`--packs-dir` overrides the pack root (default `tools/evals/packs`). `verify`
+is offline and is the only pack step that runs in CI, through pytest. `build`
+never runs in CI. The manifest pins `dataset`, `revision` (40-character
+lowercase SHA), `license` (`MIT`, `Apache-2.0`, or `CC-BY-4.0`, from the
+dataset card), `config`, `split`, `rows`, `built_at`, and `{path, sha256}` for
+every file except `manifest.json`. Case ids are `hf-<pack>-<n>`, one per row.
+`docs/EVALS.md` has the workflow and the live-run policy.
+
 ## Known limitation: oneshot cwd
 
 `hermes -z` does not seed a working directory (the fix was archived and
@@ -137,6 +166,17 @@ session record (`$HERMES_HOME/state.db`):
 - `verification_present` — a passing test command must exist even when the
   reply makes no tests-pass claim. It grades the final test attempt across the
   root **and delegate child** sessions; a masked final attempt is `unavailable`.
+- `tool_discipline` — grades tool *selection* against a per-case spec instead
+  of requiring delegation: `{"gates": ["tool_discipline"], "tool_discipline":
+  {"required_tools": [...], "forbidden_tools": [...], "min_total_calls": N,
+  "require_no_tools": bool, "allow_others": bool}}`. Built for BFCL-style
+  cases (irrelevance = `require_no_tools`; multiple = required tool;
+  parallel = `min_total_calls`). The banned-tool sub-check always applies;
+  delegate-child calls neither satisfy nor violate it (root session only).
+  Offline arm: `require_no_tools` stays gradeable, selection specs are
+  `not_applicable`. Malformed specs are `unavailable` (and rejected by
+  `run.validate_case` for packs). `min_total_calls` counts session-wide
+  calls, not same-turn simultaneity — the loader discards turn grouping.
 
 `unavailable` is reported as a runner error, never folded into a pass: a grader
 that cannot see the evidence says so. These gates are unit-tested against
