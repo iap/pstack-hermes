@@ -508,19 +508,28 @@ def _ledger_head(comments: list[dict]) -> str | None:
 
 
 def _outside_fenced_blocks(text: str) -> str:
-    """Drop fenced code blocks so an example cannot act as a directive."""
+    """Drop fenced code blocks so an example cannot act as a directive.
+
+    Tracks the opener's character and length: a nested shorter fence inside a
+    longer block is content, not a closer, matching how Markdown renders it.
+    """
     kept: list[str] = []
-    fence: str | None = None
+    fence: tuple[str, int] | None = None
     for line in text.splitlines():
-        marker = re.match(r"^[ \t]*(`{3,}|~{3,})", line)
-        if fence is None and marker:
-            fence = marker.group(1)[0]
+        marker = re.match(r"^[ \t]*(`{3,}|~{3,})[ \t]*(\S.*)?$", line)
+        if fence is None:
+            if marker:
+                fence = (marker.group(1)[0], len(marker.group(1)))
+                continue
+            kept.append(line)
             continue
-        if fence is not None:
-            if marker and marker.group(1)[0] == fence:
-                fence = None
-            continue
-        kept.append(line)
+        if (
+            marker
+            and marker.group(1)[0] == fence[0]
+            and len(marker.group(1)) >= fence[1]
+            and not (marker.group(2) or "")
+        ):
+            fence = None
     return "\n".join(kept)
 
 

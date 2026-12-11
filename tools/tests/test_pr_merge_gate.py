@@ -315,6 +315,19 @@ def test_hidden_checked_example_cannot_replace_visible_boxes():
     assert any("bot-review box unchecked" in p and "Qodo" in p for p in problems)
 
 
+def test_nested_fenced_example_cannot_replace_visible_boxes():
+    body = (
+        "## Bot review (gate)\n"
+        "- [ ] Qodo [bot] findings triaged (fixed or answered with evidence) on this head\n"
+        "- [x] CodeRabbit feedback triaged when a review ran\n"
+        "- [x] All Bot 1 + Bot 2 review threads resolved\n"
+        "- [x] Round ledger comment updated\n"
+        "\n````\n```\n## Bot review (gate)\n- [x] Qodo [bot] findings triaged\n```\n````\n"
+    )
+    problems = gate.evaluate([CR_CLEAN], body)
+    assert any("bot-review box unchecked" in p and "Qodo" in p for p in problems)
+
+
 def test_verdict_present_uses_the_newest_run():
     success = run("CodeRabbit", "success") | {"id": 1}
     skipped = run("CodeRabbit", "skipped") | {"id": 2}
