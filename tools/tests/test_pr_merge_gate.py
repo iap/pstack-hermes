@@ -170,6 +170,30 @@ def test_later_skipped_run_supersedes_earlier_success_without_blocking():
     new = CR_CLEAN | {"conclusion": "skipped", "started_at": "2026-01-01T01:00:00Z", "id": 2}
     assert gate.evaluate([old, new], BODY_CLEAN) == []
 
+
+def test_coderabbit_failure_cleared_by_newer_success_under_another_name():
+    old = run("CodeRabbit", "failure") | {"id": 1}
+    new = run("CodeRabbit: pre-merge checks", "success") | {"id": 2}
+    assert gate.evaluate([old, new], BODY_CLEAN) == []
+
+
+def test_coderabbit_skipped_does_not_clear_earlier_failure():
+    bad = run("CodeRabbit", "failure") | {"id": 1}
+    skipped = run("CodeRabbit: pre-merge checks", "skipped") | {"id": 2}
+    problems = gate.evaluate([bad, skipped], BODY_CLEAN)
+    assert any("check failed: CodeRabbit" in p for p in problems)
+
+
+def test_coderabbit_noop_success_is_not_a_verdict():
+    bad = run("CodeRabbit", "failure") | {"id": 1}
+    noop = run("CodeRabbit", "success") | {
+        "id": 2,
+        "output": {"title": "Review skipped", "summary": "automatic reviews are disabled"},
+    }
+    problems = gate.evaluate([bad, noop], BODY_CLEAN)
+    assert any("check failed: CodeRabbit" in p for p in problems)
+    assert not gate._coderabbit_verdict_present([noop])
+
 def test_forged_success_does_not_supersede_real_skipped():
     forged = run("CodeRabbit", "success", app="evil-workflow") | {
         "started_at": "2026-01-01T02:00:00Z",
@@ -228,13 +252,38 @@ def test_ledger_no_qodo_is_head_specific_and_manual_only():
     head = "a" * 40
     body = (
         "<!-- round-ledger -->\n<!-- round-ledger:auto:start -->\n"
-        "- Qodo: no review on " + head + "\n<!-- round-ledger:auto:end -->\n"
+        f"- head: `{head}`\n- Qodo: no review on " + head + "\n<!-- round-ledger:auto:end -->\n"
         "<!-- round-ledger:manual -->\n- Qodo: no review on " + head + "\n"
     )
     assert gate._ledger_no_qodo(head, [_ledger_comment(body)])
     assert not gate._ledger_no_qodo("b" * 40, [_ledger_comment(body)])
     auto_only = body.replace("<!-- round-ledger:manual -->\n", "")
     assert not gate._ledger_no_qodo(head, [_ledger_comment(auto_only)])
+
+
+def _ledger_body(head, manual):
+    return (
+        "<!-- round-ledger -->\n<!-- round-ledger:auto:start -->\n"
+        f"- head: `{head}`\n<!-- round-ledger:auto:end -->\n"
+        "<!-- round-ledger:manual -->\n" + manual
+    )
+
+
+def test_ledger_waiver_must_be_a_standalone_line():
+    head = "a" * 40
+    for manual in (
+        f"- triage row: an earlier note said Qodo: no review on {head}\n",
+        f"> Qodo: no review on {head}\n",
+    ):
+        assert not gate._ledger_no_qodo(head, [_ledger_comment(_ledger_body(head, manual))])
+    assert gate._ledger_no_qodo(head, [_ledger_comment(_ledger_body(head, f"- Qodo: no review on {head}\n"))])
+
+
+def test_ledger_waiver_comes_from_the_comment_that_names_the_head():
+    a, b = "a" * 40, "b" * 40
+    selected = _ledger_comment(_ledger_body(a, ""))
+    stale_duplicate = _ledger_comment(_ledger_body(b, f"- Qodo: no review on {a}\n"))
+    assert not gate._ledger_no_qodo(a, [selected, stale_duplicate])
 
 
 def test_fork_pr_ignores_ledger_but_checks_qodo_head():
@@ -273,9 +322,9 @@ def test_required_box_needle_must_match_its_own_checked_box():
 def test_latest_qodo_commit_helper():
     comments = [
         {"id": 1, "user": {"login": "qodo-code-review[bot]"}, "created_at": "2026-01-01",
-         "body": "https://github.com/o/r/commit/" + "a" * 40},
+         "body": "<h3>Code Review by Qodo</h3> https://github.com/o/r/commit/" + "a" * 40},
         {"id": 2, "user": {"login": "qodo-code-review[bot]"}, "created_at": "2026-01-02",
-         "body": "old https://github.com/o/r/commit/" + "a" * 40
+         "body": "<h3>Code Review by Qodo</h3> old https://github.com/o/r/commit/" + "a" * 40
                  + " new https://github.com/o/r/commit/" + "b" * 40},
         {"id": 3, "user": {"login": "someone"}, "created_at": "2026-01-03",
          "body": "https://github.com/o/r/commit/" + "c" * 40},
@@ -283,6 +332,28 @@ def test_latest_qodo_commit_helper():
          "body": "https://github.com/o/r/commit/" + "d" * 40},
     ]
     assert gate._latest_qodo_commit(comments) == "b" * 40
+
+
+def test_qodo_coverage_requires_review_marker():
+    head = "a" * 40
+    ack = {
+        "id": 1, "user": {"login": "qodo-code-review[bot]"}, "created_at": "2026-01-01",
+        "body": "Working on https://github.com/o/r/commit/" + head + " (billing notice)",
+    }
+    assert gate._latest_qodo_commit([ack]) is None
+
+
+def test_qodo_commit_link_is_repo_scoped():
+    head = "a" * 40
+    other = {
+        "id": 1, "user": {"login": "qodo-code-review[bot]"}, "created_at": "2026-01-01",
+        "body": "<h3>Code Review by Qodo</h3> https://github.com/other/repo/commit/" + head,
+    }
+    assert gate._latest_qodo_commit([other], "iap/pstack-hermes") is None
+    own = other | {
+        "body": "<h3>Code Review by Qodo</h3> https://github.com/iap/pstack-hermes/commit/" + head,
+    }
+    assert gate._latest_qodo_commit([own], "iap/pstack-hermes") == head
 
 def test_late_completion_does_not_supersede_newer_started_run():
     old = CR_CLEAN | {
@@ -379,6 +450,15 @@ def test_offline_mode_fails_closed_unless_allowed(tmp_path, capsys):
         ["1", "--json", str(runs), "--body-file", str(body), "--allow-incomplete"]
     ) == 0
     assert gate.main(["1", "--json", str(runs)]) == 2
+
+
+def test_offline_json_must_be_a_check_run_list(tmp_path, capsys):
+    runs = tmp_path / "runs.json"
+    body = tmp_path / "body.md"
+    runs.write_text(gate.json.dumps({"check_runs": []}), encoding="utf-8")
+    body.write_text(BODY_CLEAN, encoding="utf-8")
+    assert gate.main(["1", "--json", str(runs), "--body-file", str(body)]) == 2
+    assert "JSON array" in capsys.readouterr().err
 
 
 def test_queued_newer_run_without_start_time_supersedes_older_success():

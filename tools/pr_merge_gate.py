@@ -10,7 +10,8 @@ Green CI is not the merge gate. The repository requires all of:
 
 This tool checks the machine-readable half: the check runs (CI green, no
 failed or unfinished run, CodeRabbit runs provenance-checked when present),
-the head named by the latest Qodo comment, the unchecked boxes in the PR
+the head named by the latest Qodo review comment (marker and repo-scoped
+commit link), the unchecked boxes in the PR
 body's ``## Bot review (gate)`` section, unresolved review threads, and that
 the round-ledger comment names the current head
 (same-repo PRs only; the ledger workflow does not publish for forks). Qodo
@@ -58,6 +59,12 @@ UNFINISHED = {"QUEUED", "IN_PROGRESS", "WAITING", "REQUESTED", "PENDING", "EXPEC
 STALE = {"STALE"}
 QODO_LOGINS = frozenset({"qodo-code-review[bot]", "qodo-code-review"})
 QODO_COMMIT_RE = re.compile(r"github\.com/[^/\s]+/[^/\s]+/commit/([0-9a-f]{40})")
+# Only Qodo's review comment certifies coverage. Acknowledgment, billing, and
+# quoted replies can carry commit links too, and they are not a review.
+QODO_REVIEW_MARKER_RE = re.compile(r"code review by qodo", re.IGNORECASE)
+# A CodeRabbit success whose summary says skipped, no files, or rate-limited is
+# a no-op, not a verdict (docs/agent/bot-reviews.md "SHA check").
+CODERABBIT_NOOP_RE = re.compile(r"skip|no (?:reviewable )?files|rate.?limit", re.IGNORECASE)
 
 BOT_SECTION_RE = re.compile(r"^##\s+Bot review \(gate\).*?$", re.MULTILINE)
 NEXT_SECTION_RE = re.compile(r"^##\s+", re.MULTILINE)
@@ -105,24 +112,37 @@ def _login(entry: dict) -> str:
     return str(user.get("login") or "").casefold() if isinstance(user, dict) else ""
 
 
-def _reviewed_head_of(body: str) -> str | None:
-    """Head SHA a Qodo comment reviewed: its last commit link (the footer).
+def _qodo_commit_re(repo: str | None) -> re.Pattern[str]:
+    """Commit-link pattern scoped to the PR's repository when it is known."""
+    if not repo or "/" not in repo:
+        return QODO_COMMIT_RE
+    owner, _, name = repo.partition("/")
+    return re.compile(
+        rf"github\.com/{re.escape(owner)}/{re.escape(name)}/commit/([0-9a-f]{{40}})",
+        re.IGNORECASE,
+    )
 
-    Qodo comments can mention an earlier commit before the reviewed-head
-    footer, so only the last link names the reviewed head; a single-link
-    review is accepted as before.
+
+def _reviewed_head_of(body: str, repo: str | None = None) -> str | None:
+    """Head SHA a Qodo review comment reviewed: its last commit link (footer).
+
+    Only a comment carrying Qodo's review marker counts. Qodo comments can
+    mention an earlier commit before the reviewed-head footer, so only the last
+    link names the reviewed head; a single-link review is accepted as before.
     """
-    matches = QODO_COMMIT_RE.findall(body or "")
+    if not QODO_REVIEW_MARKER_RE.search(body or ""):
+        return None
+    matches = _qodo_commit_re(repo).findall(body or "")
     return matches[-1] if matches else None
 
 
-def _latest_qodo_commit(comments: list[dict]) -> str | None:
-    """Head SHA named by the newest Qodo issue comment that records one."""
+def _latest_qodo_commit(comments: list[dict], repo: str | None = None) -> str | None:
+    """Head SHA named by the newest Qodo review comment that records one."""
     found: list[tuple[str, int, str]] = []
     for comment in comments:
         if _login(comment) not in QODO_LOGINS:
             continue
-        reviewed = _reviewed_head_of(str(comment.get("body") or ""))
+        reviewed = _reviewed_head_of(str(comment.get("body") or ""), repo)
         if reviewed:
             found.append(
                 (
@@ -148,6 +168,51 @@ def bot_section(body: str) -> tuple[list[str], list[str]] | None:
         # A heading with the boxes deleted is not an attestation; treat it as absent.
         return None
     return checked, unchecked
+
+
+def _coderabbit_noop(entry: dict) -> bool:
+    """True when a CodeRabbit run's own summary says it reviewed nothing."""
+    output = entry.get("output")
+    text = ""
+    if isinstance(output, dict):
+        text = f"{output.get('title') or ''} {output.get('summary') or ''}"
+    return bool(CODERABBIT_NOOP_RE.search(text))
+
+
+def _coderabbit_problems(check_runs: list[dict], key) -> list[str]:
+    """CodeRabbit failures across check names, cleared only by a later success.
+
+    CodeRabbit's check name varies between runs, so a per-name dedupe can keep
+    a stale failure forever. A skipped, neutral, or no-op run is not a verdict
+    and never clears an earlier failure; a later non-no-op success does.
+    """
+    runs = [
+        entry
+        for entry in check_runs or []
+        if _app(entry) == CODERABBIT_APP and not entry.get("_synthetic")
+    ]
+    if not runs:
+        return []
+    ordered = sorted(runs, key=key)
+
+    def last(predicate) -> dict | None:
+        return next((entry for entry in reversed(ordered) if predicate(entry)), None)
+
+    success = last(lambda e: _conclusion(e) == "SUCCESS" and not _coderabbit_noop(e))
+    failure = last(lambda e: _conclusion(e) in FAILING or _conclusion(e) in STALE)
+    if failure is not None and (success is None or key(failure) > key(success)):
+        return [f"check failed: {_name(failure)} ({_conclusion(failure)})"]
+    return []
+
+
+def _coderabbit_verdict_present(check_runs: list[dict]) -> bool:
+    """True when a CodeRabbit run on this head concluded a real clean review."""
+    return any(
+        _app(entry) == CODERABBIT_APP
+        and _conclusion(entry) == "SUCCESS"
+        and not _coderabbit_noop(entry)
+        for entry in check_runs or []
+    )
 
 
 def evaluate(
@@ -177,7 +242,11 @@ def evaluate(
         # and exist even when started_at is null (queued runs), so id is the
         # primary key; the start stamp breaks ties for id-less entries.
         stamp = entry.get("started_at") or entry.get("created_at") or ""
-        return (int(entry.get("id") or 0), str(stamp))
+        try:
+            run_id = int(entry.get("id") or 0)
+        except (TypeError, ValueError):
+            run_id = 0
+        return (run_id, str(stamp))
 
     latest: dict[tuple[str, str], dict] = {}
     synthetic: list[dict] = []
@@ -188,7 +257,11 @@ def evaluate(
             # can never hide an unexplained page-level failure.
             synthetic.append(entry)
             continue
-        key = (_name(entry), _app(entry))
+        app = _app(entry)
+        # CodeRabbit reviews are one per app: its check name varies between
+        # runs ("CodeRabbit", "CodeRabbit: pre-merge checks"), so keying on the
+        # name too lets a stale failed run outlive a newer success.
+        key = ("", app) if app == CODERABBIT_APP else (_name(entry), app)
         if key not in latest or _latest_key(entry) >= _latest_key(latest[key]):
             latest[key] = entry
 
@@ -209,7 +282,9 @@ def evaluate(
             problems.append(f"check not finished: {name} (status={status or conclusion})")
             continue
         if conclusion in FAILING or conclusion in STALE:
-            problems.append(f"check failed: {name} ({conclusion})")
+            # The CodeRabbit leg owns its own failures below, across names.
+            if app != CODERABBIT_APP:
+                problems.append(f"check failed: {name} ({conclusion})")
             continue
         if looks_like_coderabbit and app != CODERABBIT_APP:
             # CodeRabbit reviews are owner-optional, so a missing or skipped
@@ -225,6 +300,8 @@ def evaluate(
                     f"{name} check has no app provenance; "
                     "a matching name is not a bot verdict"
                 )
+
+    problems.extend(_coderabbit_problems(check_runs, _latest_key))
 
     if head_sha is not None:
         if qodo_commit != head_sha and not qodo_no_review:
@@ -326,13 +403,13 @@ def _threads_page(page: object, seen_cursors: set[str]) -> tuple[int, str | None
     return unresolved, cursor
 
 
-def _ledger_head(comments: list[dict]) -> str | None:
-    """Head SHA from the workflow-owned ledger comment's generated block.
+def _select_ledger(comments: list[dict]) -> tuple[str | None, str]:
+    """(head, manual text) from the same workflow-owned ledger comment.
 
     Uses the first github-actions[bot] comment carrying the ledger marker that
-    yields a valid generated head. Only text between the auto markers counts;
-    a malformed duplicate does not hide a later valid ledger, and manual text
-    is never used as a fallback.
+    yields a valid generated head. Only text between the auto markers names the
+    head, and the manual section is read from that same comment: a stale
+    duplicate must not supply a waiver for a head it does not own.
     """
     for comment in comments:
         author = str((comment.get("user") or {}).get("login") or "")
@@ -345,29 +422,33 @@ def _ledger_head(comments: list[dict]) -> str | None:
             continue
         match = re.search(r"- head: `([0-9a-f]{40})`", body_text[start:end])
         if match:
-            return match.group(1)
-    return None
+            _, marker, manual = body_text.partition("<!-- round-ledger:manual -->")
+            return match.group(1), manual if marker else ""
+    return None, ""
 
 
-def _ledger_manual_matches(pattern: re.Pattern[str], comments: list[dict]) -> bool:
-    """True when the ledger comment's manual section matches `pattern`."""
-    for comment in comments:
-        author = str((comment.get("user") or {}).get("login") or "")
-        body_text = str(comment.get("body") or "")
-        if author != "github-actions[bot]" or "<!-- round-ledger -->" not in body_text:
-            continue
-        _, marker, manual = body_text.partition("<!-- round-ledger:manual -->")
-        if marker and pattern.search(manual):
-            return True
-    return False
+def _ledger_head(comments: list[dict]) -> str | None:
+    """Head SHA from the workflow-owned ledger comment's generated block."""
+    return _select_ledger(comments)[0]
 
 
 def _ledger_no_qodo(head: str, comments: list[dict]) -> bool:
-    """True when the ledger's manual section records `Qodo: no review on <head>`."""
+    """True when the ledger's manual section records `Qodo: no review on <head>`.
+
+    The waiver must be a standalone line in the same ledger comment that names
+    this head. Free text anywhere in the section (a quotation, a triage row)
+    does not waive the Qodo coverage leg.
+    """
     if not head:
         return False
-    pattern = re.compile(rf"Qodo:\s*no review on\s*`?{re.escape(head)}`?", re.IGNORECASE)
-    return _ledger_manual_matches(pattern, comments)
+    ledger_head, manual = _select_ledger(comments)
+    if ledger_head != head:
+        return False
+    pattern = re.compile(
+        rf"^\s*[-*]?\s*Qodo:\s*no review on\s*`?{re.escape(head)}`?\s*$",
+        re.IGNORECASE | re.MULTILINE,
+    )
+    return bool(pattern.search(manual))
 
 
 def _ledger_applies(head_repo: str | None, repo: str) -> bool:
@@ -461,7 +542,7 @@ def fetch(
     comment_pages: list[list[dict]] = comments_obj if isinstance(comments_obj, list) else [comments_obj]  # type: ignore[assignment]
     comments = [c for page in comment_pages for c in (page or [])]
     ledger_head = _ledger_head(comments)
-    qodo_commit = _latest_qodo_commit(comments)
+    qodo_commit = _latest_qodo_commit(comments, repo)
     qodo_no_review = _ledger_no_qodo(sha, comments)
 
     pull_obj = gh_json(["gh", "api", f"repos/{repo}/pulls/{pr}"])
@@ -515,6 +596,12 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if offline:
             runs = json.loads(Path(args.runs_file).read_text(encoding="utf-8"))
+            if not isinstance(runs, list) or not all(isinstance(e, dict) for e in runs):
+                print(
+                    "merge-gate: --json must be a JSON array of check-run objects",
+                    file=sys.stderr,
+                )
+                return 2
             body = Path(args.body_file).read_text(encoding="utf-8")
             unresolved_threads = None
             ledger_head = None
@@ -559,6 +646,12 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print(f"PR #{args.pr}: machine-checkable merge gate is clean")
             print("  still human: Qodo triage, local gates")
+            has_coderabbit_run = any(_app(e) == CODERABBIT_APP for e in runs)
+            if has_coderabbit_run and not _coderabbit_verdict_present(runs):
+                print(
+                    "  CodeRabbit: no clean verdict on this head "
+                    "(skipped/neutral/no-op; owner-optional, not a merge blocker)"
+                )
         return 0
 
     print(f"PR #{args.pr}: MERGE BLOCKED", file=sys.stderr)
