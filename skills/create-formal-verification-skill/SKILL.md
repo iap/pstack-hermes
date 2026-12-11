@@ -64,4 +64,4 @@ If the toolchain is unavailable, run the fallback end to end and record exactly 
 
 ## 6. Hand off
 
-Report what was verified, the tool and why, the bounds, the findings in plain words, how to run it, and what it does not cover. Suggest a second target only if it is close. If the generated skill has a feature map, point the user at `maintain-verification-skill` for upkeep; otherwise keep the coverage record and sync commit in the generated skill.
+Report what was verified, the tool and why, the bounds, the findings in plain words, how to run it, and what it does not cover. Suggest a second target only if it is close. If the generated skill has a feature map, point the user at `maintain-verification-skill` for upkeep. For formal-verification upkeep after later code changes, point at `maintain-formal-verification-skill`; otherwise keep the coverage record and sync commit in the generated skill.
