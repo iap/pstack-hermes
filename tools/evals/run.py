@@ -528,7 +528,11 @@ def run_protected_tests(case: dict, project: Path, protected: Path) -> list[str]
     for name in names:
         if name not in fixtures:
             return [f"protected test: no fixture for {name}"]
-    env = {**os.environ, "PYTHONPATH": str(protected)}
+    # PYTHONDONTWRITEBYTECODE: reseeding the protected tree within the same
+    # second with a same-size module would otherwise reuse stale .pyc
+    # (source mtime is stored in whole seconds; bug-fix swaps can be
+    # size-neutral), silently grading the pre-fix code.
+    env = {**os.environ, "PYTHONPATH": str(protected), "PYTHONDONTWRITEBYTECODE": "1"}
     try:
         proc = subprocess.run(
             [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *names],
