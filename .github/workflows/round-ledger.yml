@@ -203,7 +203,7 @@ jobs:
             # command substitution or globbing, whatever they contain.
             {
               printf '%s\n' '<!-- round-ledger -->' '## Round ledger' '' '<!-- round-ledger:auto:start -->'
-              printf -- '- head: `%s`\n' "$HEAD"
+              printf -- '- head: \140%s\140\n' "$HEAD"
               printf -- '- CI checks: %s\n' "$checks_display"
               printf -- '- CodeRabbit check: %s\n' "$cr_display"
               printf -- '- Qodo latest review: %s (commit: %s)\n' "$qodo_at" "$qodo_sha"
