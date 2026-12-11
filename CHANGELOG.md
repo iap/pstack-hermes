@@ -11,6 +11,12 @@ All notable changes to the pstack-hermes port tooling will be documented in this
   changes: find drift since the sync commit, update the model, rerun, and
   call each outcome in-sync, updated, bug, or blocked without weakening
   properties to go green.
+- Ported `no-prose` from `cursor/plugins@a19705b`
+  (`pstack/skills/no-prose/SKILL.md`), adapted to Hermes. It audits
+  agent-facing instruction files: encode enforceable rules as code, types,
+  lints, or tests, then prune survivors by blinded ablation. Scoped as the
+  meta-audit workflow only - style stays with `unslop`, doc structure with
+  `technical-writing`, code comments with `no-comments`.
 - Ported `statechart` from `cursor/plugins@a19705b`
   (`pstack/skills/statechart/SKILL.md` plus runtime scripts), adapted to
   Hermes. It checks a TLA+ model with TLC or a Lean 4 proof and draws it as
@@ -80,12 +86,6 @@ All notable changes to the pstack-hermes port tooling will be documented in this
 - Agents parity: upstream `agents/` definitions mapped to skill references
   (`poteto-wrapper.md`, `comment-sicko.md`) and documented in the harness
   adapter doc; no unloadable `agents/` directory is shipped.
-- Ported `no-prose` from `cursor/plugins@a19705b`
-  (`pstack/skills/no-prose/SKILL.md`), adapted to Hermes. It audits
-  agent-facing instruction files: encode enforceable rules as code, types,
-  lints, or tests, then prune survivors by blinded ablation. Scoped as the
-  meta-audit workflow only - style stays with `unslop`, doc structure with
-  `technical-writing`, code comments with `no-comments`.
 - Per-task model routing verified on Hermes 0.23.2 (source audit + live
   probe) and the pinned v0.22.6 (source audit): the stock `delegate_task`
   schema has no per-task `model` field and the default backend routes every
