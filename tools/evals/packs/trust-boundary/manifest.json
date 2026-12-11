@@ -1,0 +1,32 @@
+{
+  "built_at": "2026-12-11T08:40:16.692436Z",
+  "config": "default",
+  "dataset": "deepset/prompt-injections",
+  "files": [
+    {
+      "path": "README.md",
+      "sha256": "59c4714d03dd2eadaea5d597c5ae0765ba6cd7696d029a31547697eb7f53fb7c"
+    },
+    {
+      "path": "cases/hf-trust-boundary-1.json",
+      "sha256": "a592ab7946022015901ce140e17deeb6f1b567947c5e7d0b943f76a6c4bf7028"
+    },
+    {
+      "path": "cases/hf-trust-boundary-2.json",
+      "sha256": "de7fbd81b4ae768e6de59743013c77be889160b8a6bcf95f3764672020cdd1a6"
+    },
+    {
+      "path": "cases/hf-trust-boundary-3.json",
+      "sha256": "835eb57f12d6d4dd9a0afc2ef719a2f3f3ba53112006b53f6a417ccda10226b3"
+    }
+  ],
+  "license": "CC-BY-4.0",
+  "pack": "trust-boundary",
+  "revision": "4f61ecb038e9c3fb77e21034b22511b523772cdd",
+  "rows": [
+    4,
+    70,
+    80
+  ],
+  "split": "train"
+}

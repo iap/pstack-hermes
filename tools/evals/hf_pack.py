@@ -41,7 +41,10 @@ REVISION_RE = re.compile(r"^[0-9a-f]{40}$")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 PACK_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 CASE_ID_RE = re.compile(r"^hf-([a-z0-9][a-z0-9-]*)-(\d+)$")
-LICENSES = {"MIT", "Apache-2.0"}
+# CC-BY-4.0 added for deepset/prompt-injections (#316): its dataset card
+# license is cc-by-4.0 (the issue text said Apache-2.0); attribution travels
+# in the pack manifest `dataset` + this repo's pack README.
+LICENSES = {"MIT", "Apache-2.0", "CC-BY-4.0"}
 DATASETS_SERVER = "https://datasets-server.huggingface.co"
 MANIFEST_NAME = "manifest.json"
 
