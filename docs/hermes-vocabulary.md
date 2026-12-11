@@ -27,11 +27,12 @@ Single mapping home for every Cursor-to-hermes vocabulary pair this package enfo
 | `hermesbot` | `grokbot` / `make-bot-ui` / Tailscale bot |
 | `skill_manage` (local/tap only) | Cursor `create-skill` |
 
+| panel from `tools/assets/model-panel.json` | hand-tuned shipped `config/models.json` |
+
 > `disable-model-invocation: true` on shipped skills is advisory under Hermes
 > (verified on 0.23.2: `agent/skill_utils.py` `_CONDITION_KEYS` does not
 > include it and the prompt builder never reads it) - skills carrying it may
 > still be advertised to the model; invoke opt-in skills deliberately by name.
-| panel from `tools/assets/model-panel.json` | hand-tuned shipped `config/models.json` |
 
 Tool names: `search_files` for `Glob`/`Grep`, `read_file` for `Read`.
 
