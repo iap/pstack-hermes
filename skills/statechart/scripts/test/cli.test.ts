@@ -912,11 +912,11 @@ test("a view with a group in a theme color draws that color and names the group 
   assert.equal(r.status, 0);
   const chart = read(path.join(r.out, "chart.mmd"));
   assert.match(chart, /^title: "Login"$/m);
-  const esc = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const chartLines = chart.split("\n");
   const id = chart.match(/^ {2}(s\d+): Signed in$/m)?.[1];
-  assert.match(chart, new RegExp(`^ {2}class ${esc(id ?? "")} teal$`, "m"));
+  assert.ok(chartLines.includes(`  class ${id} teal`));
   const legend = chart.match(/^ {4}(lg\d+): Done$/m)?.[1];
-  assert.match(chart, new RegExp(`^ {2}class ${esc(legend ?? "")} teal$`, "m"));
+  assert.ok(chartLines.includes(`  class ${legend} teal`));
 });
 
 const byX = (labels: unknown[]) => `export const state = (v) => ${JSON.stringify(labels)}[v.x];\n`;

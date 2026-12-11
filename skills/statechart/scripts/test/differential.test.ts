@@ -224,10 +224,13 @@ function viewOf(v: NonNullable<Model["view"]>, vars: string[], actions: string[]
   const state = {
     string: `pick(VARS.map((n) => v[n]), 0)`,
     parents: `[pick(v[VARS[0]], 1), pick(VARS.map((n) => v[n]), 2)]`,
+    // codeql[js/code-construction] Test fixture: builds a view module from this suite's own literal cases via JSON.stringify.
     regions: `Object.fromEntries(${JSON.stringify(v.regions)}.map((r, k) => [r, pick(v[VARS[k % VARS.length]], k)]))`,
   }[v.form];
   const lines = [
+    // codeql[js/code-construction] Test fixture: builds a view module from this suite's own literal cases via JSON.stringify.
     `const VARS = ${JSON.stringify(vars)};`,
+    // codeql[js/code-construction] Test fixture: builds a view module from this suite's own literal cases via JSON.stringify.
     `const LABELS = ${JSON.stringify(v.labels)};`,
     "const pick = (value, salt, from = LABELS) => {",
     "  let h = salt;",
@@ -240,15 +243,19 @@ function viewOf(v: NonNullable<Model["view"]>, vars: string[], actions: string[]
   if (steps) {
     const labels = actions.map((a, k) => [a, k < steps.length ? steps[k] : a]);
     lines.push(
+      // codeql[js/code-construction] Test fixture: builds a view module from this suite's own literal cases via JSON.stringify.
       `const STEPS = new Map(${JSON.stringify(labels)});`,
       "export const step = (action) => STEPS.get(action);",
     );
   }
+  // codeql[js/code-construction] Test fixture: builds a view module from this suite's own literal cases via JSON.stringify.
   if (v.title) lines.push(`export const title = ${JSON.stringify(v.title)};`);
   if (v.groups) {
     const colors = v.groups.map((g, k) => [g, COLORS[k]]);
     lines.push(
+      // codeql[js/code-construction] Test fixture: builds a view module from this suite's own literal cases via JSON.stringify.
       `export const colors = Object.fromEntries(${JSON.stringify(colors)});`,
+      // codeql[js/code-construction] Test fixture: builds a view module from this suite's own literal cases via JSON.stringify.
       `export const group = (v) => pick(v[VARS[0]], 3, ${JSON.stringify(v.groups)});`,
     );
   }
