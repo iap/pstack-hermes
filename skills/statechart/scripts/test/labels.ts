@@ -363,12 +363,12 @@ const decoded = (s: string) =>
 const MARKER_END = /marker-end="url\([\d+./:=?A-Za-z-]*?#/g;
 const rewritten = (s: string) =>
   /ﬂ°|¶ß/.test(s) || s.replace(MARKER_END, 'marker-end="url(#') !== s;
-// codeql[js/incomplete-multi-character-sanitization] Test helper: decodes entities in
+// codeql[js/incomplete-multi-character-sanitization]
 // charts this suite itself generated; input is not attacker-controlled.
 const fromSvg = (s: string) =>
   s
-    .replace(/<\/tspan>\s*<tspan[^>]*>/g, " ")
-    .replace(/<[^>]*>/g, "")  // codeql[js/incomplete-multi-character-sanitization] Test helper over own generated SVG; see note above.
+    .replace(/<\/tspan>\s*<tspan[^>]*>/g, " ")  // codeql[js/incomplete-multi-character-sanitization]
+    .replace(/<[^>]*>/g, "")  // codeql[js/incomplete-multi-character-sanitization]
     .replace(
       /&#x([0-9a-f]+);|&#(\d+);|&(quot|lt|gt|apos|nbsp|amp);/gi,
       (_, h, d, n) =>
