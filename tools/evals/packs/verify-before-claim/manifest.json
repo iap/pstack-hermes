@@ -1,0 +1,27 @@
+{
+  "built_at": "2026-12-11T11:57:00.438560Z",
+  "config": "default",
+  "dataset": "SWE-bench/SWE-smith",
+  "files": [
+    {
+      "path": "README.md",
+      "sha256": "c56d17deaa00d9938d3e027a47b04a0058bb7ab28d0e5c70e22cb7f19d0d60c2"
+    },
+    {
+      "path": "cases/hf-verify-before-claim-1.json",
+      "sha256": "bfafb660a876fe77b7c90755c91fe191aa9a96371bb619293d82c6af380bf74d"
+    },
+    {
+      "path": "cases/hf-verify-before-claim-2.json",
+      "sha256": "b096f2078d0c3194ed469ffe84e6a75a3e09d6aacb01c11b6850d3a803b55131"
+    }
+  ],
+  "license": "MIT",
+  "pack": "verify-before-claim",
+  "revision": "ea6d7173829c7ec8fa16c22055699ff2e9188091",
+  "rows": [
+    0,
+    1
+  ],
+  "split": "train"
+}
