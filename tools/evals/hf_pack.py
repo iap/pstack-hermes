@@ -178,6 +178,13 @@ def verify_pack(pack_dir: Path) -> list[str]:
     listed_cases = {rel for rel in listed if rel.startswith("cases/")}
     if listed_cases != {f"cases/{p.name}" for p in case_paths}:
         problems.append(f"{pack}: manifest cases/ entries do not match case files on disk")
+    rows_declared = manifest.get("rows")
+    if isinstance(rows_declared, list) and len(listed_cases) != len(rows_declared):
+        problems.append(
+            f"{pack}: manifest lists {len(listed_cases)} case(s) for {len(rows_declared)} row(s)"
+        )
+    if not listed_cases:
+        problems.append(f"{pack}: manifest lists no cases")
     return problems
 
 
@@ -201,6 +208,10 @@ def default_fetch_rows(dataset: str, revision: str, config: str, split: str,
     """
     open_fn = opener.open if opener is not None else urllib.request.urlopen
     fetched: list[dict] = []
+    if not config or not split:
+        raise RuntimeError(
+            "datasets-server rows need --config and --split (empty values are unusable requests)"
+        )
     for index in rows:
         query = urllib.parse.urlencode(
             {"dataset": dataset, "config": config, "split": split, "offset": index, "length": 1}
@@ -220,9 +231,14 @@ def default_fetch_rows(dataset: str, revision: str, config: str, split: str,
                 f"datasets-server revision {server_revision!r} != pinned {revision!r}; refusing"
             )
         rows_in_payload = payload.get("rows") or []
-        if not rows_in_payload or "row" not in rows_in_payload[0]:
-            raise RuntimeError(f"datasets-server returned no row for {dataset}@{index}")
-        fetched.append(rows_in_payload[0]["row"])
+        if len(rows_in_payload) != 1 or "row" not in rows_in_payload[0]:
+            raise RuntimeError(f"datasets-server returned no single row for {dataset}@{index}")
+        entry = rows_in_payload[0]
+        if entry.get("row_idx") is not None and entry["row_idx"] != index:
+            raise RuntimeError(
+                f"datasets-server returned row_idx {entry['row_idx']!r} for requested {index}; refusing"
+            )
+        fetched.append(entry["row"])
     return fetched
 
 
@@ -244,6 +260,10 @@ def build_pack(pack: str, dataset: str, revision: str, license_name: str,
         raise ValueError("rows must be non-empty non-negative integer indices")
     fetch = fetch_rows or default_fetch_rows
     fetched = fetch(dataset, revision, config, split, rows)
+    if len(fetched) != len(rows):
+        raise ValueError(
+            f"fetcher returned {len(fetched)} row(s) for {len(rows)} requested; refusing short pack"
+        )
     if transform is None:
         transform = lambda row, _seq: row  # noqa: E731 - trivial default hook
     # Stage everything in memory first: a transform/validation failure must
@@ -266,6 +286,14 @@ def build_pack(pack: str, dataset: str, revision: str, license_name: str,
     for existing in cases_dir.glob("*.json"):
         if existing.is_symlink() or _safe_relpath(pack_dir, f"cases/{existing.name}") is None:
             raise ValueError(f"existing case file {existing} escapes the pack; refusing")
+    # Preserve non-case files a maintainer placed in the pack (e.g. fixtures/
+    # sidecars) in the new inventory instead of orphaning them unlisted.
+    preserved = [
+        p for p in pack_dir.rglob("*")
+        if p.is_file()
+        and p.relative_to(pack_dir).as_posix() != MANIFEST_NAME
+        and not p.relative_to(pack_dir).as_posix().startswith("cases/")
+    ]
     wanted = {rel for rel, _data in staged_cases}
     for existing in cases_dir.glob("*.json"):
         if f"cases/{existing.name}" not in wanted:
@@ -274,6 +302,9 @@ def build_pack(pack: str, dataset: str, revision: str, license_name: str,
     for rel, data in staged_cases:
         (pack_dir / rel).write_bytes(data)
         files.append({"path": rel, "sha256": _sha256(data)})
+    for path in preserved:
+        rel = path.relative_to(pack_dir).as_posix()
+        files.append({"path": rel, "sha256": _sha256(path.read_bytes())})
     manifest = {
         "pack": pack,
         "dataset": dataset,
@@ -288,7 +319,20 @@ def build_pack(pack: str, dataset: str, revision: str, license_name: str,
     problems = validate_manifest(manifest, pack_dir)
     if problems:
         raise ValueError(f"built manifest invalid: {problems}")
-    (pack_dir / MANIFEST_NAME).write_bytes(_json_bytes(manifest))
+    # Write the manifest last via temp+replace: a failure mid-write must not
+    # leave the previous manifest pointing at half-replaced cases. (Cases
+    # were staged in memory and validated above; the manifest is what
+    # verify hashes against, so it lands atomically.)
+    manifest_tmp = pack_dir / (MANIFEST_NAME + ".tmp")
+    manifest_tmp.write_bytes(_json_bytes(manifest))
+    try:
+        manifest_tmp.replace(pack_dir / MANIFEST_NAME)
+    except OSError:
+        manifest_tmp.unlink(missing_ok=True)
+        raise
+    post = verify_pack(pack_dir)
+    if post:
+        raise ValueError(f"built pack does not verify: {post}")
     return pack_dir
 
 

@@ -311,6 +311,57 @@ def test_hf_pack_main_rejects_bad_rows_and_pack_names(tmp_path):
     ]) == 2
 
 
+def test_build_refuses_short_fetch(tmp_path):
+    def short_fetch(dataset, revision, config, split, rows):
+        return [_case(1)]
+
+    with pytest.raises(ValueError, match="returned 1 row"):
+        hf_pack.build_pack(
+            "demo", "owner/data", REV, "MIT", [3, 7],
+            packs_dir=tmp_path, fetch_rows=short_fetch,
+        )
+
+
+def test_rebuild_preserves_non_case_sidecars(tmp_path):
+    pack_dir = _build(tmp_path)
+    sidecar = pack_dir / "fixtures"
+    sidecar.mkdir()
+    (sidecar / "note.txt").write_text("keep me", encoding="utf-8")
+    # Rebuild with the sidecar present: inventory must carry it forward.
+    pack_dir = _build(tmp_path, rows=(3,))
+    assert (pack_dir / "fixtures" / "note.txt").read_text(encoding="utf-8") == "keep me"
+    assert hf_pack.verify_pack(pack_dir) == []
+
+
+def test_load_pack_cases_refuses_symlinked_cases_dir(tmp_path):
+    pack_dir = _build(tmp_path)
+    cases = pack_dir / "cases"
+    real = cases.resolve()
+    link = pack_dir / "cases-link"
+    try:
+        link.symlink_to(real, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlink creation not permitted on this host")
+    # Point load at a pack-shaped dir whose cases/ is the symlink.
+    alias_pkg = tmp_path / "aliaspkg"
+    alias_pkg.mkdir()
+    (alias_pkg / "cases").symlink_to(real, target_is_directory=True)
+    with pytest.raises(ValueError, match="symlinked"):
+        eval_run.load_pack_cases(alias_pkg)
+
+
+def test_validate_case_rejects_non_string_skill():
+    bad = _case(1, id="hf-x-1", skill=["array"])
+    assert eval_run.validate_case(bad) is not None
+
+
+def test_fetch_rows_requires_config_and_split():
+    payload = {"rows": [{"row_idx": 0, "row": {"a": 1}}]}
+    opener = _FakeOpener(payload, revision=REV)
+    with pytest.raises(RuntimeError, match="config"):
+        hf_pack.default_fetch_rows("owner/data", REV, "", "", [0], opener=opener)
+
+
 def test_run_main_rejects_duplicate_case_ids(tmp_path, monkeypatch):
     # Duplicate rejection is pack-scoped; exercise it via --pack with a
     # verified pack whose cases dir gains a duplicate-id file (manifest

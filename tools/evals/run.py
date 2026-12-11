@@ -85,8 +85,21 @@ def load_golden(directory: Path = GOLDEN_DIR) -> list[dict]:
 
 
 def load_pack_cases(pack_dir: Path) -> list[dict]:
-    """Load cases from a pack's cases/ directory (opt-in via --pack)."""
-    return load_golden(pack_dir / "cases")
+    """Load cases from a pack's cases/ directory (opt-in via --pack).
+
+    main() hash-verifies the pack before calling this; the containment
+    re-check here keeps direct callers honest too (a symlinked cases/
+    directory is refused instead of followed outside the pack).
+    """
+    cases_dir = pack_dir / "cases"
+    if cases_dir.is_symlink() or not cases_dir.is_dir():
+        raise ValueError(f"pack cases directory missing or symlinked: {cases_dir}")
+    cases = []
+    for path in sorted(cases_dir.glob("*.json")):
+        if path.is_symlink() or not path.resolve().is_relative_to(pack_dir.resolve()):
+            raise ValueError(f"pack case {path} escapes the pack")
+        cases.append(json.loads(path.read_text(encoding="utf-8")))
+    return cases
 
 
 def validate_case(case: dict) -> str | None:
@@ -105,6 +118,9 @@ def validate_case(case: dict) -> str | None:
     prompt = case.get("prompt")
     if not isinstance(prompt, str) or not prompt:
         return f"{case_id}: prompt must be a non-empty string"
+    skill_value = case.get("skill")
+    if skill_value is not None and not isinstance(skill_value, str):
+        return f"{case_id}: skill must be a string"
     expect = case.get("expect")
     if not isinstance(expect, dict):
         return f"{case_id}: expect must be an object"
@@ -739,7 +755,11 @@ def main(argv: list[str] | None = None) -> int:
             for problem in problems:
                 print(f"evals: pack verification failed: {problem}", file=sys.stderr)
             return 2
-        cases = load_pack_cases(pack_dir)
+        try:
+            cases = load_pack_cases(pack_dir)
+        except (ValueError, OSError, json.JSONDecodeError) as exc:
+            print(f"evals: cannot load pack cases: {exc}", file=sys.stderr)
+            return 2
     else:
         cases = load_golden(Path(args.golden))
     # Duplicate rejection is pack-scoped (golden keeps its previous lenient
