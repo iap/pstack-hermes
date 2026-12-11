@@ -5,6 +5,11 @@ All notable changes to the pstack-hermes port tooling will be documented in this
 ## [0.19.0] - 2026-12-11
 
 ### Added
+- Ported `sharpen` from `cursor/plugins@a19705b`
+  (`pstack/skills/sharpen/SKILL.md`), adapted to Hermes. It makes a task
+  deeper rather than bigger, then rewrites the prompt around what a top
+  professional would do, the rawest material to start from, the methods and
+  tools, and the independent signal that proves the result.
 - Ported `maintain-formal-verification-skill` from `cursor/plugins@a19705b`
   (`pstack/skills/maintain-formal-verification-skill/SKILL.md`), adapted to
   Hermes. It brings a project's formal verification back in line after code
