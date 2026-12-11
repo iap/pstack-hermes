@@ -527,14 +527,16 @@ For initial reviews and re-reviews, read all PR conversation comments, not only
 ```sh
 gh pr view "$PR" --json headRefOid -q .headRefOid
 gh api --paginate "repos/$OWNER/$REPO/issues/$PR/comments?per_page=100" \
-  --jq '.[] | select(.user.login == "qodo-code-review[bot]" or .user.login == "qodo-code-review") | {id,created_at,updated_at,body}'
+  --jq '.[] | select(.user.login == "qodo-code-review[bot]") | {id,created_at,updated_at,body}'
 ```
 
-Read the full bodies, including any edited-in-place findings. Match the commit
-links using `tools/pr_merge_gate.py`'s `QODO_COMMIT_RE`: a
-`github.com/<owner>/<repo>/commit/<40-character-lowercase-hex-SHA>` link.
-The gate takes the last matching SHA in each eligible comment, then selects
-the newest such comment by `created_at` and numeric comment ID. Compare that
+Read the full bodies, including any edited-in-place findings. The gate reads
+the reviewed head from the `Review updated until commit` line when present,
+and otherwise from the last commit link
+(`github.com/<owner>/<repo>/commit/<40-character-lowercase-hex-SHA>`). A
+comment whose link names another repository is non-certifying, never a reason
+to fall back to an earlier mention. The gate then selects the newest such
+comment by `created_at` and numeric comment ID. Compare that
 SHA to the PR's current `headRefOid`; `updated_at` alone is not proof that a
 review covers the current head. Comments without a SHA do not certify coverage,
 but any substantive findings in them still need triage. Re-read head identity

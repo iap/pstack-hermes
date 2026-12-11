@@ -225,9 +225,62 @@ def test_ambiguous_success_does_not_hide_pending_run():
 def test_noop_regex_ignores_skipped_file_mentions():
     assert gate._coderabbit_noop({"output": {"title": "Review skipped"}})
     assert gate._coderabbit_noop({"output": {"summary": "Result: Skipped - rate limit"}})
+    assert gate._coderabbit_noop({"output": {"title": "Review failed"}})
     assert not gate._coderabbit_noop(
         {"output": {"summary": "Reviewed 10 files; 2 skipped as generated"}}
     )
+
+
+def test_plain_qodo_login_is_not_trusted():
+    head = "a" * 40
+    comment = {
+        "id": 1, "user": {"login": "qodo-code-review"}, "created_at": "2026-01-01",
+        "body": "<h3>Code Review by Qodo</h3> https://github.com/o/r/commit/" + head,
+    }
+    assert gate._latest_qodo_commit([comment]) is None
+
+
+def test_foreign_reviewed_head_link_is_non_certifying():
+    a, b = "a" * 40, "b" * 40
+    body = (
+        "<h3>Code Review by Qodo</h3>\n"
+        f'Review updated until commit <a href="https://github.com/other/repo/commit/{a}">{a[:7]}</a>\n'
+    )
+    assert gate._reviewed_head_of(body, "iap/pstack-hermes") is None
+    # The fallback never promotes an earlier local mention over a foreign footer.
+    fallback = (
+        "<h3>Code Review by Qodo</h3>\n"
+        f"mention https://github.com/iap/pstack-hermes/commit/{a}\n"
+        f"footer https://github.com/other/repo/commit/{b}\n"
+    )
+    assert gate._reviewed_head_of(fallback, "iap/pstack-hermes") is None
+
+
+def test_bot_section_takes_the_last_complete_heading():
+    first = "## Bot review (gate)\n\n## Bot Review (gate)\n- [x] Qodo [bot] findings triaged\n"
+    assert gate.bot_section(first) == (["Qodo [bot] findings triaged"], [])
+    empty_then_full = (
+        "## Bot review (gate)\n\n"
+        "## Bot review (gate)\n- [x] Qodo [bot] findings triaged\n"
+    )
+    assert gate.bot_section(empty_then_full) == (["Qodo [bot] findings triaged"], [])
+
+
+def test_negated_attestation_box_does_not_satisfy():
+    body = (
+        "## Bot review (gate)\n"
+        "- [x] Qodo [bot] findings triaged NOT done, pending\n"
+        "- [x] CodeRabbit approval not requested\n"
+        "- [x] All Bot 1 + Bot 2 review threads resolved NOT; still open\n"
+        "- [x] Round ledger comment updated\n"
+    )
+    problems = gate.evaluate([CR_CLEAN], body)
+    for label in (
+        "Qodo findings triaged",
+        "CodeRabbit feedback triaged",
+        "all Bot 1 + Bot 2 threads resolved",
+    ):
+        assert any(f"attestation missing: {label}" in p for p in problems), label
 
 
 def test_verdict_present_uses_the_newest_run():

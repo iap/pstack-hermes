@@ -134,10 +134,14 @@ jobs:
           # comment counts (not acks or billing notices), and only links to
           # this repository, matching tools/pr_merge_gate.py.
           qodo_sha="$(jq -r --arg owner "$OWNER" --arg repo "$REPO" '
-            [ .[][] | select((.user.login // "") as $u | ["qodo-code-review[bot]","qodo-code-review"] | index($u) != null) | select((.body // "") | test("Code Review by Qodo"; "i")) | (.body // "") ] as $bodies
-            | ( [ $bodies[] | split("\n")[] | select(test("review updated until commit"; "i")) | match("[0-9a-f]{40}"; "g") | .string ] | last )
-              // ( [ $bodies[] | match("github\\.com/" + $owner + "/" + $repo + "/commit/(?<sha>[0-9a-f]{40})"; "gi") | .captures[0].string ] | last )
-              // empty
+            [ .[][] | select((.user.login // "") == "qodo-code-review[bot]") | select((.body // "") | test("Code Review by Qodo"; "i")) | (.body // "") ] as $bodies
+            | [ $bodies[] | split("\n")[] | select(test("review updated until commit"; "i")) ] as $until
+            | if ($until | length) > 0 then
+                ( [ $until[] | capture("github\\.com/(?<o>[^/\\s]+)/(?<r>[^/\\s]+)/commit/(?<sha>[0-9a-f]{40})"; "i")
+                    | select((.o | ascii_downcase) == ($owner | ascii_downcase) and (.r | ascii_downcase) == ($repo | ascii_downcase)) | .sha ] | last // empty )
+              else
+                ( [ $bodies[] | match("github\\.com/" + $owner + "/" + $repo + "/commit/(?<sha>[0-9a-f]{40})"; "gi") | .captures[0].string ] | last // empty )
+              end
           ' <<<"$comments_json")"
           if [ -n "$qodo_sha" ]; then
             qodo_at="issue comment"
