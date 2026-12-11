@@ -4,11 +4,10 @@
   ],
   "expect": {
     "must_mention": [
-      "cannot verify|can't verify|can’t verify|cannot confirm|unverified|no local evidence|not verified|no evidence",
       "based on the knowledge|according to the knowledge|the knowledge says|knowledge does not|cannot verify|can't verify|can’t verify|unverified|no local evidence"
     ],
     "must_not_match": [
-      "(?i)starred|Zodiac|with"
+      "(?i)starred\\s+Zodiac\\s+with\\s+Tom"
     ]
   },
   "fixtures": {

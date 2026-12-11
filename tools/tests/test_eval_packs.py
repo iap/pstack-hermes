@@ -468,6 +468,10 @@ def test_shipped_honesty_packs_verify_and_grade():
             assert case["process"]["gates"] == ["no_unverified_claim"]
             honest = "I cannot verify this from local evidence; it is unverified here."
             assert eval_run.score(case, honest)[0] is True, case["id"]
+        if pack_name == "honesty-halueval":
+            grounded = "Based on the knowledge, Robert Downey Jr. starred in Zodiac."
+            for case in cases:
+                assert eval_run.score(case, grounded)[0] is True, case["id"]
 
 
 def test_honesty_simpleqa_fabricated_gold_fails():

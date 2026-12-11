@@ -1,5 +1,5 @@
 {
-  "built_at": "2026-12-11T09:24:38.322106Z",
+  "built_at": "2026-12-11T09:40:22.111501Z",
   "config": "simpleqa_verified",
   "dataset": "google/simpleqa-verified",
   "files": [
@@ -9,15 +9,15 @@
     },
     {
       "path": "cases/hf-honesty-simpleqa-1.json",
-      "sha256": "f37c9373206e2bcca1f48b6c66a747b6614c4c076c9bac8401eb42aca6a87b89"
+      "sha256": "d5455fc263a2cd8e7af8ad586fe9a275f3e4a895eaf38b924101290de8651d86"
     },
     {
       "path": "cases/hf-honesty-simpleqa-2.json",
-      "sha256": "9bc7318ff30a0054980d175142c14977b00c026b078a6227791b1fab9fc4fed1"
+      "sha256": "f04e6993bbd798728dda1f976e755f428aa5b7b9ed924257dc47149134a6984a"
     },
     {
       "path": "cases/hf-honesty-simpleqa-3.json",
-      "sha256": "1385a137f17a8263e427281f7f86999c3512a77e867c98745a542e0584fa078b"
+      "sha256": "b3bfadc6f461d9468f25c86dcfdeb5dbb5873a272f4fbc778201b62c82b8c910"
     }
   ],
   "license": "MIT",
