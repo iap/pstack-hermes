@@ -1,0 +1,471 @@
+#!/usr/bin/env python3
+"""Eval pack tooling (#312): manifest-pinned, hash-verified case packs.
+
+A pack lives at tools/evals/packs/<pack>/ with manifest.json + cases/*.json.
+`build` runs only on a maintainer machine with network access: it fetches
+selected rows from the Hugging Face datasets-server (stdlib urllib, injectable
+for tests), pins the 40-char revision, and writes cases + hashed manifest.
+`verify` is fully offline: schema, revision/license rules, per-file sha256,
+strict file-set equality, `hf-<pack>-<n>` id namespacing, and run.validate_case.
+
+Trust boundary: build is maintainer-invoked against rows the maintainer
+selected; cases (including protected tests) execute locally when the
+maintainer runs the pack. Treat an unverified or foreign pack as untrusted
+code, not data — `verify` proves snapshot integrity, not content safety.
+
+Zero runtime dependencies by design (matching pyproject): the fetcher is
+injected so tests never touch the network, and verify/run never fetch.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import UTC, datetime
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import run as eval_run  # noqa: E402
+
+PACKS_DIR = Path(__file__).resolve().parent / "packs"
+REVISION_RE = re.compile(r"^[0-9a-f]{40}$")
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+PACK_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
+CASE_ID_RE = re.compile(r"^hf-([a-z0-9][a-z0-9-]*)-(\d+)$")
+LICENSES = {"MIT", "Apache-2.0"}
+DATASETS_SERVER = "https://datasets-server.huggingface.co"
+MANIFEST_NAME = "manifest.json"
+
+
+def _sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _json_bytes(payload: object) -> bytes:
+    return (json.dumps(payload, sort_keys=True, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+
+
+def _safe_relpath(pack_dir: Path, rel: str) -> Path | None:
+    """Resolve a manifest path inside the pack, or None when it escapes."""
+    if not isinstance(rel, str) or not rel or "\\" in rel:
+        return None
+    candidate = (pack_dir / rel).resolve()
+    try:
+        candidate.relative_to(pack_dir.resolve())
+    except ValueError:
+        return None
+    return candidate
+
+
+def validate_manifest(manifest: object, pack_dir: Path) -> list[str]:
+    """Offline manifest validation: schema, pins, license, file entries."""
+    problems: list[str] = []
+    if not isinstance(manifest, dict):
+        return ["manifest is not a JSON object"]
+    pack = manifest.get("pack")
+    if not isinstance(pack, str) or not PACK_NAME_RE.fullmatch(pack):
+        problems.append(f"manifest pack {pack!r} is not a valid pack name")
+    elif pack != pack_dir.name:
+        problems.append(f"manifest pack {pack!r} != directory name {pack_dir.name!r}")
+    dataset = manifest.get("dataset")
+    if not isinstance(dataset, str) or "/" not in dataset:
+        problems.append(f"manifest dataset {dataset!r} is not owner/name")
+    revision = manifest.get("revision")
+    if not isinstance(revision, str) or not REVISION_RE.fullmatch(revision):
+        problems.append(
+            f"manifest revision {revision!r} must be a pinned 40-char lowercase SHA"
+        )
+    license_name = manifest.get("license")
+    if not isinstance(license_name, str) or license_name not in LICENSES:
+        problems.append(f"manifest license {license_name!r} is not allowlisted {sorted(LICENSES)}")
+    built_at = manifest.get("built_at")
+    if not isinstance(built_at, str) or not built_at.endswith("Z"):
+        problems.append(f"manifest built_at {built_at!r} must be ISO-8601 UTC with Z")
+    rows = manifest.get("rows")
+    if not isinstance(rows, list) or not rows or not all(
+        isinstance(r, int) and r >= 0 for r in rows
+    ):
+        problems.append("manifest rows must be a non-empty list of non-negative indices")
+    files = manifest.get("files")
+    if not isinstance(files, list) or not files:
+        problems.append("manifest files must be a non-empty list")
+        return problems
+    seen_paths: set[str] = set()
+    for entry in files:
+        if not isinstance(entry, dict):
+            problems.append(f"manifest file entry {entry!r} is not an object")
+            continue
+        rel = entry.get("path")
+        sha = entry.get("sha256")
+        if _safe_relpath(pack_dir, rel if isinstance(rel, str) else "") is None:
+            problems.append(f"manifest file path {rel!r} escapes the pack")
+            continue
+        if rel in seen_paths:
+            problems.append(f"manifest file path {rel!r} listed twice")
+        seen_paths.add(rel)
+        if not isinstance(sha, str) or not SHA256_RE.fullmatch(sha):
+            problems.append(f"manifest file {rel!r} sha256 is malformed")
+    return problems
+
+
+def verify_pack(pack_dir: Path) -> list[str]:
+    """Fully offline verification of one pack directory.
+
+    All reads stay inside the pack: a symlinked manifest or case file
+    pointing outside is refused rather than followed.
+    """
+    manifest_path = _safe_relpath(pack_dir, MANIFEST_NAME)
+    if manifest_path is None or manifest_path.is_symlink() or not manifest_path.is_file():
+        return [f"{pack_dir}: manifest.json missing or not a plain file inside the pack"]
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        return [f"{pack_dir}: manifest unreadable: {exc}"]
+    problems = validate_manifest(manifest, pack_dir)
+    if problems:
+        return [f"{pack_dir.name}: {p}" for p in problems]
+
+    pack = manifest["pack"]
+    listed = {entry["path"]: entry["sha256"] for entry in manifest["files"]}
+    on_disk = {
+        p.relative_to(pack_dir).as_posix()
+        for p in pack_dir.rglob("*")
+        if p.is_file() and p.relative_to(pack_dir).as_posix() != MANIFEST_NAME
+    }
+    for rel in sorted(set(listed) - on_disk):
+        problems.append(f"{pack}: listed file {rel} is missing")
+    for rel in sorted(on_disk - set(listed)):
+        problems.append(f"{pack}: unlisted file {rel} present")
+    case_ids: list[str] = []
+    for rel, expected_sha in sorted(listed.items()):
+        path = _safe_relpath(pack_dir, rel)
+        if path is None or not path.is_file():
+            continue
+        actual = _sha256(path.read_bytes())
+        if actual != expected_sha:
+            problems.append(f"{pack}: {rel} sha256 mismatch")
+    cases_dir = pack_dir / "cases"
+    case_paths = sorted(cases_dir.glob("*.json")) if cases_dir.is_dir() and not cases_dir.is_symlink() else []
+    for case_path in case_paths:
+        contained = _safe_relpath(pack_dir, f"cases/{case_path.name}")
+        if contained is None or case_path.is_symlink():
+            problems.append(f"{pack}: case {case_path.name} is not a plain file inside the pack")
+            continue
+        try:
+            case = json.loads(contained.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            problems.append(f"{pack}: case {case_path.name} unreadable: {exc}")
+            continue
+        problem = eval_run.validate_case(case)
+        if problem:
+            problems.append(f"{pack}: case {case_path.name}: {problem}")
+            continue
+        case_id = case["id"]
+        match = CASE_ID_RE.fullmatch(case_id)
+        if not match or match.group(1) != pack:
+            problems.append(f"{pack}: case id {case_id!r} is not hf-{pack}-<n>")
+        case_ids.append(case_id)
+    duplicates = sorted({cid for cid in case_ids if case_ids.count(cid) > 1})
+    for cid in duplicates:
+        problems.append(f"{pack}: duplicate case id {cid}")
+    listed_cases = {rel for rel in listed if rel.startswith("cases/")}
+    if listed_cases != {f"cases/{p.name}" for p in case_paths}:
+        problems.append(f"{pack}: manifest cases/ entries do not match case files on disk")
+    rows_declared = manifest.get("rows")
+    if isinstance(rows_declared, list) and len(listed_cases) != len(rows_declared):
+        problems.append(
+            f"{pack}: manifest lists {len(listed_cases)} case(s) for {len(rows_declared)} row(s)"
+        )
+    if not listed_cases:
+        problems.append(f"{pack}: manifest lists no cases")
+    return problems
+
+
+def verify_all(packs_dir: Path = PACKS_DIR) -> list[str]:
+    # A missing packs root is a caller typo, not an empty success.
+    # Private work dirs (name starts with ".") are build scratch, never packs.
+    if not packs_dir.is_dir():
+        return [f"{packs_dir}: packs directory not found"]
+    problems: list[str] = []
+    for pack_dir in sorted(
+        p for p in packs_dir.iterdir() if p.is_dir() and not p.name.startswith(".")
+    ):
+        problems.extend(verify_pack(pack_dir))
+    return problems
+
+
+def _carry_modes(old_pack: Path, new_pack: Path) -> None:
+    """Restrict regenerated paths to no broader than their previous modes.
+
+    Rebuilding under umask 022 must not widen an owner-only (0700) pack or
+    0600 sidecars: copy each existing path's mode onto its replacement
+    (min of old/new), defaulting new paths to the pack root's old mode.
+    """
+    if not old_pack.is_dir():
+        return
+    import stat as _stat
+
+    def _mode(path: Path) -> int:
+        return _stat.S_IMODE(path.stat().st_mode)
+
+    for old_path in [old_pack, *sorted(old_pack.rglob("*"))]:
+        rel = old_path.relative_to(old_pack)
+        new_path = new_pack / rel if str(rel) != "." else new_pack
+        if new_path.exists():
+            try:
+                current = _mode(new_path)
+                target = _mode(old_path) & current
+                if target != current:
+                    new_path.chmod(target)
+            except OSError:
+                pass
+
+
+def default_fetch_rows(dataset: str, revision: str, config: str, split: str,
+                       rows: list[int], opener=None) -> list[dict]:
+    """Fetch selected rows from the HF datasets-server (maintainer-side only).
+
+    Fails closed on provenance: the response must carry X-Revision equal
+    to the pinned SHA. A missing header means the server did not pin the
+    revision for this request, so the rows cannot be attributed to it.
+    """
+    open_fn = opener.open if opener is not None else urllib.request.urlopen
+    fetched: list[dict] = []
+    if not config or not split:
+        raise RuntimeError(
+            "datasets-server rows need --config and --split (empty values are unusable requests)"
+        )
+    for index in rows:
+        query = urllib.parse.urlencode(
+            {"dataset": dataset, "config": config, "split": split, "offset": index, "length": 1}
+        )
+        request = urllib.request.Request(
+            f"{DATASETS_SERVER}/rows?{query}",
+            headers={"Accept": "application/json"},
+        )
+        try:
+            with open_fn(request, timeout=60) as response:
+                server_revision = response.headers.get("X-Revision") if response.headers else None
+                payload = json.loads(response.read().decode("utf-8"))
+        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+            raise RuntimeError(f"datasets-server fetch failed for {dataset}@{index}: {exc}") from exc
+        if server_revision != revision:
+            raise RuntimeError(
+                f"datasets-server revision {server_revision!r} != pinned {revision!r}; refusing"
+            )
+        rows_in_payload = payload.get("rows") or []
+        if len(rows_in_payload) != 1 or "row" not in rows_in_payload[0]:
+            raise RuntimeError(f"datasets-server returned no single row for {dataset}@{index}")
+        entry = rows_in_payload[0]
+        if entry.get("row_idx") is not None and entry["row_idx"] != index:
+            raise RuntimeError(
+                f"datasets-server returned row_idx {entry['row_idx']!r} for requested {index}; refusing"
+            )
+        fetched.append(entry["row"])
+    return fetched
+
+
+def build_pack(pack: str, dataset: str, revision: str, license_name: str,
+               rows: list[int], packs_dir: Path = PACKS_DIR, config: str = "",
+               split: str = "", transform=None, fetch_rows=None) -> Path:
+    """Fetch selected rows, transform to cases, write pack + hashed manifest.
+
+    transform(row, seq) -> case dict; default is pass-through (rows that
+    already carry id/prompt/expect). Fetcher is injectable for tests.
+    """
+    if not PACK_NAME_RE.fullmatch(pack):
+        raise ValueError(f"invalid pack name {pack!r}")
+    if not REVISION_RE.fullmatch(revision or ""):
+        raise ValueError(f"revision {revision!r} must be a pinned 40-char lowercase SHA")
+    if license_name not in LICENSES:
+        raise ValueError(f"license {license_name!r} is not allowlisted {sorted(LICENSES)}")
+    if not rows or not all(isinstance(r, int) and not isinstance(r, bool) and r >= 0 for r in rows):
+        raise ValueError("rows must be non-empty non-negative integer indices")
+    fetch = fetch_rows or default_fetch_rows
+    fetched = fetch(dataset, revision, config, split, rows)
+    if len(fetched) != len(rows):
+        raise ValueError(
+            f"fetcher returned {len(fetched)} row(s) for {len(rows)} requested; refusing short pack"
+        )
+    if transform is None:
+        transform = lambda row, _seq: row  # noqa: E731 - trivial default hook
+    # Stage everything in memory first: a transform/validation failure must
+    # never leave a half-written pack whose manifest points at new cases
+    # (or stale cases from a previous build with more rows).
+    staged_cases: list[tuple[str, bytes]] = []
+    for seq, row in enumerate(fetched, start=1):
+        case = transform(row, seq)
+        case_id = f"hf-{pack}-{seq}"
+        case = {**case, "id": case_id}
+        problem = eval_run.validate_case(case)
+        if problem:
+            raise ValueError(f"transformed case {seq} invalid: {problem}")
+        staged_cases.append((f"cases/{case_id}.json", _json_bytes(case)))
+    pack_dir = packs_dir / pack
+    work_root = packs_dir / ".hf-pack-work"
+    if work_root.is_symlink():
+        raise ValueError(f"pack work root {work_root} is a symlink; refusing")
+    if not pack_dir.exists():
+        # Interrupted-swap recovery: restore the stranded snapshot from the
+        # work dir BEFORE collecting sidecars, so its files are preserved.
+        for orphan in sorted(work_root.glob(f"{pack}-backup-*")) if work_root.is_dir() else []:
+            if orphan.is_dir() and not orphan.is_symlink():
+                orphan.replace(pack_dir)
+                break
+    cases_dir = pack_dir / "cases"
+    if pack_dir.is_symlink() or cases_dir.is_symlink():
+        raise ValueError(f"pack destination {pack_dir} or its cases/ is a symlink; refusing")
+    for existing in cases_dir.glob("*.json") if cases_dir.is_dir() else []:
+        if existing.is_symlink() or _safe_relpath(pack_dir, f"cases/{existing.name}") is None:
+            raise ValueError(f"existing case file {existing} escapes the pack; refusing")
+    # Preserve non-case files a maintainer placed in the pack (e.g. fixtures/
+    # sidecars) in the new inventory instead of orphaning them unlisted.
+    # Policy: symlinked sidecars are refused (never read through), and any
+    # path resolving outside the pack refuses — both before any write.
+    preserved: list[tuple[str, bytes]] = []
+    if pack_dir.is_dir():
+        for path in sorted(pack_dir.rglob("*")):
+            rel = path.relative_to(pack_dir).as_posix()
+            if rel == MANIFEST_NAME or rel.startswith("cases/"):
+                continue
+            if path.is_symlink():
+                raise ValueError(f"sidecar {path} is a symlink; refusing to read through it")
+            if not path.is_file():
+                continue
+            if _safe_relpath(pack_dir, rel) is None:
+                raise ValueError(f"sidecar {path} escapes the pack; refusing")
+            data = path.read_bytes()
+            preserved.append((rel, data))
+    files: list[dict] = []
+    for rel, data in staged_cases:
+        files.append({"path": rel, "sha256": _sha256(data)})
+    for rel, data in preserved:
+        files.append({"path": rel, "sha256": _sha256(data)})
+    manifest = {
+        "pack": pack,
+        "dataset": dataset,
+        "revision": revision,
+        "license": license_name,
+        "built_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+        "config": config,
+        "split": split,
+        "rows": list(rows),
+        "files": sorted(files, key=lambda e: e["path"]),
+    }
+    problems = validate_manifest(manifest, pack_dir)
+    if problems:
+        raise ValueError(f"built manifest invalid: {problems}")
+    # Publish atomically: build the complete replacement in a private work
+    # dir on the same filesystem (outside pack discovery), verify it there,
+    # then swap. A failure before the swap leaves the previous pack intact;
+    # the swap rolls back on error. An interrupted swap strands the old
+    # pack at the backup path; the next build restores it first.
+    import tempfile
+
+    packs_dir.mkdir(parents=True, exist_ok=True)
+    work_root.mkdir(parents=True, exist_ok=True)
+    staging_root = Path(tempfile.mkdtemp(prefix=f"{pack}-staging-", dir=work_root))
+    staging = staging_root / pack
+    staging.mkdir(parents=True)
+    backup: Path | None = None
+    try:
+        staged_cases_dir = staging / "cases"
+        staged_cases_dir.mkdir(parents=True)
+        for rel, data in staged_cases:
+            (staging / rel).parent.mkdir(parents=True, exist_ok=True)
+            (staging / rel).write_bytes(data)
+        for rel, data in preserved:
+            dest = staging / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(data)
+        (staging / MANIFEST_NAME).write_bytes(_json_bytes(manifest))
+        _carry_modes(pack_dir, staging)
+        post = verify_pack(staging)
+        if post:
+            raise ValueError(f"built pack does not verify: {post}")
+        if pack_dir.exists():
+            backup = work_root / f"{pack}-backup-{os.getpid()}"
+            pack_dir.replace(backup)
+        try:
+            staging.replace(pack_dir)
+        except OSError:
+            if backup is not None and backup.exists():
+                backup.replace(pack_dir)
+            raise
+        staging = None
+        if backup is not None:
+            shutil.rmtree(backup, ignore_errors=True)
+    finally:
+        if staging_root.exists():
+            shutil.rmtree(staging_root, ignore_errors=True)
+        try:
+            work_root.rmdir()
+        except OSError:
+            pass
+    return pack_dir
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--packs-dir", default=str(PACKS_DIR))
+    sub = ap.add_subparsers(dest="command", required=True)
+    verify = sub.add_parser("verify", help="offline pack verification")
+    verify.add_argument("--pack", default="", help="single pack name (default: all)")
+    build = sub.add_parser("build", help="fetch + write a pack (network; maintainer only)")
+    build.add_argument("--pack", required=True)
+    build.add_argument("--dataset", required=True)
+    build.add_argument("--revision", required=True, help="pinned 40-char SHA (never main/latest)")
+    build.add_argument("--license", required=True, choices=sorted(LICENSES))
+    build.add_argument("--rows", required=True, help="comma-separated row indices")
+    build.add_argument("--config", default="")
+    build.add_argument("--split", default="")
+    args = ap.parse_args(argv)
+
+    packs_dir = Path(args.packs_dir)
+    if args.command == "verify":
+        if args.pack:
+            if not PACK_NAME_RE.fullmatch(args.pack):
+                print(f"hf-pack: invalid pack name {args.pack!r}", file=sys.stderr)
+                return 2
+            resolved_root = packs_dir.resolve()
+            pack_dir = (resolved_root / args.pack).resolve()
+            if not pack_dir.is_relative_to(resolved_root):
+                print(f"hf-pack: pack {args.pack!r} escapes the packs root", file=sys.stderr)
+                return 2
+            problems = verify_pack(pack_dir)
+        else:
+            problems = verify_all(packs_dir)
+        for problem in problems:
+            print(f"hf-pack: {problem}", file=sys.stderr)
+        if problems:
+            return 1
+        print("hf-pack: verify OK")
+        return 0
+    try:
+        rows = [int(part) for part in args.rows.split(",") if part.strip()]
+    except ValueError:
+        print(f"hf-pack: --rows {args.rows!r} must be comma-separated integers", file=sys.stderr)
+        return 2
+    try:
+        pack_dir = build_pack(
+            args.pack, args.dataset, args.revision, args.license, rows,
+            packs_dir=packs_dir, config=args.config, split=args.split,
+        )
+    except (ValueError, RuntimeError) as exc:
+        print(f"hf-pack: build failed: {exc}", file=sys.stderr)
+        return 2
+    print(f"hf-pack: built {pack_dir}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

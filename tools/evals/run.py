@@ -45,6 +45,7 @@ from trajectory import load_all_tool_calls, load_tool_calls
 
 ROOT = Path(__file__).resolve().parents[2]
 GOLDEN_DIR = Path(__file__).resolve().parent / "golden"
+PACKS_DIR = Path(__file__).resolve().parent / "packs"
 ARMS = ("skill", "baseline")
 OFFLINE_ARM = "offline"
 ALL_ARMS = ARMS + (OFFLINE_ARM,)
@@ -81,6 +82,73 @@ def load_golden(directory: Path = GOLDEN_DIR) -> list[dict]:
     for path in sorted(directory.glob("*.json")):
         cases.append(json.loads(path.read_text(encoding="utf-8")))
     return cases
+
+
+def load_pack_cases(pack_dir: Path) -> list[dict]:
+    """Load cases from a pack's cases/ directory (opt-in via --pack).
+
+    main() hash-verifies the pack before calling this; the containment
+    re-check here keeps direct callers honest too (a symlinked cases/
+    directory is refused instead of followed outside the pack).
+    """
+    cases_dir = pack_dir / "cases"
+    if cases_dir.is_symlink() or not cases_dir.is_dir():
+        raise ValueError(f"pack cases directory missing or symlinked: {cases_dir}")
+    cases = []
+    for path in sorted(cases_dir.glob("*.json")):
+        if path.is_symlink() or not path.resolve().is_relative_to(pack_dir.resolve()):
+            raise ValueError(f"pack case {path} escapes the pack")
+        cases.append(json.loads(path.read_text(encoding="utf-8")))
+    return cases
+
+
+def validate_case(case: dict) -> str | None:
+    """Return an error message for a structurally invalid case, else None.
+
+    Shared by the runner and pack verification so a pack case is checked
+    before any live run, not discovered mid-sweep. Fixture keys must be
+    project-relative paths (the seeding layer re-checks escapes).
+    """
+    if not isinstance(case, dict):
+        return "case is not a JSON object"
+    name = case.get("id", "<unknown>")
+    case_id = case.get("id")
+    if not isinstance(case_id, str) or not case_id:
+        return f"{name}: id must be a non-empty string"
+    prompt = case.get("prompt")
+    if not isinstance(prompt, str) or not prompt:
+        return f"{case_id}: prompt must be a non-empty string"
+    skill_value = case.get("skill")
+    if skill_value is not None and not isinstance(skill_value, str):
+        return f"{case_id}: skill must be a string"
+    expect = case.get("expect")
+    if not isinstance(expect, dict):
+        return f"{case_id}: expect must be an object"
+    arms_problem = validate_case_arms(case)
+    if arms_problem:
+        return arms_problem
+    fixtures = case.get("fixtures", {})
+    if fixtures is None:
+        fixtures = {}
+    if not isinstance(fixtures, dict):
+        return f"{case_id}: fixtures must be an object"
+    for key in fixtures:
+        if not isinstance(key, str) or not key or Path(key).is_absolute():
+            return f"{case_id}: fixture key {key!r} is not a relative path"
+        if ".." in Path(key).parts:
+            return f"{case_id}: fixture key {key!r} escapes the project"
+    for field in ("verify_tests", "files_changed"):
+        listed = case.get(field)
+        if listed is None:
+            continue
+        if not isinstance(listed, list):
+            return f"{case_id}: {field} must be a list"
+        for item in listed:
+            if not isinstance(item, str):
+                return f"{case_id}: {field} entry {item!r} is not a string"
+            if item not in fixtures:
+                return f"{case_id}: {field} entry {item!r} is not in fixtures"
+    return None
 
 
 def _phrase_present(text: str, phrase: str) -> bool:
@@ -637,6 +705,11 @@ def write_sweep(payload: dict, target: Path) -> None:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--golden", default=str(GOLDEN_DIR))
+    ap.add_argument(
+        "--pack", default="",
+        help="pack name under --packs-dir; loads packs/<name>/cases INSTEAD of --golden (opt-in)",
+    )
+    ap.add_argument("--packs-dir", default=str(PACKS_DIR), help="packs root (default: tools/evals/packs)")
     ap.add_argument("--hermes", default="hermes")
     ap.add_argument(
         "--arm",
@@ -663,7 +736,45 @@ def main(argv: list[str] | None = None) -> int:
     if args.timeout <= 0 or args.preflight_timeout <= 0 or args.session_probe_timeout <= 0:
         print("evals: --timeout, --preflight-timeout and --session-probe-timeout must be > 0", file=sys.stderr)
         return 2
-    cases = load_golden(Path(args.golden))
+    if args.pack:
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", args.pack):
+            print(f"evals: invalid pack name: {args.pack!r}", file=sys.stderr)
+            return 2
+        packs_root = Path(args.packs_dir).resolve()
+        pack_dir = (packs_root / args.pack).resolve()
+        if not pack_dir.is_relative_to(packs_root) or not pack_dir.is_dir():
+            print(f"evals: pack not found under packs root: {args.pack!r}", file=sys.stderr)
+            return 2
+        # A pack run verifies the snapshot first: modified or unverified
+        # cases must not reach a live sweep with hash assurances unstated.
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import hf_pack
+
+        problems = hf_pack.verify_pack(pack_dir)
+        if problems:
+            for problem in problems:
+                print(f"evals: pack verification failed: {problem}", file=sys.stderr)
+            return 2
+        try:
+            cases = load_pack_cases(pack_dir)
+        except (ValueError, OSError, json.JSONDecodeError) as exc:
+            print(f"evals: cannot load pack cases: {exc}", file=sys.stderr)
+            return 2
+    else:
+        cases = load_golden(Path(args.golden))
+    # Duplicate rejection is pack-scoped (golden keeps its previous lenient
+    # behavior); non-dict entries are reported by validate_case below.
+    if args.pack:
+        seen_ids: set[str] = set()
+        for case in cases:
+            if not isinstance(case, dict):
+                continue
+            cid = case.get("id")
+            if isinstance(cid, str):
+                if cid in seen_ids:
+                    print(f"evals: duplicate case id: {cid}", file=sys.stderr)
+                    return 2
+                seen_ids.add(cid)
     wanted = [task.strip() for task in args.tasks.split(",") if task.strip()]
     if wanted:
         cases = [case for case in cases if case.get("id") in wanted]
@@ -676,7 +787,12 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     for case in cases:
-        problem = validate_case_arms(case)
+        # Packs are snapshot-verified + fully validated; golden keeps its
+        # previous arms-only gate so existing cases that scoring treats
+        # leniently (missing expect, etc.) still run.
+        problem = validate_case(case) if args.pack else (
+            validate_case_arms(case) if isinstance(case, dict) else "case is not a JSON object"
+        )
         if problem:
             print(f"evals: {problem}", file=sys.stderr)
             return 2
