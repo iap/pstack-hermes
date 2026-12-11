@@ -142,6 +142,14 @@ function parseLeanVersionOutput(text: string): string | undefined {
   return m ? `v${m[1]}` : undefined;
 }
 
+function parseLakeLeanVersion(text: string): string | undefined {
+  // `lake --version` banners start with Lake's own version ("Lake version
+  // 5.0.0") and report the bundled Lean version on a later line; only the
+  // explicitly labeled `Lean version` field proves the pin.
+  const m = text.match(/Lean version\s+(\d+\.\d+\.\d+(?:-[A-Za-z0-9._-]+)?)/);
+  return m ? `v${m[1]}` : undefined;
+}
+
 async function verifyLeanVersion(input: {
   lean: string;
   env: NodeJS.ProcessEnv;
@@ -190,7 +198,7 @@ async function verifyLakeVersion(input: {
       `${input.source} failed \`lake --version\`: ${probe.stderr.trim() || probe.error?.message || `exit ${probe.status}`}`,
     );
   }
-  const found = parseLeanVersionOutput(probe.stdout);
+  const found = parseLakeLeanVersion(probe.stdout);
   if (found !== input.wanted) {
     throw new Error(
       `${input.source} is Lake ${found ?? "unknown"}, but statechart requires ${input.wanted}.`,
@@ -254,7 +262,7 @@ async function resolveToolchain(input: {
       signal: input.signal,
     });
     if (lakeProbe.status === 0 && !lakeProbe.error) {
-      const lakeFound = parseLeanVersionOutput(lakeProbe.stdout);
+      const lakeFound = parseLakeLeanVersion(lakeProbe.stdout);
       if (lakeFound !== wanted) {
         throw new Error(
           `Lake on PATH is ${lakeFound ?? "unknown"}, but statechart requires ${wanted}. Set LEAN_SYSROOT to a ${wanted} toolchain.`,

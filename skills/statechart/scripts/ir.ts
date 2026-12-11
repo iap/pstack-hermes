@@ -132,6 +132,7 @@ export type CheckResult = {
   drawing: { status: number | null } | undefined;
   states: { distinct: number; initial: number; complete: boolean; cut: boolean };
   messages: Iterable<Part>;
+  cleanup: () => void;
 };
 
 export const RERUN_STATES = 100_000;

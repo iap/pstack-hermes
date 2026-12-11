@@ -435,6 +435,7 @@ export async function check(specFile: string, configFile: string): Promise<Check
       states: judged.states,
       messages: messagesOf(judged.first.output),
       rules: checked,
+      cleanup: () => fs.rmSync(dir, { recursive: true, force: true }),
     };
     if (judged.states.distinct <= CHART_STATES) {
       const tag = `chart-${randomBytes(16).toString("hex")}`;
@@ -502,7 +503,8 @@ export async function check(specFile: string, configFile: string): Promise<Check
       properties: propertiesWith(drawn.lasso),
       drawing: undefined,
     };
-  } finally {
+  } catch (error) {
     fs.rmSync(dir, { recursive: true, force: true });
+    throw error;
   }
 }

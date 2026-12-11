@@ -41,18 +41,23 @@ try {
       viewFile ? await import(pathToFileURL(path.resolve(viewFile)).href) : {},
       inspect,
     );
-    const compiled = compile(await check(specFile, configFile), view);
-    exit = compiled.exit;
-    fs.mkdirSync(draft);
-    for (const [name, parts] of compiled.files) {
-      const fd = fs.openSync(path.join(draft, name), "wx");
-      try {
-        for (const part of parts)
-          fs.writeSync(fd, typeof part === "string" ? Buffer.from(part) : part);
-        fs.writeSync(fd, "\n");
-      } finally {
-        fs.closeSync(fd);
+    const checked = await check(specFile, configFile);
+    try {
+      const compiled = compile(checked, view);
+      exit = compiled.exit;
+      fs.mkdirSync(draft);
+      for (const [name, parts] of compiled.files) {
+        const fd = fs.openSync(path.join(draft, name), "wx");
+        try {
+          for (const part of parts)
+            fs.writeSync(fd, typeof part === "string" ? Buffer.from(part) : part);
+          fs.writeSync(fd, "\n");
+        } finally {
+          fs.closeSync(fd);
+        }
       }
+    } finally {
+      checked.cleanup();
     }
   }
 
