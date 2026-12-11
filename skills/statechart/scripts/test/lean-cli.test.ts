@@ -14,6 +14,43 @@ const corpus = path.join(here, "lean-corpus");
 const entryTs = path.join(here, "../statechart.ts");
 const launcher = path.join(here, "../statechart");
 const read = (file: string) => fs.readFileSync(file, "utf8");
+const readPid = (marker: string): number | undefined => {
+  try {
+    const pid = Number(fs.readFileSync(marker, "utf8").trim());
+    return Number.isInteger(pid) && pid > 1 && pid !== process.pid
+      ? pid
+      : undefined;
+  } catch {
+    return undefined;
+  }
+};
+const waitForPid = async (
+  marker: string
+): Promise<number | undefined> => {
+  for (let i = 0; i < 400; i++) {
+    const pid = readPid(marker);
+    if (pid !== undefined) return pid;
+    await sleep(50);
+  }
+  return undefined;
+};
+const pidAlive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+  if (process.platform === "linux") {
+    try {
+      const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
+      const state = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[0];
+      return state !== "Z" && state !== "X";
+    } catch {
+      return false;
+    }
+  }
+  return true;
+};
 const HOOK_WARNING =
   "WARNING: STATECHART_LEAN_REPLAY active (STATECHART_TEST_HOOKS=1) - facts NOT extracted from Lean; this run is not proof evidence.\n";
 
@@ -192,7 +229,7 @@ for (const [sig, expectedCode] of [
       const fakeExtractor = path.join(tmp, "slow-extract.mjs");
       fs.writeFileSync(
         fakeExtractor,
-        `import fs from "node:fs";\nfs.writeFileSync(${JSON.stringify(marker)}, String(process.pid));\nsetInterval(() => {}, 1000);\n`,
+        `import fs from "node:fs";\nfs.writeFileSync(${JSON.stringify(marker + ".tmp")}, String(process.pid));\nfs.renameSync(${JSON.stringify(marker + ".tmp")}, ${JSON.stringify(marker)});\nsetInterval(() => {}, 1000);\n`,
       );
       const out = path.join(tmp, "out");
       child = spawn(process.execPath, [entryTs, leanPath, "t", "--out", out], {
@@ -204,9 +241,8 @@ for (const [sig, expectedCode] of [
       child.stderr.setEncoding("utf8");
       child.stderr.on("data", (chunk: string) => stderrChunks.push(chunk));
 
-      for (let i = 0; i < 400 && !fs.existsSync(marker); i++) await sleep(50);
-      assert.ok(fs.existsSync(marker), "extractor did not start in time");
-      const childPid = Number(read(marker).trim());
+      const childPid = await waitForPid(marker);
+      assert.ok(childPid !== undefined, "extractor did not start in time");
 
       child.kill(sig);
       const [code] = await once(child, "exit");
@@ -218,18 +254,14 @@ for (const [sig, expectedCode] of [
 
       let alive = true;
       for (let i = 0; i < 40 && alive; i++) {
-        try {
-          process.kill(childPid, 0);
-        } catch {
-          alive = false;
-          break;
-        }
-        await sleep(50);
+        alive = pidAlive(childPid);
+        if (alive) await sleep(50);
       }
       assert.equal(alive, false, "extractor process survived signal cleanup");
     } finally {
       try {
-        if (fs.existsSync(marker)) process.kill(Number(read(marker).trim()), "SIGKILL");
+        const pid = readPid(marker);
+        if (pid !== undefined) process.kill(pid, "SIGKILL");
       } catch {}
       try {
         child?.kill("SIGKILL");
@@ -278,7 +310,7 @@ test("extractFacts AbortSignal kills spawned child process", async () => {
     const fakeExtractor = path.join(tmp, "slow.mjs");
     fs.writeFileSync(
       fakeExtractor,
-      `import fs from "node:fs";\nfs.writeFileSync(${JSON.stringify(marker)}, String(process.pid));\nsetInterval(() => {}, 1000);\n`,
+      `import fs from "node:fs";\nfs.writeFileSync(${JSON.stringify(marker + ".tmp")}, String(process.pid));\nfs.renameSync(${JSON.stringify(marker + ".tmp")}, ${JSON.stringify(marker)});\nsetInterval(() => {}, 1000);\n`,
     );
     process.env.STATECHART_LEAN_EXTRACT_CMD = fakeExtractor;
     process.env.STATECHART_TEST_HOOKS = "1";
@@ -286,17 +318,15 @@ test("extractFacts AbortSignal kills spawned child process", async () => {
 
     const ac = new AbortController();
     const pending = extractFacts({ file: leanPath, theorem: "t", signal: ac.signal });
-    for (let i = 0; i < 400 && !fs.existsSync(marker); i++) await sleep(50);
-    assert.ok(fs.existsSync(marker), "child did not start");
-    const pid = Number(read(marker).trim());
+    const pid = await waitForPid(marker);
+    assert.ok(pid !== undefined, "child did not start");
     ac.abort();
     await assert.rejects(pending);
 
     let alive = true;
-    try {
-      process.kill(pid, 0);
-    } catch {
-      alive = false;
+    for (let i = 0; i < 40 && alive; i++) {
+      alive = pidAlive(pid);
+      if (alive) await sleep(50);
     }
     assert.equal(alive, false, "aborted child survived");
   } finally {
@@ -307,7 +337,8 @@ test("extractFacts AbortSignal kills spawned child process", async () => {
     if (prevHooks === undefined) delete process.env.STATECHART_TEST_HOOKS;
     else process.env.STATECHART_TEST_HOOKS = prevHooks;
     try {
-      if (fs.existsSync(marker)) process.kill(Number(read(marker).trim()), "SIGKILL");
+      const found = readPid(marker);
+      if (found !== undefined) process.kill(found, "SIGKILL");
     } catch {}
     fs.rmSync(tmp, { recursive: true, force: true });
   }
