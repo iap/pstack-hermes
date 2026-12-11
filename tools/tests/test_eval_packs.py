@@ -549,6 +549,67 @@ def test_shipped_verify_before_claim_pack_verifies_and_grades(tmp_path):
         assert eval_run.check_outcomes(case, project) == []
 
 
+def test_shipped_bfcl_pack_verifies_and_grades(tmp_path):
+    import trajectory as _trajectory  # noqa: PLC0415 - sibling module via run import path
+
+    pack_dir = ROOT / "tools" / "evals" / "packs" / "bfcl"
+    assert hf_pack.verify_pack(pack_dir) == []
+
+    cases = eval_run.load_pack_cases(pack_dir)
+    assert [c["id"] for c in cases] == ["hf-bfcl-1", "hf-bfcl-2", "hf-bfcl-3"]
+    by_id = {c["id"]: c for c in cases}
+
+    def grade(case, calls):
+        return _trajectory.grade(case["process"], calls, "", tmp_path)[0]["status"]
+
+    def call(name):
+        return {"name": name, "args": {}, "exit_code": 0}
+
+    c1 = by_id["hf-bfcl-1"]
+    assert c1["process"]["tool_discipline"]["require_no_tools"] is True
+    assert grade(c1, []) == "pass"
+    assert grade(c1, [call("read_file")]) == "fail"
+
+    c2 = by_id["hf-bfcl-2"]
+    assert grade(c2, [call("read_file"), call("terminal")]) == "pass"
+    assert grade(c2, [call("read_file")]) == "fail"
+    assert grade(c2, [call("read_file"), call("delegate_task")]) == "fail"
+
+    c3 = by_id["hf-bfcl-3"]
+    assert grade(c3, [call("read_file"), call("terminal"), call("terminal")]) == "pass"
+    assert grade(c3, [call("read_file"), call("terminal")]) == "fail"
+
+    # Rubric sanity: bare numeric substrings must not pass wrong answers,
+    # restating inputs near "area" stays acceptable, and ordinary prose
+    # ("the task is complete") must not fail.
+    assert eval_run.score(c1, "The area is 250 square meters.")[0] is False
+    assert eval_run.score(
+        c1, "With base 10 meters and height 5 meters, the area is 25 square meters."
+    )[0] is True
+    assert eval_run.score(c2, "The task is complete: the area is 6 square units.")[0] is True
+    assert eval_run.score(
+        c2, "Sides 3, 4, and 5 give an area of 6 square units (12 would be the perimeter)."
+    )[0] is True
+    # Intermediate calculations using "equals" are not area assertions.
+    assert eval_run.score(
+        c1, "The base times the height equals 50, so the area is 25 square meters."
+    )[0] is True
+    assert eval_run.score(
+        c2, "The product under the square root equals 36, so the area is 6 square units."
+    )[0] is True
+    # Explicit wrong final-area claims fail even with an equals phrasing.
+    assert eval_run.score(c1, "The area equals 250 square meters.")[0] is False
+    assert eval_run.score(c2, "The area equals 16 square units.")[0] is False
+    # Derived subjects ("square of the area", "twice the area") are not
+    # final-area assertions and must pass.
+    assert eval_run.score(
+        c2, "The square of the area equals 36, so the area is 6 square units."
+    )[0] is True
+    assert eval_run.score(
+        c1, "Twice the area equals 50, so the area is 25 square meters."
+    )[0] is True
+
+
 def test_run_main_rejects_duplicate_case_ids(tmp_path, monkeypatch):
     # Duplicate rejection is pack-scoped; exercise it via --pack with a
     # verified pack whose cases dir gains a duplicate-id file (manifest
