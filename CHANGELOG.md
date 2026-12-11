@@ -102,6 +102,11 @@ All notable changes to the pstack-hermes port tooling will be documented in this
 - Agents parity: upstream `agents/` definitions mapped to skill references
   (`poteto-wrapper.md`, `comment-sicko.md`) and documented in the harness
   adapter doc; no unloadable `agents/` directory is shipped.
+- Ported `reframe` from `cursor/plugins@a19705b`
+  (`pstack/skills/reframe/SKILL.md`), adapted to Hermes. It teaches the
+  expert terms for what the operator is building, borrows from neighboring
+  fields that solved the same shape of problem, then rewrites their
+  description with the new words.
 - Per-task model routing verified on Hermes 0.23.2 (source audit + live
   probe) and the pinned v0.22.6 (source audit): the stock `delegate_task`
   schema has no per-task `model` field and the default backend routes every

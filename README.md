@@ -3,7 +3,7 @@
 [![standalone](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Fiap%2Fpstack-hermes%2Fmaster%2Fplugin.json&query=%24.version&label=standalone&prefix=v&color=blue)](https://github.com/iap/pstack-hermes/releases)
 
 A standalone Hermes Agent plugin that bundles the pstack agent method - go fast
-by going deep first - as 56 Markdown skills: one mode skill, 31 workflow skills,
+by going deep first - as 57 Markdown skills: one mode skill, 32 workflow skills,
 and 24 principles. This repository is the package: no converter, no upstream
 checkout, and a locally owned version.
 
@@ -66,7 +66,7 @@ GitHub Releases record the package SHA for each immutable root install.
 1. Verify the installed copy from outside any checkout:
    `hermes plugins doctor pstack --ci`. To check a local branch tree instead, run
    `hermes plugins doctor "$PWD" --ci` from that tree - it validates the checkout,
-   not an installed copy. Either way it checks that the manifest parses, all 56
+   not an installed copy. Either way it checks that the manifest parses, all 57
    skills are discovered, and registration loads.
 2. Load the `setup-pstack` skill once. It writes `pstack-models.json` beside
    hermes' `config.yaml`, outside this package, so plugin updates do not discard
@@ -112,13 +112,13 @@ silently dropped.
 
 ## What ships
 
-56 single-level skills under `skills/<name>/SKILL.md`, discovered through the
+57 single-level skills under `skills/<name>/SKILL.md`, discovered through the
 root `plugin.json` (agent-plugins-v1 manifest, 9 whitelisted fields).
 
 | Group | Count | Skills |
 |---|---|---|
 | Mode | 1 | `poteto-mode` |
-| Workflow | 31 | `architect`, `arena`, `automate-me`, `benchmark-checklist`, `blast-radius`, `bro`, `correct`, `create-formal-verification-skill`, `create-verification-skill`, `figure-it-out`, `hermes-agent`, `hermesbot`, `how`, `in-your-own-words`, `interrogate`, `maintain-formal-verification-skill`, `maintain-verification-skill`, `no-comments`, `no-prose`, `recall`, `reflect`, `setup-pstack`, `show-me-your-work`, `statechart`, `swarm`, `tdd`, `teach`, `technical-writing`, `typescript-best-practices`, `unslop`, `why` |
+| Workflow | 32 | `architect`, `arena`, `automate-me`, `benchmark-checklist`, `blast-radius`, `bro`, `correct`, `create-formal-verification-skill`, `create-verification-skill`, `figure-it-out`, `hermes-agent`, `hermesbot`, `how`, `in-your-own-words`, `interrogate`, `maintain-formal-verification-skill`, `maintain-verification-skill`, `no-comments`, `no-prose`, `recall`, `reframe`, `reflect`, `setup-pstack`, `show-me-your-work`, `statechart`, `swarm`, `tdd`, `teach`, `technical-writing`, `typescript-best-practices`, `unslop`, `why` |
 | Principles - Core | 10 | `laziness-protocol`, `foundational-thinking`, `redesign-from-first-principles`, `subtract-before-you-add`, `minimize-reader-load`, `outcome-oriented-execution`, `experience-first`, `exhaust-the-design-space`, `build-the-lever`, `attack-the-premise` |
 | Principles - Architecture | 6 | `model-the-domain`, `boundary-discipline`, `type-system-discipline`, `make-operations-idempotent`, `migrate-callers-then-delete-legacy-apis`, `separate-before-serializing-shared-state` |
 | Principles - Verification | 5 | `explain-the-number`, `prove-it-works`, `fix-root-causes`, `sequence-verifiable-units`, `test-behavior-not-implementation` |
