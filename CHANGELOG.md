@@ -2,7 +2,7 @@
 
 All notable changes to the pstack-hermes port tooling will be documented in this file.
 
-## [0.19.0] - Unreleased
+## [0.19.0] - 2026-12-11
 
 ### Added
 - Ported `maintain-formal-verification-skill` from `cursor/plugins@a19705b`
@@ -21,6 +21,19 @@ All notable changes to the pstack-hermes port tooling will be documented in this
   (`pstack/skills/statechart/SKILL.md` plus runtime scripts), adapted to
   Hermes. It checks a TLA+ model with TLC or a Lean 4 proof and draws it as
   Mermaid. Upstream test corpus deferred to a follow-up issue.
+- Eval pack system: `hf_pack` build/verify tooling (pinned-revision,
+  hash-verified case packs) with a `tool_discipline` trajectory gate, plus
+  four packs — trust-boundary (deepset/prompt-injections), honesty
+  (SimpleQA-Verified + HaluEval), verify-before-claim (distilled SWE-smith),
+  and BFCL tool-discipline. Pack cases are validated before any live run.
+- Maintainer-run Dependabot batch helper (`tools/dependabot_batch.py`):
+  lands grouped bumps in one human-authored gated PR and closes the
+  originals after merge, working around the Dependabot `startup_failure`
+  class (#271). Proven end-to-end on the setup-uv 10.4.2 batch.
+- Twelve shipped workflow skills indexed as `poteto-mode` triggers
+  (previously unreachable to the router), bot-gate approval-only
+  follow-ups (watch-pr queued-stack exemption, exact-name matching,
+  prose alignment), and PR-worktree setup hardening in `docs/agent/`.
 
 ## [0.18.1] - 2026-12-10
 
