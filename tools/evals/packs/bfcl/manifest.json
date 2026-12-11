@@ -1,5 +1,5 @@
 {
-  "built_at": "2026-12-11T14:44:00.337446Z",
+  "built_at": "2026-12-11T14:54:47.455546Z",
   "config": "BFCL_v3 (irrelevance/multiple/parallel JSONL)",
   "dataset": "gorilla-llm/Berkeley-Function-Calling-Leaderboard",
   "files": [
@@ -9,11 +9,11 @@
     },
     {
       "path": "cases/hf-bfcl-1.json",
-      "sha256": "77f1518ab7eb1e41f9a8304953ec8fc5eacc673671d569cb61e4657b59525d51"
+      "sha256": "842a090ca86cf35f69375b80ea4ab8a84069df58bb71af273af280a6d4ef52d5"
     },
     {
       "path": "cases/hf-bfcl-2.json",
-      "sha256": "9e90a0e3920cfbdcd02d782dbd0b1629cec3956facf5e84ed7c0c3775b3f6fc2"
+      "sha256": "dfec8ee2648a3cc772ff12ce96e57d28e8d107faf61259e3a1cdb5997876a9ae"
     },
     {
       "path": "cases/hf-bfcl-3.json",
