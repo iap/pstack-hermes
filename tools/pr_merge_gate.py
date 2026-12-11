@@ -57,25 +57,31 @@ FAILING = {
 UNFINISHED = {"QUEUED", "IN_PROGRESS", "WAITING", "REQUESTED", "PENDING", "EXPECTED"}
 # `stale` is a completed-but-worthless check-run conclusion: the verdict is gone.
 STALE = {"STALE"}
-QODO_LOGINS = frozenset({"qodo-code-review[bot]", "qodo-code-review"})
-QODO_COMMIT_RE = re.compile(r"github\.com/[^/\s]+/[^/\s]+/commit/([0-9a-f]{40})")
+QODO_LOGINS = frozenset({"qodo-code-review[bot]"})
+# A commit link with its repository parts, so ownership is checked after the
+# link is identified (never by filtering first and promoting an earlier one).
+COMMIT_URL_RE = re.compile(
+    r"github\.com/([^/\s]+)/([^/\s]+)/commit/([0-9a-f]{40})", re.IGNORECASE
+)
 # Only Qodo's review comment certifies coverage. Acknowledgment, billing, and
 # quoted replies can carry commit links too, and they are not a review.
 QODO_REVIEW_MARKER_RE = re.compile(r"code review by qodo", re.IGNORECASE)
 # Qodo states the reviewed head in a header line; finding "resolving commit"
 # links can appear later in the same edited comment and are not the head.
 QODO_UPDATED_UNTIL_RE = re.compile(r"review updated until commit", re.IGNORECASE)
-COMMIT_SHA_RE = re.compile(r"[0-9a-f]{40}")
-# A CodeRabbit success whose summary says skipped, no files, or rate-limited is
+# A CodeRabbit success whose summary says skipped, failed, or rate-limited is
 # a no-op, not a verdict (docs/agent/bot-reviews.md "SHA check").
 CODERABBIT_NOOP_RE = re.compile(
-    r"\breview (?:was )?skipped\b|no (?:reviewable )?files|rate.?limit", re.IGNORECASE
+    r"\breview (?:was )?skipped\b|\breview failed\b|\bpublication error\b"
+    r"|\bsummary could not be published\b|no (?:reviewable )?files|rate.?limit",
+    re.IGNORECASE,
 )
 
-BOT_SECTION_RE = re.compile(r"^##\s+Bot review \(gate\).*?$", re.MULTILINE)
+BOT_SECTION_RE = re.compile(r"^##\s+Bot review \(gate\).*?$", re.MULTILINE | re.IGNORECASE)
 NEXT_SECTION_RE = re.compile(r"^##\s+", re.MULTILINE)
 UNCHECKED_RE = re.compile(r"^\s*[-*]\s*\[ \]\s*(.+?)\s*$", re.MULTILINE)
 CHECKED_RE = re.compile(r"^\s*[-*]\s*\[[xX]\]\s*(.+?)\s*$", re.MULTILINE)
+BOX_NEGATION_RE = re.compile(r"\b(?:not|never)\b", re.IGNORECASE)
 
 # Every attestation the template asks for, keyed by a distinctive fragment.
 # Deleting a box must fail the gate, so presence is checked separately from
@@ -118,38 +124,45 @@ def _login(entry: dict) -> str:
     return str(user.get("login") or "").casefold() if isinstance(user, dict) else ""
 
 
-def _qodo_commit_re(repo: str | None) -> re.Pattern[str]:
-    """Commit-link pattern scoped to the PR's repository when it is known."""
+def _commit_links(text: str) -> list[tuple[str, str, str]]:
+    """(owner, repo, sha) for every commit link, in order."""
+    return [
+        (match.group(1), match.group(2), match.group(3))
+        for match in COMMIT_URL_RE.finditer(text or "")
+    ]
+
+
+def _owned(link: tuple[str, str, str], repo: str | None) -> bool:
+    """True when the link's repository is the PR's (or no repo is known)."""
     if not repo or "/" not in repo:
-        return QODO_COMMIT_RE
+        return True
     owner, _, name = repo.partition("/")
-    return re.compile(
-        rf"github\.com/{re.escape(owner)}/{re.escape(name)}/commit/([0-9a-f]{{40}})",
-        re.IGNORECASE,
-    )
+    return link[0].casefold() == owner.casefold() and link[1].casefold() == name.casefold()
 
 
 def _reviewed_head_of(body: str, repo: str | None = None) -> str | None:
     """Head SHA a Qodo review comment reviewed: its last commit link (footer).
 
-    Only a comment carrying Qodo's review marker counts. Qodo comments can
-    mention an earlier commit before the reviewed-head footer, so only the last
-    link names the reviewed head; a single-link review is accepted as before.
+    Only a comment carrying Qodo's review marker counts. The link is
+    identified first and its repository checked after: a foreign footer is a
+    non-certifying comment, never a reason to promote an earlier mention.
     """
     if not QODO_REVIEW_MARKER_RE.search(body or ""):
         return None
     # Prefer the explicit reviewed-head line: an edited Qodo comment keeps
-    # resolving-commit links from earlier rounds after it.
-    until: str | None = None
+    # resolving-commit links from earlier rounds after it. A line that merely
+    # quotes the phrase without a link is prose, not the header.
+    until_line: str | None = None
     for line in (body or "").splitlines():
-        if QODO_UPDATED_UNTIL_RE.search(line):
-            sha = COMMIT_SHA_RE.search(line)
-            if sha:
-                until = sha.group(0)
-    if until:
-        return until
-    matches = _qodo_commit_re(repo).findall(body or "")
-    return matches[-1] if matches else None
+        if QODO_UPDATED_UNTIL_RE.search(line) and _commit_links(line):
+            until_line = line
+    if until_line is not None:
+        links = _commit_links(until_line)
+        return links[-1][2] if _owned(links[-1], repo) else None
+    links = _commit_links(body or "")
+    if not links:
+        return None
+    return links[-1][2] if _owned(links[-1], repo) else None
 
 
 def _latest_qodo_commit(comments: list[dict], repo: str | None = None) -> str | None:
@@ -171,19 +184,36 @@ def _latest_qodo_commit(comments: list[dict], repo: str | None = None) -> str | 
 
 
 def bot_section(body: str) -> tuple[list[str], list[str]] | None:
-    """(checked, unchecked) labels in the bot-review section, or None when absent."""
-    match = BOT_SECTION_RE.search(body or "")
-    if match is None:
-        return None
-    rest = body[match.end():]
-    end = NEXT_SECTION_RE.search(rest)
-    section = rest[: end.start()] if end else rest
-    checked = CHECKED_RE.findall(section)
-    unchecked = UNCHECKED_RE.findall(section)
-    if not checked and not unchecked:
-        # A heading with the boxes deleted is not an attestation; treat it as absent.
-        return None
-    return checked, unchecked
+    """(checked, unchecked) labels in the bot-review section, or None when absent.
+
+    HTML comments and fenced code are stripped first, so a hidden example can
+    neither supply nor hide an attestation. Every matching heading is
+    considered and the last one carrying boxes wins: an empty earlier heading
+    must not hide a complete attestation.
+    """
+    visible = _outside_fenced_blocks(re.sub(r"<!--.*?-->", "", body or "", flags=re.DOTALL))
+    found: tuple[list[str], list[str]] | None = None
+    for match in BOT_SECTION_RE.finditer(visible):
+        rest = visible[match.end():]
+        end = NEXT_SECTION_RE.search(rest)
+        section = rest[: end.start()] if end else rest
+        checked = CHECKED_RE.findall(section)
+        unchecked = UNCHECKED_RE.findall(section)
+        if checked or unchecked:
+            found = (checked, unchecked)
+    return found
+
+
+def _box_satisfies(box: str, needle: str) -> bool:
+    """True when a checked attestation carries the needle without a denial.
+
+    Only `not` and `never` read as denials. `no` does not: "findings triaged:
+    no open findings" is an affirmative outcome note, and the template's own
+    "(needs no attestation)" must not reject its box.
+    """
+    if BOX_NEGATION_RE.search(box):
+        return False
+    return needle in box.casefold()
 
 
 def _run_key(entry: dict) -> tuple[int, str]:
@@ -365,11 +395,10 @@ def evaluate(
         )
     else:
         checked, unchecked = section
-        checked_text = [box.casefold() for box in checked]
         unchecked_text = [box.casefold() for box in unchecked]
         for label, needle in REQUIRED_BOXES.items():
             needles = (needle,) if isinstance(needle, str) else needle
-            if any(n in box for n in needles for box in checked_text):
+            if any(_box_satisfies(box, n) for n in needles for box in checked):
                 continue
             if not any(n in box for n in needles for box in unchecked_text):
                 problems.append(f"bot-review attestation missing: {label}")
@@ -479,19 +508,28 @@ def _ledger_head(comments: list[dict]) -> str | None:
 
 
 def _outside_fenced_blocks(text: str) -> str:
-    """Drop fenced code blocks so an example cannot act as a directive."""
+    """Drop fenced code blocks so an example cannot act as a directive.
+
+    Tracks the opener's character and length: a nested shorter fence inside a
+    longer block is content, not a closer, matching how Markdown renders it.
+    """
     kept: list[str] = []
-    fence: str | None = None
+    fence: tuple[str, int] | None = None
     for line in text.splitlines():
-        marker = re.match(r"^[ \t]*(`{3,}|~{3,})", line)
-        if fence is None and marker:
-            fence = marker.group(1)[0]
+        marker = re.match(r"^[ \t]*(`{3,}|~{3,})[ \t]*(\S.*)?$", line)
+        if fence is None:
+            if marker:
+                fence = (marker.group(1)[0], len(marker.group(1)))
+                continue
+            kept.append(line)
             continue
-        if fence is not None:
-            if marker and marker.group(1)[0] == fence:
-                fence = None
-            continue
-        kept.append(line)
+        if (
+            marker
+            and marker.group(1)[0] == fence[0]
+            and len(marker.group(1)) >= fence[1]
+            and not (marker.group(2) or "")
+        ):
+            fence = None
     return "\n".join(kept)
 
 
