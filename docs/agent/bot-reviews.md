@@ -13,8 +13,8 @@ contributor-facing short form and must stay consistent with this file.
    or right about the symptom and wrong about the fix.
 2. **Fix the defect, not the gate.** Never silence a check to go green: no new
    `# noqa`, no broadened regex, no deleted/skipped test, no loosened assertion.
-3. **Never resolve threads yourself.** Reply in-thread with evidence; the
-   maintainer (or the bot) resolves.
+3. **Never resolve threads manually.** Reply in-thread with evidence; the
+   maintainer (or the bot's own trigger) resolves.
 4. **CodeRabbit clean is SHA-bound.** A CodeRabbit verdict on an older commit is
    not clean; compare its commit with the current `headRefOid` before believing
    it. Qodo's open-PR review is recorded at its own commit and is not treated as
@@ -38,10 +38,11 @@ contributor-facing short form and must stay consistent with this file.
    passes `--allow-no-qodo-review` to `pr_merge_gate.py`), triaging any later
    finding before merge. The initial no-review timeout never waives findings
    that arrive later.
-   Only a follow-up explicitly asking for a re-review (e.g. `@qodo fixed:` with a
-   re-review request) opens the bounded wait for it as for the initial review
-   (ledger it and proceed if it never arrives); dismissal replies
-   (`@qodo false positive:` / `intentional:` / `rejected:`) never start a wait.
+   Any Qodo re-review on the new head, automatic or explicitly requested (e.g.
+   `@qodo fixed:` with a re-review request), opens the bounded wait for it as
+   for the initial review (ledger it and proceed if it never arrives); dismissal
+   replies (`@qodo false positive:` / `intentional:` / `rejected:`) never start
+   a wait.
    At most two re-review cycles per head SHA; a further re-review request on that
    head escalates to the maintainer. Triage whatever Qodo raises the same way
    (same resolve-all gate) **before** any CodeRabbit review - a review, when the
@@ -49,10 +50,12 @@ contributor-facing short form and must stay consistent with this file.
    head coverage is a machine-gate leg; CodeRabbit is approval-only below (step 2).
 2. **CodeRabbit** is approval-only (`.coderabbit.yaml` sets
    `auto_review.enabled: false` and `auto_approvals.enabled: true`). Agents
-   never post review commands. `@coderabbitai review` (incremental only -
-   never `full review`) runs solely when the CODEOWNER explicitly asks for a
-   review; drain Bot 1 on the current head first (or ledger the bounded-wait
-   timeout). When a review does run, its findings drain in the closure round
+   never post review commands routinely; the only exception is an
+   owner-requested `@coderabbitai review`
+   ([below](#owner-requested-reviews-exception)). `@coderabbitai review`
+   (incremental only - never `full review`) runs solely when the CODEOWNER
+   explicitly asks for a review; drain Bot 1 on the current head first (or
+   ledger the bounded-wait timeout). When a review does run, its findings drain in the closure round
    (step 4 of the Round loop) like Bot 1's. A clean review approves itself
    automatically once threads are resolved and pre-merge checks pass; an
    approval never replaces the merge gate. Trigger rights are not
@@ -78,9 +81,11 @@ Observed on #210/#211 (Nov 2026), superseded by #235.
 - Every review thread resolved.
 - CI green + local gates pass. No check pending or failed.
 
-Green CI alone is insufficient. A `skipping` CodeRabbit check means no
-review was requested (owner-optional) and never blocks by itself; `pending`
-and `failed` checks always block.
+Green CI alone is insufficient. A `skipping` CodeRabbit check is never a
+clean verdict: when no review was requested it does not block by itself, but a
+requested review that skipped follows the recovery path in ["No verdict"
+states](#no-verdict-states-coderabbit); `pending` and `failed` checks always
+block.
 
 Stale changes-requested verdicts: the machine gate does not read review
 decisions, so a superseded `CHANGES_REQUESTED` from an earlier round does not
@@ -410,9 +415,14 @@ links this PR, or CodeRabbit's completion comment on this PR): a
 commit-scoped query alone cannot distinguish two PRs sharing a head SHA. If
 the association is empty or ambiguous, leave the requested verdict
 unverified. An old review object never proves current-head coverage by
-itself.
+itself. The gate binds CodeRabbit runs to the PR through their
+`pull_requests` metadata and drops a run tied only to another PR. When GitHub
+reports no association at all (fork branches), it keeps the run but never
+treats its success as a verdict, so a failed or pending run still blocks.
 
-**SHA check.** A CodeRabbit review thread is current only when its
+### SHA check
+
+A CodeRabbit review thread is current only when its
 `commit.oid` equals `headRefOid`; any other `commit.oid` (or an
 `originalCommit.oid` behind the head) is stale. Reviews are owner-optional:
 when one ran, confirm its verdict is current for the head before trusting
@@ -485,7 +495,7 @@ point, not a state to leave in place.
 
 `.github/workflows/round-ledger.yml` maintains the **machine block** of this
 comment automatically: head SHA, CI check rollup, CodeRabbit check bucket,
-latest Qodo review timestamp + parsed commit, unresolved thread count. It runs
+latest Qodo review source + parsed commit, unresolved thread count. It runs
 on `workflow_run` when the `ci` workflow completes on a pull request, plus
 `workflow_dispatch` - `pull_request_target` is not used because every run of
 that event in this repo failed at startup with zero jobs (issue #271). The
@@ -494,13 +504,20 @@ write-capable base-repo token (no PR code is checked out or executed, same
 contract as `labeler.yml`) and rewrites only the section between
 `<!-- round-ledger:auto:start -->` and `<!-- round-ledger:auto:end -->`; the
 triage rows below `<!-- round-ledger:manual -->` are preserved verbatim.
-Pushes and fork PRs are skipped by the job guard. Bots post issue comments
-rather than reviews, so after bot verdicts land a manual refresh is
-`gh workflow run round-ledger.yml -f pr=<N>`. The triage verdicts
-(fix / reply / dismiss) stay agent/maintainer-written - the workflow never
-adjudicates findings. Its output is informational for humans, but
-`tools/pr_merge_gate.py` checks that the ledger names the current head - refresh
-it before merging.
+Pushes are skipped by the job guard, and a fork PR is skipped (a dispatch on
+one exits with a notice).
+The recorded head is the head of the CI run that triggered a `workflow_run`
+refresh, not the live PR head: after a new push, wait for that head's CI before
+merging. A manual dispatch records the live PR head, so dispatch only after
+that head's checks have completed; the gate rejects a head with no check runs.
+Bots post issue comments rather than reviews, so after bot verdicts land a
+manual refresh is `gh workflow run round-ledger.yml -f pr=<N>`. The triage
+verdicts (fix / reply / dismiss) stay agent/maintainer-written - the workflow
+never adjudicates findings. Its output is informational for humans, but
+`tools/pr_merge_gate.py` reads two fields: the ledger must name the current
+head, and a standalone top-level `Qodo: no review on <head>` line (outside
+code blocks) in the manual section waives Qodo coverage. Refresh it before
+merging.
 
 ## Qodo polling
 

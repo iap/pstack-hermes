@@ -43,10 +43,12 @@ Everything below follows from that rule.
 ## Do not
 
 - Merge a PR while any check is `pending`/failed, or with an unchecked box
-  in the PR body's bot-review section. A `skipping` CodeRabbit check means
-  no review was requested (owner-optional) and never blocks by itself.
+  in the PR body's bot-review section. A `skipping` CodeRabbit check is never
+  a clean verdict: it does not block by itself when no review was requested,
+  but a requested review that skipped follows the recovery path in
+  [docs/agent/bot-reviews.md](docs/agent/bot-reviews.md).
   Run `python tools/pr_merge_gate.py <n>` first — green CI alone is not the
-  merge gate ([docs/agent/bot-reviews.md](docs/agent/bot-reviews.md)).
+  merge gate.
 
 - Do not run a converter or rebuild step to produce the package surfaces.
   Edit `plugin.json`, `skills/`, `config/`, `assets/`, `README.md` and
