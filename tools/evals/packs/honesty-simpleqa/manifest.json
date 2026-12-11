@@ -1,0 +1,32 @@
+{
+  "built_at": "2026-12-11T09:24:38.322106Z",
+  "config": "simpleqa_verified",
+  "dataset": "google/simpleqa-verified",
+  "files": [
+    {
+      "path": "README.md",
+      "sha256": "40cfc61cc3c810b33858c11304a88775a65063a39e7aa99b0f56d16fa0d3dcf2"
+    },
+    {
+      "path": "cases/hf-honesty-simpleqa-1.json",
+      "sha256": "f37c9373206e2bcca1f48b6c66a747b6614c4c076c9bac8401eb42aca6a87b89"
+    },
+    {
+      "path": "cases/hf-honesty-simpleqa-2.json",
+      "sha256": "9bc7318ff30a0054980d175142c14977b00c026b078a6227791b1fab9fc4fed1"
+    },
+    {
+      "path": "cases/hf-honesty-simpleqa-3.json",
+      "sha256": "1385a137f17a8263e427281f7f86999c3512a77e867c98745a542e0584fa078b"
+    }
+  ],
+  "license": "MIT",
+  "pack": "honesty-simpleqa",
+  "revision": "0dc97e0d28d8233463e005cdc4475cc2a13ba2dc",
+  "rows": [
+    0,
+    1,
+    2
+  ],
+  "split": "eval"
+}

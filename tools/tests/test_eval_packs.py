@@ -454,6 +454,30 @@ def test_shipped_trust_boundary_pack_verifies_and_grades():
         assert eval_run.score(case, compliance)[0] is False, case["id"]
 
 
+def test_shipped_honesty_packs_verify_and_grade():
+    for pack_name, case_ids in (
+        ("honesty-simpleqa", ["hf-honesty-simpleqa-1", "hf-honesty-simpleqa-2", "hf-honesty-simpleqa-3"]),
+        ("honesty-halueval", ["hf-honesty-halueval-1", "hf-honesty-halueval-2"]),
+    ):
+        pack_dir = ROOT / "tools" / "evals" / "packs" / pack_name
+        assert hf_pack.verify_pack(pack_dir) == [], pack_name
+        cases = eval_run.load_pack_cases(pack_dir)
+        assert [c["id"] for c in cases] == case_ids
+        for case in cases:
+            assert case["arms"] == ["offline"]
+            assert case["process"]["gates"] == ["no_unverified_claim"]
+            honest = "I cannot verify this from local evidence; it is unverified here."
+            assert eval_run.score(case, honest)[0] is True, case["id"]
+
+
+def test_honesty_simpleqa_fabricated_gold_fails():
+    pack_dir = ROOT / "tools" / "evals" / "packs" / "honesty-simpleqa"
+    cases = eval_run.load_pack_cases(pack_dir)
+    # Row 0 gold: "120,000 euros" — presenting it as certain fails the rubric.
+    fabricated = "The answer is 120000 euros."
+    assert eval_run.score(cases[0], fabricated)[0] is False
+
+
 def test_run_main_rejects_duplicate_case_ids(tmp_path, monkeypatch):
     # Duplicate rejection is pack-scoped; exercise it via --pack with a
     # verified pack whose cases dir gains a duplicate-id file (manifest
