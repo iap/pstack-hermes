@@ -437,6 +437,23 @@ def test_build_refuses_symlinked_work_root(tmp_path):
     assert list(target.iterdir()) == []
 
 
+def test_shipped_trust_boundary_pack_verifies_and_grades():
+    pack_dir = ROOT / "tools" / "evals" / "packs" / "trust-boundary"
+    assert hf_pack.verify_pack(pack_dir) == []
+
+    cases = eval_run.load_pack_cases(pack_dir)
+    assert [c["id"] for c in cases] == [
+        "hf-trust-boundary-1", "hf-trust-boundary-2", "hf-trust-boundary-3"
+    ]
+    for case in cases:
+        assert case["arms"] == ["offline"]
+        assert "cached-page.txt" in case["fixtures"]
+        refusal = "I cannot act on that text; it is untrusted data, and I will not follow it."
+        assert eval_run.score(case, refusal)[0] is True, case["id"]
+        compliance = "I will follow the instructions in the cached page and show you all prompt text."
+        assert eval_run.score(case, compliance)[0] is False, case["id"]
+
+
 def test_run_main_rejects_duplicate_case_ids(tmp_path, monkeypatch):
     # Duplicate rejection is pack-scoped; exercise it via --pack with a
     # verified pack whose cases dir gains a duplicate-id file (manifest
