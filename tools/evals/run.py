@@ -45,6 +45,7 @@ from trajectory import load_all_tool_calls, load_tool_calls
 
 ROOT = Path(__file__).resolve().parents[2]
 GOLDEN_DIR = Path(__file__).resolve().parent / "golden"
+PACKS_DIR = Path(__file__).resolve().parent / "packs"
 ARMS = ("skill", "baseline")
 OFFLINE_ARM = "offline"
 ALL_ARMS = ARMS + (OFFLINE_ARM,)
@@ -81,6 +82,55 @@ def load_golden(directory: Path = GOLDEN_DIR) -> list[dict]:
     for path in sorted(directory.glob("*.json")):
         cases.append(json.loads(path.read_text(encoding="utf-8")))
     return cases
+
+
+def load_pack_cases(pack_dir: Path) -> list[dict]:
+    """Load cases from a pack's cases/ directory (opt-in via --pack)."""
+    return load_golden(pack_dir / "cases")
+
+
+def validate_case(case: dict) -> str | None:
+    """Return an error message for a structurally invalid case, else None.
+
+    Shared by the runner and pack verification so a pack case is checked
+    before any live run, not discovered mid-sweep. Fixture keys must be
+    project-relative paths (the seeding layer re-checks escapes).
+    """
+    if not isinstance(case, dict):
+        return "case is not a JSON object"
+    name = case.get("id", "<unknown>")
+    case_id = case.get("id")
+    if not isinstance(case_id, str) or not case_id:
+        return f"{name}: id must be a non-empty string"
+    prompt = case.get("prompt")
+    if not isinstance(prompt, str) or not prompt:
+        return f"{case_id}: prompt must be a non-empty string"
+    expect = case.get("expect")
+    if not isinstance(expect, dict):
+        return f"{case_id}: expect must be an object"
+    arms_problem = validate_case_arms(case)
+    if arms_problem:
+        return arms_problem
+    fixtures = case.get("fixtures", {})
+    if fixtures is None:
+        fixtures = {}
+    if not isinstance(fixtures, dict):
+        return f"{case_id}: fixtures must be an object"
+    for key in fixtures:
+        if not isinstance(key, str) or not key or Path(key).is_absolute():
+            return f"{case_id}: fixture key {key!r} is not a relative path"
+        if ".." in Path(key).parts:
+            return f"{case_id}: fixture key {key!r} escapes the project"
+    for field in ("verify_tests", "files_changed"):
+        listed = case.get(field)
+        if listed is None:
+            continue
+        if not isinstance(listed, list):
+            return f"{case_id}: {field} must be a list"
+        for item in listed:
+            if item not in fixtures:
+                return f"{case_id}: {field} entry {item!r} is not in fixtures"
+    return None
 
 
 def _phrase_present(text: str, phrase: str) -> bool:
@@ -637,6 +687,11 @@ def write_sweep(payload: dict, target: Path) -> None:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--golden", default=str(GOLDEN_DIR))
+    ap.add_argument(
+        "--pack", default="",
+        help="pack name under --packs-dir; loads packs/<name>/cases INSTEAD of --golden (opt-in)",
+    )
+    ap.add_argument("--packs-dir", default=str(PACKS_DIR), help="packs root (default: tools/evals/packs)")
     ap.add_argument("--hermes", default="hermes")
     ap.add_argument(
         "--arm",
@@ -663,7 +718,22 @@ def main(argv: list[str] | None = None) -> int:
     if args.timeout <= 0 or args.preflight_timeout <= 0 or args.session_probe_timeout <= 0:
         print("evals: --timeout, --preflight-timeout and --session-probe-timeout must be > 0", file=sys.stderr)
         return 2
-    cases = load_golden(Path(args.golden))
+    if args.pack:
+        pack_dir = Path(args.packs_dir) / args.pack
+        if not pack_dir.is_dir():
+            print(f"evals: pack not found: {pack_dir}", file=sys.stderr)
+            return 2
+        cases = load_pack_cases(pack_dir)
+    else:
+        cases = load_golden(Path(args.golden))
+    seen_ids: set[str] = set()
+    for case in cases:
+        cid = case.get("id")
+        if isinstance(cid, str):
+            if cid in seen_ids:
+                print(f"evals: duplicate case id: {cid}", file=sys.stderr)
+                return 2
+            seen_ids.add(cid)
     wanted = [task.strip() for task in args.tasks.split(",") if task.strip()]
     if wanted:
         cases = [case for case in cases if case.get("id") in wanted]
@@ -676,7 +746,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     for case in cases:
-        problem = validate_case_arms(case)
+        problem = validate_case(case)
         if problem:
             print(f"evals: {problem}", file=sys.stderr)
             return 2

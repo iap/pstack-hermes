@@ -1,0 +1,304 @@
+#!/usr/bin/env python3
+"""Eval pack tooling (#312): manifest-pinned, hash-verified case packs.
+
+A pack lives at tools/evals/packs/<pack>/ with manifest.json + cases/*.json.
+`build` runs only on a maintainer machine with network access: it fetches
+selected rows from the Hugging Face datasets-server (stdlib urllib, injectable
+for tests), pins the 40-char revision, and writes cases + hashed manifest.
+`verify` is fully offline: schema, revision/license rules, per-file sha256,
+strict file-set equality, `hf-<pack>-<n>` id namespacing, and run.validate_case.
+
+Zero runtime dependencies by design (matching pyproject): the fetcher is
+injected so tests never touch the network, and verify/run never fetch.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import re
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import UTC, datetime
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import run as eval_run  # noqa: E402
+
+PACKS_DIR = Path(__file__).resolve().parent / "packs"
+REVISION_RE = re.compile(r"^[0-9a-f]{40}$")
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+PACK_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
+CASE_ID_RE = re.compile(r"^hf-([a-z0-9][a-z0-9-]*)-(\d+)$")
+LICENSES = {"MIT", "Apache-2.0"}
+DATASETS_SERVER = "https://datasets-server.huggingface.co"
+MANIFEST_NAME = "manifest.json"
+
+
+def _sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _json_bytes(payload: object) -> bytes:
+    return (json.dumps(payload, sort_keys=True, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+
+
+def _safe_relpath(pack_dir: Path, rel: str) -> Path | None:
+    """Resolve a manifest path inside the pack, or None when it escapes."""
+    if not isinstance(rel, str) or not rel or "\\" in rel:
+        return None
+    candidate = (pack_dir / rel).resolve()
+    try:
+        candidate.relative_to(pack_dir.resolve())
+    except ValueError:
+        return None
+    return candidate
+
+
+def validate_manifest(manifest: object, pack_dir: Path) -> list[str]:
+    """Offline manifest validation: schema, pins, license, file entries."""
+    problems: list[str] = []
+    if not isinstance(manifest, dict):
+        return ["manifest is not a JSON object"]
+    pack = manifest.get("pack")
+    if not isinstance(pack, str) or not PACK_NAME_RE.fullmatch(pack):
+        problems.append(f"manifest pack {pack!r} is not a valid pack name")
+    elif pack != pack_dir.name:
+        problems.append(f"manifest pack {pack!r} != directory name {pack_dir.name!r}")
+    dataset = manifest.get("dataset")
+    if not isinstance(dataset, str) or "/" not in dataset:
+        problems.append(f"manifest dataset {dataset!r} is not owner/name")
+    revision = manifest.get("revision")
+    if not isinstance(revision, str) or not REVISION_RE.fullmatch(revision):
+        problems.append(
+            f"manifest revision {revision!r} must be a pinned 40-char lowercase SHA"
+        )
+    license_name = manifest.get("license")
+    if license_name not in LICENSES:
+        problems.append(f"manifest license {license_name!r} is not allowlisted {sorted(LICENSES)}")
+    built_at = manifest.get("built_at")
+    if not isinstance(built_at, str) or not built_at.endswith("Z"):
+        problems.append(f"manifest built_at {built_at!r} must be ISO-8601 UTC with Z")
+    rows = manifest.get("rows")
+    if not isinstance(rows, list) or not rows or not all(
+        isinstance(r, int) and r >= 0 for r in rows
+    ):
+        problems.append("manifest rows must be a non-empty list of non-negative indices")
+    files = manifest.get("files")
+    if not isinstance(files, list) or not files:
+        problems.append("manifest files must be a non-empty list")
+        return problems
+    seen_paths: set[str] = set()
+    for entry in files:
+        if not isinstance(entry, dict):
+            problems.append(f"manifest file entry {entry!r} is not an object")
+            continue
+        rel = entry.get("path")
+        sha = entry.get("sha256")
+        if _safe_relpath(pack_dir, rel if isinstance(rel, str) else "") is None:
+            problems.append(f"manifest file path {rel!r} escapes the pack")
+            continue
+        if rel in seen_paths:
+            problems.append(f"manifest file path {rel!r} listed twice")
+        seen_paths.add(rel)
+        if not isinstance(sha, str) or not SHA256_RE.fullmatch(sha):
+            problems.append(f"manifest file {rel!r} sha256 is malformed")
+    return problems
+
+
+def verify_pack(pack_dir: Path) -> list[str]:
+    """Fully offline verification of one pack directory."""
+    manifest_path = pack_dir / MANIFEST_NAME
+    if not manifest_path.is_file():
+        return [f"{pack_dir}: manifest.json missing"]
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        return [f"{pack_dir}: manifest unreadable: {exc}"]
+    problems = validate_manifest(manifest, pack_dir)
+    if problems:
+        return [f"{pack_dir.name}: {p}" for p in problems]
+
+    pack = manifest["pack"]
+    listed = {entry["path"]: entry["sha256"] for entry in manifest["files"]}
+    on_disk = {
+        p.relative_to(pack_dir).as_posix()
+        for p in pack_dir.rglob("*")
+        if p.is_file() and p.name != MANIFEST_NAME
+    }
+    for rel in sorted(set(listed) - on_disk):
+        problems.append(f"{pack}: listed file {rel} is missing")
+    for rel in sorted(on_disk - set(listed)):
+        problems.append(f"{pack}: unlisted file {rel} present")
+    case_ids: list[str] = []
+    for rel, expected_sha in sorted(listed.items()):
+        path = _safe_relpath(pack_dir, rel)
+        if path is None or not path.is_file():
+            continue
+        actual = _sha256(path.read_bytes())
+        if actual != expected_sha:
+            problems.append(f"{pack}: {rel} sha256 mismatch")
+    for case_path in sorted((pack_dir / "cases").glob("*.json")) if (pack_dir / "cases").is_dir() else []:
+        try:
+            case = json.loads(case_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            problems.append(f"{pack}: case {case_path.name} unreadable: {exc}")
+            continue
+        problem = eval_run.validate_case(case)
+        if problem:
+            problems.append(f"{pack}: case {case_path.name}: {problem}")
+            continue
+        case_id = case["id"]
+        match = CASE_ID_RE.fullmatch(case_id)
+        if not match or match.group(1) != pack:
+            problems.append(f"{pack}: case id {case_id!r} is not hf-{pack}-<n>")
+        case_ids.append(case_id)
+    duplicates = sorted({cid for cid in case_ids if case_ids.count(cid) > 1})
+    for cid in duplicates:
+        problems.append(f"{pack}: duplicate case id {cid}")
+    listed_cases = {rel for rel in listed if rel.startswith("cases/")}
+    if listed_cases != {f"cases/{p.name}" for p in (pack_dir / "cases").glob("*.json")}:
+        problems.append(f"{pack}: manifest cases/ entries do not match case files on disk")
+    return problems
+
+
+def verify_all(packs_dir: Path = PACKS_DIR) -> list[str]:
+    problems: list[str] = []
+    if not packs_dir.is_dir():
+        return []
+    for pack_dir in sorted(p for p in packs_dir.iterdir() if p.is_dir()):
+        problems.extend(verify_pack(pack_dir))
+    return problems
+
+
+def default_fetch_rows(dataset: str, revision: str, config: str, split: str,
+                       rows: list[int], opener=None) -> list[dict]:
+    """Fetch selected rows from the HF datasets-server (maintainer-side only).
+
+    Fails closed when the server cannot pin the revision: the response must
+    carry X-Revision equal to the pinned SHA (when the header is present).
+    """
+    open_fn = opener.open if opener is not None else urllib.request.urlopen
+    fetched: list[dict] = []
+    for index in rows:
+        query = urllib.parse.urlencode(
+            {"dataset": dataset, "config": config, "split": split, "offset": index, "length": 1}
+        )
+        request = urllib.request.Request(
+            f"{DATASETS_SERVER}/rows?{query}",
+            headers={"Accept": "application/json"},
+        )
+        try:
+            with open_fn(request, timeout=60) as response:
+                server_revision = response.headers.get("X-Revision") if response.headers else None
+                payload = json.loads(response.read().decode("utf-8"))
+        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+            raise RuntimeError(f"datasets-server fetch failed for {dataset}@{index}: {exc}") from exc
+        if server_revision is not None and server_revision != revision:
+            raise RuntimeError(
+                f"datasets-server revision {server_revision!r} != pinned {revision!r}; refusing"
+            )
+        rows_in_payload = payload.get("rows") or []
+        if not rows_in_payload or "row" not in rows_in_payload[0]:
+            raise RuntimeError(f"datasets-server returned no row for {dataset}@{index}")
+        fetched.append(rows_in_payload[0]["row"])
+    return fetched
+
+
+def build_pack(pack: str, dataset: str, revision: str, license_name: str,
+               rows: list[int], packs_dir: Path = PACKS_DIR, config: str = "",
+               split: str = "", transform=None, fetch_rows=None) -> Path:
+    """Fetch selected rows, transform to cases, write pack + hashed manifest.
+
+    transform(row, seq) -> case dict; default is pass-through (rows that
+    already carry id/prompt/expect). Fetcher is injectable for tests.
+    """
+    if not PACK_NAME_RE.fullmatch(pack):
+        raise ValueError(f"invalid pack name {pack!r}")
+    if not REVISION_RE.fullmatch(revision or ""):
+        raise ValueError(f"revision {revision!r} must be a pinned 40-char lowercase SHA")
+    if license_name not in LICENSES:
+        raise ValueError(f"license {license_name!r} is not allowlisted {sorted(LICENSES)}")
+    if not rows:
+        raise ValueError("rows must be non-empty")
+    fetch = fetch_rows or default_fetch_rows
+    fetched = fetch(dataset, revision, config, split, rows)
+    if transform is None:
+        transform = lambda row, _seq: row  # noqa: E731 - trivial default hook
+    pack_dir = packs_dir / pack
+    cases_dir = pack_dir / "cases"
+    cases_dir.mkdir(parents=True, exist_ok=True)
+    files: list[dict] = []
+    for seq, row in enumerate(fetched, start=1):
+        case = transform(row, seq)
+        case_id = f"hf-{pack}-{seq}"
+        case = {**case, "id": case_id}
+        problem = eval_run.validate_case(case)
+        if problem:
+            raise ValueError(f"transformed case {seq} invalid: {problem}")
+        data = _json_bytes(case)
+        rel = f"cases/{case_id}.json"
+        (pack_dir / rel).write_bytes(data)
+        files.append({"path": rel, "sha256": _sha256(data)})
+    manifest = {
+        "pack": pack,
+        "dataset": dataset,
+        "revision": revision,
+        "license": license_name,
+        "built_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+        "config": config,
+        "split": split,
+        "rows": list(rows),
+        "files": sorted(files, key=lambda e: e["path"]),
+    }
+    problems = validate_manifest(manifest, pack_dir)
+    if problems:
+        raise ValueError(f"built manifest invalid: {problems}")
+    (pack_dir / MANIFEST_NAME).write_bytes(_json_bytes(manifest))
+    return pack_dir
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--packs-dir", default=str(PACKS_DIR))
+    sub = ap.add_subparsers(dest="command", required=True)
+    verify = sub.add_parser("verify", help="offline pack verification")
+    verify.add_argument("--pack", default="", help="single pack name (default: all)")
+    build = sub.add_parser("build", help="fetch + write a pack (network; maintainer only)")
+    build.add_argument("--pack", required=True)
+    build.add_argument("--dataset", required=True)
+    build.add_argument("--revision", required=True, help="pinned 40-char SHA (never main/latest)")
+    build.add_argument("--license", required=True, choices=sorted(LICENSES))
+    build.add_argument("--rows", required=True, help="comma-separated row indices")
+    build.add_argument("--config", default="")
+    build.add_argument("--split", default="")
+    args = ap.parse_args(argv)
+
+    packs_dir = Path(args.packs_dir)
+    if args.command == "verify":
+        problems = verify_pack(packs_dir / args.pack) if args.pack else verify_all(packs_dir)
+        for problem in problems:
+            print(f"hf-pack: {problem}", file=sys.stderr)
+        if problems:
+            return 1
+        print("hf-pack: verify OK")
+        return 0
+    rows = [int(part) for part in args.rows.split(",") if part.strip()]
+    try:
+        pack_dir = build_pack(
+            args.pack, args.dataset, args.revision, args.license, rows,
+            packs_dir=packs_dir, config=args.config, split=args.split,
+        )
+    except (ValueError, RuntimeError) as exc:
+        print(f"hf-pack: build failed: {exc}", file=sys.stderr)
+        return 2
+    print(f"hf-pack: built {pack_dir}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
