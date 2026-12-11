@@ -52,7 +52,7 @@ Give it frontmatter (`name` matching the directory and a description naming the 
 - **Evidence:** what to capture and where: command, tool version, exit code, solver stats, admits/axioms/assumes, bounds, and the counterexample trace on failure.
 - **Interpret:** how to tell a real bug from a modeling error, and what to do for each.
 - **Cleanup:** remove only instances and scratch state this run created; never kill by process name. Evidence survives cleanup.
-- **Coverage record:** the repository identity this verifier belongs to (remote URL or repo root path), covered paths, the checked commit, and how to tell when the record is stale.
+- **Coverage record:** a credential-free repository identity this verifier belongs to (remote URL with userinfo, query, and fragment stripped - never write a token-bearing URL into a skill file; if it cannot be safely sanitized, use the canonical repo root path), covered paths, the checked commit, and how to tell when the record is stale.
 
 Reuse the operational standards in `create-verification-skill` for evidence, cleanup, and helpers, but do not force its app-launch/drive sections onto a proof.
 
