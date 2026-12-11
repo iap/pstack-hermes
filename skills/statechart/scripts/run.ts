@@ -101,16 +101,16 @@ export const messageOf = (error: unknown) =>
     ? error.message
     : inspect(error);
 
-const joined = (files: string[]): Output => {
-  const fds: number[] = [];
-  const sizes: number[] = [];
-  for (const f of files) {
-    const fd = fs.openSync(f, "r");
-    fds.push(fd);
-    sizes.push(fs.fstatSync(fd).size);
-  }
-  return {
-    *[Symbol.iterator]() {
+const joined = (files: string[]): Output => ({
+  *[Symbol.iterator]() {
+    const fds: number[] = [];
+    try {
+      const sizes: number[] = [];
+      for (const f of files) {
+        const fd = fs.openSync(f, "r");
+        fds.push(fd);
+        sizes.push(fs.fstatSync(fd).size);
+      }
       for (let f = 0; f < fds.length; f++)
         for (let pos = 0; pos < sizes[f];) {
           const buf = Buffer.allocUnsafe(Math.min(PART, sizes[f] - pos));
@@ -119,9 +119,17 @@ const joined = (files: string[]): Output => {
           pos += n;
           yield buf.subarray(0, n);
         }
-    },
-  };
-};
+    } finally {
+      for (const fd of fds) {
+        try {
+          fs.closeSync(fd);
+        } catch {
+          // Already closed by a failed read path; nothing to release.
+        }
+      }
+    }
+  },
+});
 
 const utf8 = new TextDecoder("utf-8", { ignoreBOM: true });
 

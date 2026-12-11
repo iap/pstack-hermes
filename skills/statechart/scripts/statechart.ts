@@ -103,11 +103,7 @@ const codeOf = (error: unknown) =>
 try {
   if (command.mode === "tla" && !fs.existsSync(command.configFile))
     throw new Error(`Cannot find the TLC config ${command.configFile}. Pass --config FILE.`);
-  if (
-    command.mode === "lean" &&
-    !process.env.STATECHART_LEAN_REPLAY &&
-    !fs.existsSync(command.leanFile)
-  )
+  if (command.mode === "lean" && !fs.existsSync(command.leanFile))
     throw new Error(`Cannot find Lean file ${command.leanFile}.`);
   if (command.mode === "lean" && command.viewFile && !fs.existsSync(command.viewFile))
     throw new Error(`Cannot find the view file ${command.viewFile}.`);
@@ -189,12 +185,18 @@ try {
     );
     const toJanitor = janitor.stdin;
     toJanitor?.on("error", () => {});
-    const exited = new Promise<number>((resolve) =>
+    janitor.on("error", () => {
+      if (worker.pid !== undefined && worker.exitCode === null) {
+        void killGroup(worker.pid);
+      }
+    });
+    const exited = new Promise<number>((resolve) => {
+      worker.on("error", () => resolve(2));
       worker.on("exit", (code) => {
         toJanitor?.write("exited\n");
         resolve(code ?? 2);
-      }),
-    );
+      });
+    });
     await Promise.race([stopped, exited]);
     const running = worker.exitCode === null && worker.signalCode === null;
     const groupOutlivesWorker = process.platform !== "win32";
@@ -209,6 +211,9 @@ try {
     } else if ((verdict === 0 || verdict === 1) && fs.existsSync(done)) {
       fs.mkdirSync(path.dirname(dest), { recursive: true });
       try {
+        if (fs.existsSync(dest) && fs.readdirSync(dest).length === 0) {
+          fs.rmdirSync(dest);
+        }
         fs.renameSync(done, dest);
       } catch (error) {
         if (codeOf(error) !== "ENOTEMPTY" && codeOf(error) !== "EEXIST") throw error;
@@ -217,7 +222,13 @@ try {
           { cause: error },
         );
       }
-      process.stdout.write(fs.readFileSync(path.join(dest, "report.md")));
+      const report = fs.readFileSync(path.join(dest, "report.md"));
+      await new Promise<void>((resolveWrite, rejectWrite) => {
+        process.stdout.write(report, (error) => {
+          if (error) rejectWrite(error);
+          else resolveWrite();
+        });
+      });
       console.log(`\nWrote ${out}`);
       exitCode = verdict;
     } else exitCode = 2;

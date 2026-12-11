@@ -170,6 +170,34 @@ async function verifyLeanVersion(input: {
   }
 }
 
+async function verifyLakeVersion(input: {
+  lake: string;
+  env: NodeJS.ProcessEnv;
+  cwd: string;
+  wanted: string;
+  source: string;
+  signal: AbortSignal | undefined;
+}): Promise<void> {
+  const probe = await runChild({
+    file: input.lake,
+    args: ["--version"],
+    cwd: input.cwd,
+    env: input.env,
+    signal: input.signal,
+  });
+  if (probe.status !== 0 || probe.error) {
+    throw new Error(
+      `${input.source} failed \`lake --version\`: ${probe.stderr.trim() || probe.error?.message || `exit ${probe.status}`}`,
+    );
+  }
+  const found = parseLeanVersionOutput(probe.stdout);
+  if (found !== input.wanted) {
+    throw new Error(
+      `${input.source} is Lake ${found ?? "unknown"}, but statechart requires ${input.wanted}.`,
+    );
+  }
+}
+
 async function resolveToolchain(input: {
   pkgDir: string;
   pinnedVersion: string | undefined;
@@ -187,6 +215,14 @@ async function resolveToolchain(input: {
     const env = withBinDir(binDir, process.env);
     await verifyLeanVersion({
       lean,
+      env,
+      cwd: input.pkgDir,
+      wanted,
+      source: `LEAN_SYSROOT=${sysroot}`,
+      signal: input.signal,
+    });
+    await verifyLakeVersion({
+      lake,
       env,
       cwd: input.pkgDir,
       wanted,
@@ -218,6 +254,12 @@ async function resolveToolchain(input: {
       signal: input.signal,
     });
     if (lakeProbe.status === 0 && !lakeProbe.error) {
+      const lakeFound = parseLeanVersionOutput(lakeProbe.stdout);
+      if (lakeFound !== wanted) {
+        throw new Error(
+          `Lake on PATH is ${lakeFound ?? "unknown"}, but statechart requires ${wanted}. Set LEAN_SYSROOT to a ${wanted} toolchain.`,
+        );
+      }
       return { lean: "lean", lake: "lake", env: process.env };
     }
   }
@@ -273,6 +315,14 @@ async function resolveToolchain(input: {
             source: `mise toolchain ${toolSpec}`,
             signal: input.signal,
           });
+          await verifyLakeVersion({
+            lake,
+            env,
+            cwd: input.pkgDir,
+            wanted,
+            source: `mise toolchain ${toolSpec}`,
+            signal: input.signal,
+          });
           return { lean, lake, env };
         }
       }
@@ -282,6 +332,11 @@ async function resolveToolchain(input: {
   throw new Error(
     [
       `Cannot find Lean ${wanted}.`,
+      ...(platform === undefined
+        ? [
+            `No pinned mise asset exists for this platform (${process.platform}/${process.arch}); the mise fallback cannot run here.`,
+          ]
+        : []),
       "Install elan (https://github.com/leanprover/elan) or set LEAN_SYSROOT.",
     ].join("\n"),
   );
@@ -378,26 +433,6 @@ export async function extractFacts(input: {
   theorem: string;
   signal?: AbortSignal;
 }): Promise<Facts> {
-  const replay = process.env.STATECHART_LEAN_REPLAY;
-  if (replay) {
-    const replayFile =
-      fs.existsSync(replay) && fs.statSync(replay).isDirectory()
-        ? path.join(replay, "facts.json")
-        : replay;
-    const facts = parseFacts(fs.readFileSync(replayFile, "utf8"));
-    const targetMatches =
-      facts.target === input.theorem ||
-      facts.target.endsWith(`.${input.theorem}`) ||
-      shortName(facts.target) === shortName(input.theorem);
-    const fileMatches = path.basename(facts.file) === path.basename(input.file);
-    if (!targetMatches || !fileMatches) {
-      throw new Error(
-        `STATECHART_LEAN_REPLAY facts (${facts.file} ${facts.target}) do not match requested ${path.basename(input.file)} ${input.theorem}.`,
-      );
-    }
-    return facts;
-  }
-
   const absFile = path.resolve(input.file);
   if (!fs.existsSync(absFile)) throw new Error(`Cannot find Lean file ${input.file}.`);
 
@@ -406,21 +441,6 @@ export async function extractFacts(input: {
     ? parseLeanToolchain(fs.readFileSync(pkg.toolchainFile, "utf8"))
     : undefined;
   if (pinnedVersion) assertSupportedLean(pinnedVersion);
-
-  const customCmd = process.env.STATECHART_LEAN_EXTRACT_CMD;
-  if (customCmd) {
-    const res = await runChild({
-      file: process.execPath,
-      args: [customCmd, absFile, input.theorem],
-      cwd: pkg.dir,
-      env: process.env,
-      signal: input.signal,
-    });
-    if (res.status !== 0) {
-      throw new Error(res.stderr.trim() || `Extractor exited ${res.status}.`);
-    }
-    return parseFacts(res.stdout);
-  }
 
   const [facts] = await extractFactsBatch({
     file: absFile,
