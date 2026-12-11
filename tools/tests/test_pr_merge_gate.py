@@ -184,12 +184,21 @@ def test_check_runs_query_requests_full_history():
     assert url.startswith("repos/iap/pstack-hermes/commits/")
 
 
-def test_pr_association_requires_matching_pull_request():
+def test_pr_association_distinguishes_mismatch_from_unknown():
     entry = {"pull_requests": [{"number": 380}]}
-    assert gate._pr_associated(entry, 380)
-    assert not gate._pr_associated(entry, 379)
-    assert not gate._pr_associated({}, 380)
-    assert not gate._pr_associated({"pull_requests": None}, 380)
+    assert gate._pr_association(entry, 380) is True
+    assert gate._pr_association(entry, 379) is False
+    assert gate._pr_association({}, 380) is None
+    assert gate._pr_association({"pull_requests": None}, 380) is None
+    assert gate._pr_association({"pull_requests": []}, 380) is None
+
+
+def test_ambiguous_coderabbit_success_does_not_clear_failure():
+    bad = run("CodeRabbit", "failure") | {"id": 1}
+    ambiguous = run("CodeRabbit", "success") | {"id": 2, "_pr_ambiguous": True}
+    problems = gate.evaluate([bad, ambiguous], BODY_CLEAN)
+    assert any("check failed: CodeRabbit" in p for p in problems)
+    assert not gate._coderabbit_verdict_present([ambiguous])
 
 
 def test_empty_check_runs_block_a_known_head():

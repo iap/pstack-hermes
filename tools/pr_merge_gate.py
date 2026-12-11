@@ -179,6 +179,15 @@ def _coderabbit_noop(entry: dict) -> bool:
     return bool(CODERABBIT_NOOP_RE.search(text))
 
 
+def _coderabbit_success(entry: dict) -> bool:
+    """True for a real clean CodeRabbit success on a run tied to this PR."""
+    return (
+        _conclusion(entry) == "SUCCESS"
+        and not _coderabbit_noop(entry)
+        and not entry.get("_pr_ambiguous")
+    )
+
+
 def _coderabbit_problems(check_runs: list[dict], key) -> list[str]:
     """CodeRabbit failures per check name, cleared only by a later success.
 
@@ -198,7 +207,7 @@ def _coderabbit_problems(check_runs: list[dict], key) -> list[str]:
         def last(predicate, ordered=ordered) -> dict | None:
             return next((entry for entry in reversed(ordered) if predicate(entry)), None)
 
-        success = last(lambda e: _conclusion(e) == "SUCCESS" and not _coderabbit_noop(e))
+        success = last(_coderabbit_success)
         failure = last(lambda e: _conclusion(e) in FAILING or _conclusion(e) in STALE)
         if failure is not None and (success is None or key(failure) > key(success)):
             problems.append(f"check failed: {name} ({_conclusion(failure)})")
@@ -208,9 +217,7 @@ def _coderabbit_problems(check_runs: list[dict], key) -> list[str]:
 def _coderabbit_verdict_present(check_runs: list[dict]) -> bool:
     """True when a CodeRabbit run on this head concluded a real clean review."""
     return any(
-        _app(entry) == CODERABBIT_APP
-        and _conclusion(entry) == "SUCCESS"
-        and not _coderabbit_noop(entry)
+        _app(entry) == CODERABBIT_APP and _coderabbit_success(entry)
         for entry in check_runs or []
     )
 
@@ -470,17 +477,19 @@ def _check_runs_url(repo: str, sha: str) -> str:
     return f"repos/{repo}/commits/{sha}/check-runs?per_page=100&filter=all"
 
 
-def _pr_associated(entry: dict, pr: int) -> bool:
-    """True when the check run is tied to this pull request.
+def _pr_association(entry: dict, pr: int) -> bool | None:
+    """Whether the check run is tied to this pull request.
 
-    A commit can be the head of several pull requests, so a run without this
-    PR in its ``pull_requests`` metadata is not evidence about this diff.
-    Missing metadata is not association (fail closed).
+    Returns True when the PR is listed, False when other PRs are listed but
+    not this one, and None when GitHub gives no association metadata (fork
+    branches report an empty array). A commit can be the head of several pull
+    requests, so only a positive mismatch excludes a run; unknown association
+    is kept and never treated as a clean verdict.
     """
     links = entry.get("pull_requests")
-    return isinstance(links, list) and any(
-        isinstance(link, dict) and link.get("number") == pr for link in links
-    )
+    if not isinstance(links, list) or not links:
+        return None
+    return any(isinstance(link, dict) and link.get("number") == pr for link in links)
 
 
 def fetch(
@@ -529,11 +538,18 @@ def fetch(
     runs: list[dict] = []
     for page in pages:
         runs.extend(page.get("check_runs") or [])
-    runs = [
-        entry
-        for entry in runs
-        if _app(entry) != CODERABBIT_APP or _pr_associated(entry, pr)
-    ]
+    associated: list[dict] = []
+    for entry in runs:
+        if _app(entry) == CODERABBIT_APP:
+            association = _pr_association(entry, pr)
+            if association is False:
+                continue
+            if association is None:
+                # Fork branches report no association: keep the run, but an
+                # ambiguous success must not certify a verdict.
+                entry = {**entry, "_pr_ambiguous": True}
+        associated.append(entry)
+    runs = associated
 
     status_obj = gh_json(
         ["gh", "api", "--paginate", "--slurp", f"repos/{repo}/commits/{sha}/status?per_page=100"]
@@ -679,7 +695,8 @@ def main(argv: list[str] | None = None) -> int:
             if has_coderabbit_run and not _coderabbit_verdict_present(runs):
                 print(
                     "  CodeRabbit: no clean verdict on this head "
-                    "(skipped/neutral/no-op; owner-optional, not a merge blocker)"
+                    "(skipped/neutral/no-op). If a review was requested, follow "
+                    "the recovery path in docs/agent/bot-reviews.md."
                 )
         return 0
 

@@ -415,7 +415,10 @@ links this PR, or CodeRabbit's completion comment on this PR): a
 commit-scoped query alone cannot distinguish two PRs sharing a head SHA. If
 the association is empty or ambiguous, leave the requested verdict
 unverified. An old review object never proves current-head coverage by
-itself.
+itself. The gate binds CodeRabbit runs to the PR through their
+`pull_requests` metadata and drops a run tied only to another PR. When GitHub
+reports no association at all (fork branches), it keeps the run but never
+treats its success as a verdict, so a failed or pending run still blocks.
 
 ### SHA check
 
