@@ -141,9 +141,10 @@ def _reviewed_head_of(body: str, repo: str | None = None) -> str | None:
     """Head SHA a Qodo review comment reviewed.
 
     Prefers the `Review updated until commit` header line when it names a
-    same-repo commit; otherwise the last same-repo commit link. Only a
-    comment carrying Qodo's review marker counts, and a foreign link makes
-    the comment non-certifying — never a reason to promote an earlier mention.
+    same-repo commit; otherwise the comment's last commit link is selected
+    and its repository checked: a foreign selected link makes the comment
+    non-certifying (earlier same-repo links are NOT promoted). Only a
+    comment carrying Qodo's review marker counts.
     """
     if not QODO_REVIEW_MARKER_RE.search(body or ""):
         return None
@@ -514,10 +515,11 @@ def _outside_fenced_blocks(text: str) -> str:
     kept: list[str] = []
     fence: tuple[str, int] | None = None
     for line in text.splitlines():
-        # \s (not [ \t]): a fence opener indented with Unicode whitespace
-        # (NBSP etc.) is still a fence to Markdown readers; ASCII-only
-        # anchoring would leak the fenced example as visible text.
-        marker = re.match(r"^\s*(`{3,}|~{3,})\s*(\S.*)?$", line)
+        # ASCII space/tab indentation only, matching CommonMark/GitHub
+        # fence rules: widening to Unicode whitespace (\s) diverges from
+        # what reviewers see rendered (NBSP-indented fences are plain text
+        # on GitHub, in both directions). Gate-visible == rendered-visible.
+        marker = re.match(r"^[ \t]*(`{3,}|~{3,})[ \t]*(\S.*)?$", line)
         if fence is None:
             if marker:
                 fence = (marker.group(1)[0], len(marker.group(1)))

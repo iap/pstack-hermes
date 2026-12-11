@@ -409,9 +409,9 @@ owner-requested review published no new review object (clean incremental
 pass), `latestReviews` may be empty or point at an ancestor: fall back to the
 check-runs query below and require the newest `coderabbit` run from the
 `coderabbitai` app on this PR and head to be a non-no-op `success` (its
-summary must not say skipped, failed, publication-error,
-summary-unpublished, no-files, or rate-limited — the gate's
-`CODERABBIT_NOOP_RE` list) with zero unresolved
+summary must not match the gate's `CODERABBIT_NOOP_RE` patterns in
+`tools/pr_merge_gate.py` — the single source of truth for the no-op list)
+with zero unresolved
 threads - and require evidence tying that run to this PR (its details/output
 links this PR, or CodeRabbit's completion comment on this PR): a
 commit-scoped query alone cannot distinguish two PRs sharing a head SHA. If

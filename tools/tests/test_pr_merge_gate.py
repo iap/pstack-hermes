@@ -707,11 +707,14 @@ def test_legacy_template_body_no_longer_attests():
     assert any("CodeRabbit feedback triaged" in p for p in problems)
 
 
-def test_unicode_space_fence_hides_example_boxes():
-    # NBSP-indented fence: the example inside must not leak as visible boxes.
+def test_fence_recognition_matches_github_ascii_rules():
+    # GitHub/CommonMark fences allow ASCII space/tab indentation only:
+    # an NBSP-indented fence is plain text on both GitHub and the gate,
+    # so example boxes inside it are visible in both - consistent, and
+    # never a hidden false-pass. ASCII-indented fences hide as before.
     body = (
         "## Bot review (gate)\n"
-        "\u00a0```\n"
+        "```\n"
         "- [x] Qodo [bot] findings triaged (fixed or answered with evidence) on this head\n"
         "```\n"
         "- [x] real box\n"
