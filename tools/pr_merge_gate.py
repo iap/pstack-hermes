@@ -180,29 +180,29 @@ def _coderabbit_noop(entry: dict) -> bool:
 
 
 def _coderabbit_problems(check_runs: list[dict], key) -> list[str]:
-    """CodeRabbit failures across check names, cleared only by a later success.
+    """CodeRabbit failures per check name, cleared only by a later success.
 
-    CodeRabbit's check name varies between runs, so a per-name dedupe can keep
-    a stale failure forever. A skipped, neutral, or no-op run is not a verdict
-    and never clears an earlier failure; a later non-no-op success does.
+    A skipped, neutral, or no-op run is not a verdict and never clears an
+    earlier failure of the same check; a later non-no-op success does. Each
+    check name is tracked separately: a pre-merge success is not evidence
+    that the review check passed.
     """
-    runs = [
-        entry
-        for entry in check_runs or []
-        if _app(entry) == CODERABBIT_APP and not entry.get("_synthetic")
-    ]
-    if not runs:
-        return []
-    ordered = sorted(runs, key=key)
+    groups: dict[str, list[dict]] = {}
+    for entry in check_runs or []:
+        if _app(entry) == CODERABBIT_APP and not entry.get("_synthetic"):
+            groups.setdefault(_name(entry), []).append(entry)
+    problems: list[str] = []
+    for name, runs in sorted(groups.items()):
+        ordered = sorted(runs, key=key)
 
-    def last(predicate) -> dict | None:
-        return next((entry for entry in reversed(ordered) if predicate(entry)), None)
+        def last(predicate, ordered=ordered) -> dict | None:
+            return next((entry for entry in reversed(ordered) if predicate(entry)), None)
 
-    success = last(lambda e: _conclusion(e) == "SUCCESS" and not _coderabbit_noop(e))
-    failure = last(lambda e: _conclusion(e) in FAILING or _conclusion(e) in STALE)
-    if failure is not None and (success is None or key(failure) > key(success)):
-        return [f"check failed: {_name(failure)} ({_conclusion(failure)})"]
-    return []
+        success = last(lambda e: _conclusion(e) == "SUCCESS" and not _coderabbit_noop(e))
+        failure = last(lambda e: _conclusion(e) in FAILING or _conclusion(e) in STALE)
+        if failure is not None and (success is None or key(failure) > key(success)):
+            problems.append(f"check failed: {name} ({_conclusion(failure)})")
+    return problems
 
 
 def _coderabbit_verdict_present(check_runs: list[dict]) -> bool:
@@ -235,6 +235,11 @@ def evaluate(
     forever, and a later SKIPPED still supersedes an earlier SUCCESS.
     """
     problems: list[str] = []
+    if head_sha is not None and not check_runs:
+        # No check has reported on this head. An empty rollup is not green CI;
+        # it is a head nothing has verified (the round ledger can name it
+        # before its CI runs).
+        problems.append("no check runs on this head; CI has not reported")
 
     def _latest_key(entry: dict) -> tuple[int, str]:
         # Order by creation, never completion: an older run that finishes late
@@ -258,10 +263,7 @@ def evaluate(
             synthetic.append(entry)
             continue
         app = _app(entry)
-        # CodeRabbit reviews are one per app: its check name varies between
-        # runs ("CodeRabbit", "CodeRabbit: pre-merge checks"), so keying on the
-        # name too lets a stale failed run outlive a newer success.
-        key = ("", app) if app == CODERABBIT_APP else (_name(entry), app)
+        key = (_name(entry), app)
         if key not in latest or _latest_key(entry) >= _latest_key(latest[key]):
             latest[key] = entry
 
@@ -459,6 +461,28 @@ def _ledger_applies(head_repo: str | None, repo: str) -> bool:
     return head_repo is not None and head_repo.casefold() == repo.casefold()
 
 
+def _check_runs_url(repo: str, sha: str) -> str:
+    """Check-runs endpoint with full history.
+
+    The API defaults to ``filter=latest``, which hides a superseded failed run
+    behind a newer skipped retry; the gate's own ordering needs every run.
+    """
+    return f"repos/{repo}/commits/{sha}/check-runs?per_page=100&filter=all"
+
+
+def _pr_associated(entry: dict, pr: int) -> bool:
+    """True when the check run is tied to this pull request.
+
+    A commit can be the head of several pull requests, so a run without this
+    PR in its ``pull_requests`` metadata is not evidence about this diff.
+    Missing metadata is not association (fail closed).
+    """
+    links = entry.get("pull_requests")
+    return isinstance(links, list) and any(
+        isinstance(link, dict) and link.get("number") == pr for link in links
+    )
+
+
 def fetch(
     pr: int, repo: str
 ) -> tuple[
@@ -498,13 +522,18 @@ def fetch(
 
     # Check runs paginate at 30 by default; `--slurp` keeps one array of pages.
     pages = gh_json(
-        ["gh", "api", "--paginate", "--slurp", f"repos/{repo}/commits/{sha}/check-runs?per_page=100"]
+        ["gh", "api", "--paginate", "--slurp", _check_runs_url(repo, sha)]
     )
     if isinstance(pages, dict):
         pages = [pages]
     runs: list[dict] = []
     for page in pages:
         runs.extend(page.get("check_runs") or [])
+    runs = [
+        entry
+        for entry in runs
+        if _app(entry) != CODERABBIT_APP or _pr_associated(entry, pr)
+    ]
 
     status_obj = gh_json(
         ["gh", "api", "--paginate", "--slurp", f"repos/{repo}/commits/{sha}/status?per_page=100"]

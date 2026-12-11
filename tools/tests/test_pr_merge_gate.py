@@ -171,10 +171,33 @@ def test_later_skipped_run_supersedes_earlier_success_without_blocking():
     assert gate.evaluate([old, new], BODY_CLEAN) == []
 
 
-def test_coderabbit_failure_cleared_by_newer_success_under_another_name():
-    old = run("CodeRabbit", "failure") | {"id": 1}
-    new = run("CodeRabbit: pre-merge checks", "success") | {"id": 2}
-    assert gate.evaluate([old, new], BODY_CLEAN) == []
+def test_coderabbit_premerge_success_does_not_clear_review_failure():
+    review_failure = run("CodeRabbit", "failure") | {"id": 1}
+    premerge_success = run("CodeRabbit: pre-merge checks", "success") | {"id": 2}
+    problems = gate.evaluate([review_failure, premerge_success], BODY_CLEAN)
+    assert any("check failed: CodeRabbit" in p for p in problems)
+
+
+def test_check_runs_query_requests_full_history():
+    url = gate._check_runs_url("iap/pstack-hermes", "a" * 40)
+    assert "filter=all" in url
+    assert url.startswith("repos/iap/pstack-hermes/commits/")
+
+
+def test_pr_association_requires_matching_pull_request():
+    entry = {"pull_requests": [{"number": 380}]}
+    assert gate._pr_associated(entry, 380)
+    assert not gate._pr_associated(entry, 379)
+    assert not gate._pr_associated({}, 380)
+    assert not gate._pr_associated({"pull_requests": None}, 380)
+
+
+def test_empty_check_runs_block_a_known_head():
+    head = "a" * 40
+    problems = gate.evaluate(
+        [], BODY_CLEAN, head_sha=head, ledger_head=head, qodo_commit=head
+    )
+    assert any("no check runs on this head" in p for p in problems)
 
 
 def test_coderabbit_skipped_does_not_clear_earlier_failure():

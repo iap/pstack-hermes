@@ -503,9 +503,10 @@ contract as `labeler.yml`) and rewrites only the section between
 triage rows below `<!-- round-ledger:manual -->` are preserved verbatim.
 Pushes are skipped by the job guard, and a fork PR is skipped (a dispatch on
 one exits with a notice).
-The recorded head is the head of the CI run that triggered the refresh, not
-the live PR head: after a new push, wait for that head's CI (or dispatch a
-refresh) before merging.
+The recorded head is the head of the CI run that triggered a `workflow_run`
+refresh, not the live PR head: after a new push, wait for that head's CI before
+merging. A manual dispatch records the live PR head, so dispatch only after
+that head's checks have completed; the gate rejects a head with no check runs.
 Bots post issue comments rather than reviews, so after bot verdicts land a
 manual refresh is `gh workflow run round-ledger.yml -f pr=<N>`. The triage
 verdicts (fix / reply / dismiss) stay agent/maintainer-written - the workflow
