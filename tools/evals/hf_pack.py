@@ -8,6 +8,11 @@ for tests), pins the 40-char revision, and writes cases + hashed manifest.
 `verify` is fully offline: schema, revision/license rules, per-file sha256,
 strict file-set equality, `hf-<pack>-<n>` id namespacing, and run.validate_case.
 
+Trust boundary: build is maintainer-invoked against rows the maintainer
+selected; cases (including protected tests) execute locally when the
+maintainer runs the pack. Treat an unverified or foreign pack as untrusted
+code, not data — `verify` proves snapshot integrity, not content safety.
+
 Zero runtime dependencies by design (matching pyproject): the fetcher is
 injected so tests never touch the network, and verify/run never fetch.
 """
@@ -78,7 +83,7 @@ def validate_manifest(manifest: object, pack_dir: Path) -> list[str]:
             f"manifest revision {revision!r} must be a pinned 40-char lowercase SHA"
         )
     license_name = manifest.get("license")
-    if license_name not in LICENSES:
+    if not isinstance(license_name, str) or license_name not in LICENSES:
         problems.append(f"manifest license {license_name!r} is not allowlisted {sorted(LICENSES)}")
     built_at = manifest.get("built_at")
     if not isinstance(built_at, str) or not built_at.endswith("Z"):
@@ -111,10 +116,14 @@ def validate_manifest(manifest: object, pack_dir: Path) -> list[str]:
 
 
 def verify_pack(pack_dir: Path) -> list[str]:
-    """Fully offline verification of one pack directory."""
-    manifest_path = pack_dir / MANIFEST_NAME
-    if not manifest_path.is_file():
-        return [f"{pack_dir}: manifest.json missing"]
+    """Fully offline verification of one pack directory.
+
+    All reads stay inside the pack: a symlinked manifest or case file
+    pointing outside is refused rather than followed.
+    """
+    manifest_path = _safe_relpath(pack_dir, MANIFEST_NAME)
+    if manifest_path is None or manifest_path.is_symlink() or not manifest_path.is_file():
+        return [f"{pack_dir}: manifest.json missing or not a plain file inside the pack"]
     try:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
@@ -128,7 +137,7 @@ def verify_pack(pack_dir: Path) -> list[str]:
     on_disk = {
         p.relative_to(pack_dir).as_posix()
         for p in pack_dir.rglob("*")
-        if p.is_file() and p.name != MANIFEST_NAME
+        if p.is_file() and p.relative_to(pack_dir).as_posix() != MANIFEST_NAME
     }
     for rel in sorted(set(listed) - on_disk):
         problems.append(f"{pack}: listed file {rel} is missing")
@@ -142,9 +151,15 @@ def verify_pack(pack_dir: Path) -> list[str]:
         actual = _sha256(path.read_bytes())
         if actual != expected_sha:
             problems.append(f"{pack}: {rel} sha256 mismatch")
-    for case_path in sorted((pack_dir / "cases").glob("*.json")) if (pack_dir / "cases").is_dir() else []:
+    cases_dir = pack_dir / "cases"
+    case_paths = sorted(cases_dir.glob("*.json")) if cases_dir.is_dir() and not cases_dir.is_symlink() else []
+    for case_path in case_paths:
+        contained = _safe_relpath(pack_dir, f"cases/{case_path.name}")
+        if contained is None or case_path.is_symlink():
+            problems.append(f"{pack}: case {case_path.name} is not a plain file inside the pack")
+            continue
         try:
-            case = json.loads(case_path.read_text(encoding="utf-8"))
+            case = json.loads(contained.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
             problems.append(f"{pack}: case {case_path.name} unreadable: {exc}")
             continue
@@ -161,15 +176,16 @@ def verify_pack(pack_dir: Path) -> list[str]:
     for cid in duplicates:
         problems.append(f"{pack}: duplicate case id {cid}")
     listed_cases = {rel for rel in listed if rel.startswith("cases/")}
-    if listed_cases != {f"cases/{p.name}" for p in (pack_dir / "cases").glob("*.json")}:
+    if listed_cases != {f"cases/{p.name}" for p in case_paths}:
         problems.append(f"{pack}: manifest cases/ entries do not match case files on disk")
     return problems
 
 
 def verify_all(packs_dir: Path = PACKS_DIR) -> list[str]:
-    problems: list[str] = []
+    # A missing packs root is a caller typo, not an empty success.
     if not packs_dir.is_dir():
-        return []
+        return [f"{packs_dir}: packs directory not found"]
+    problems: list[str] = []
     for pack_dir in sorted(p for p in packs_dir.iterdir() if p.is_dir()):
         problems.extend(verify_pack(pack_dir))
     return problems
@@ -179,8 +195,9 @@ def default_fetch_rows(dataset: str, revision: str, config: str, split: str,
                        rows: list[int], opener=None) -> list[dict]:
     """Fetch selected rows from the HF datasets-server (maintainer-side only).
 
-    Fails closed when the server cannot pin the revision: the response must
-    carry X-Revision equal to the pinned SHA (when the header is present).
+    Fails closed on provenance: the response must carry X-Revision equal
+    to the pinned SHA. A missing header means the server did not pin the
+    revision for this request, so the rows cannot be attributed to it.
     """
     open_fn = opener.open if opener is not None else urllib.request.urlopen
     fetched: list[dict] = []
@@ -198,7 +215,7 @@ def default_fetch_rows(dataset: str, revision: str, config: str, split: str,
                 payload = json.loads(response.read().decode("utf-8"))
         except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
             raise RuntimeError(f"datasets-server fetch failed for {dataset}@{index}: {exc}") from exc
-        if server_revision is not None and server_revision != revision:
+        if server_revision != revision:
             raise RuntimeError(
                 f"datasets-server revision {server_revision!r} != pinned {revision!r}; refusing"
             )
@@ -223,16 +240,16 @@ def build_pack(pack: str, dataset: str, revision: str, license_name: str,
         raise ValueError(f"revision {revision!r} must be a pinned 40-char lowercase SHA")
     if license_name not in LICENSES:
         raise ValueError(f"license {license_name!r} is not allowlisted {sorted(LICENSES)}")
-    if not rows:
-        raise ValueError("rows must be non-empty")
+    if not rows or not all(isinstance(r, int) and not isinstance(r, bool) and r >= 0 for r in rows):
+        raise ValueError("rows must be non-empty non-negative integer indices")
     fetch = fetch_rows or default_fetch_rows
     fetched = fetch(dataset, revision, config, split, rows)
     if transform is None:
         transform = lambda row, _seq: row  # noqa: E731 - trivial default hook
-    pack_dir = packs_dir / pack
-    cases_dir = pack_dir / "cases"
-    cases_dir.mkdir(parents=True, exist_ok=True)
-    files: list[dict] = []
+    # Stage everything in memory first: a transform/validation failure must
+    # never leave a half-written pack whose manifest points at new cases
+    # (or stale cases from a previous build with more rows).
+    staged_cases: list[tuple[str, bytes]] = []
     for seq, row in enumerate(fetched, start=1):
         case = transform(row, seq)
         case_id = f"hf-{pack}-{seq}"
@@ -240,8 +257,21 @@ def build_pack(pack: str, dataset: str, revision: str, license_name: str,
         problem = eval_run.validate_case(case)
         if problem:
             raise ValueError(f"transformed case {seq} invalid: {problem}")
-        data = _json_bytes(case)
-        rel = f"cases/{case_id}.json"
+        staged_cases.append((f"cases/{case_id}.json", _json_bytes(case)))
+    pack_dir = packs_dir / pack
+    cases_dir = pack_dir / "cases"
+    if pack_dir.is_symlink() or cases_dir.is_symlink():
+        raise ValueError(f"pack destination {pack_dir} or its cases/ is a symlink; refusing")
+    cases_dir.mkdir(parents=True, exist_ok=True)
+    for existing in cases_dir.glob("*.json"):
+        if existing.is_symlink() or _safe_relpath(pack_dir, f"cases/{existing.name}") is None:
+            raise ValueError(f"existing case file {existing} escapes the pack; refusing")
+    wanted = {rel for rel, _data in staged_cases}
+    for existing in cases_dir.glob("*.json"):
+        if f"cases/{existing.name}" not in wanted:
+            existing.unlink()
+    files: list[dict] = []
+    for rel, data in staged_cases:
         (pack_dir / rel).write_bytes(data)
         files.append({"path": rel, "sha256": _sha256(data)})
     manifest = {
@@ -280,14 +310,29 @@ def main(argv: list[str] | None = None) -> int:
 
     packs_dir = Path(args.packs_dir)
     if args.command == "verify":
-        problems = verify_pack(packs_dir / args.pack) if args.pack else verify_all(packs_dir)
+        if args.pack:
+            if not PACK_NAME_RE.fullmatch(args.pack):
+                print(f"hf-pack: invalid pack name {args.pack!r}", file=sys.stderr)
+                return 2
+            resolved_root = packs_dir.resolve()
+            pack_dir = (resolved_root / args.pack).resolve()
+            if not pack_dir.is_relative_to(resolved_root):
+                print(f"hf-pack: pack {args.pack!r} escapes the packs root", file=sys.stderr)
+                return 2
+            problems = verify_pack(pack_dir)
+        else:
+            problems = verify_all(packs_dir)
         for problem in problems:
             print(f"hf-pack: {problem}", file=sys.stderr)
         if problems:
             return 1
         print("hf-pack: verify OK")
         return 0
-    rows = [int(part) for part in args.rows.split(",") if part.strip()]
+    try:
+        rows = [int(part) for part in args.rows.split(",") if part.strip()]
+    except ValueError:
+        print(f"hf-pack: --rows {args.rows!r} must be comma-separated integers", file=sys.stderr)
+        return 2
     try:
         pack_dir = build_pack(
             args.pack, args.dataset, args.revision, args.license, rows,

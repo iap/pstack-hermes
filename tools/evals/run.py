@@ -128,6 +128,8 @@ def validate_case(case: dict) -> str | None:
         if not isinstance(listed, list):
             return f"{case_id}: {field} must be a list"
         for item in listed:
+            if not isinstance(item, str):
+                return f"{case_id}: {field} entry {item!r} is not a string"
             if item not in fixtures:
                 return f"{case_id}: {field} entry {item!r} is not in fixtures"
     return None
@@ -719,21 +721,40 @@ def main(argv: list[str] | None = None) -> int:
         print("evals: --timeout, --preflight-timeout and --session-probe-timeout must be > 0", file=sys.stderr)
         return 2
     if args.pack:
-        pack_dir = Path(args.packs_dir) / args.pack
-        if not pack_dir.is_dir():
-            print(f"evals: pack not found: {pack_dir}", file=sys.stderr)
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", args.pack):
+            print(f"evals: invalid pack name: {args.pack!r}", file=sys.stderr)
+            return 2
+        packs_root = Path(args.packs_dir).resolve()
+        pack_dir = (packs_root / args.pack).resolve()
+        if not pack_dir.is_relative_to(packs_root) or not pack_dir.is_dir():
+            print(f"evals: pack not found under packs root: {args.pack!r}", file=sys.stderr)
+            return 2
+        # A pack run verifies the snapshot first: modified or unverified
+        # cases must not reach a live sweep with hash assurances unstated.
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import hf_pack
+
+        problems = hf_pack.verify_pack(pack_dir)
+        if problems:
+            for problem in problems:
+                print(f"evals: pack verification failed: {problem}", file=sys.stderr)
             return 2
         cases = load_pack_cases(pack_dir)
     else:
         cases = load_golden(Path(args.golden))
-    seen_ids: set[str] = set()
-    for case in cases:
-        cid = case.get("id")
-        if isinstance(cid, str):
-            if cid in seen_ids:
-                print(f"evals: duplicate case id: {cid}", file=sys.stderr)
-                return 2
-            seen_ids.add(cid)
+    # Duplicate rejection is pack-scoped (golden keeps its previous lenient
+    # behavior); non-dict entries are reported by validate_case below.
+    if args.pack:
+        seen_ids: set[str] = set()
+        for case in cases:
+            if not isinstance(case, dict):
+                continue
+            cid = case.get("id")
+            if isinstance(cid, str):
+                if cid in seen_ids:
+                    print(f"evals: duplicate case id: {cid}", file=sys.stderr)
+                    return 2
+                seen_ids.add(cid)
     wanted = [task.strip() for task in args.tasks.split(",") if task.strip()]
     if wanted:
         cases = [case for case in cases if case.get("id") in wanted]
@@ -746,7 +767,12 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     for case in cases:
-        problem = validate_case(case)
+        # Packs are snapshot-verified + fully validated; golden keeps its
+        # previous arms-only gate so existing cases that scoring treats
+        # leniently (missing expect, etc.) still run.
+        problem = validate_case(case) if args.pack else (
+            validate_case_arms(case) if isinstance(case, dict) else "case is not a JSON object"
+        )
         if problem:
             print(f"evals: {problem}", file=sys.stderr)
             return 2

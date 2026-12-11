@@ -247,14 +247,93 @@ def test_run_main_pack_loads_only_pack_cases(tmp_path, monkeypatch):
     assert seen["ids"] == ["hf-demo-1", "hf-demo-2"]
 
 
-def test_run_main_rejects_duplicate_case_ids(tmp_path, monkeypatch):
-    cases_dir = tmp_path / "golden"
-    cases_dir.mkdir()
-    for name in ("a.json", "b.json"):
-        (cases_dir / name).write_text(
-            json.dumps({"id": "dup", "prompt": "q", "expect": {}}), encoding="utf-8"
+def test_verify_rejects_non_string_license_and_nested_manifest(tmp_path):
+    pack_dir = _build(tmp_path)
+
+    def mutate(manifest):
+        manifest["license"] = ["MIT"]
+
+    _rewrite_manifest(pack_dir, mutate)
+    problems = hf_pack.verify_pack(pack_dir)
+    assert any("license" in p for p in problems)
+
+    _rewrite_manifest(pack_dir, lambda m: m.update({"license": "MIT"}))
+    (pack_dir / "cases" / "manifest.json").write_text("{}")
+    problems = hf_pack.verify_pack(pack_dir)
+    assert any("unlisted file cases/manifest.json" in p for p in problems)
+
+
+def test_verify_all_fails_on_missing_packs_dir(tmp_path):
+    assert hf_pack.verify_all(tmp_path / "typo") != []
+
+
+def test_validate_case_rejects_malformed_entries():
+    assert eval_run.validate_case(["not", "an", "object"]) is not None
+    bad = _case(1, id="hf-x-1", fixtures={"a.py": "x"}, verify_tests=[["nested"]])
+    assert eval_run.validate_case(bad) is not None
+
+
+def test_build_rejects_negative_rows_and_bad_pack_names(tmp_path):
+    with pytest.raises(ValueError, match="rows"):
+        hf_pack.build_pack(
+            "demo", "owner/data", REV, "MIT", [-1],
+            packs_dir=tmp_path, fetch_rows=_fake_rows,
+        )
+    with pytest.raises(ValueError, match="pack name"):
+        hf_pack.build_pack(
+            "../escape", "owner/data", REV, "MIT", [0],
+            packs_dir=tmp_path, fetch_rows=_fake_rows,
         )
 
-    rc = eval_run.main(["--golden", str(cases_dir)])
+
+def test_default_fetch_rows_requires_revision_header():
+    payload = {"rows": [{"row_idx": 0, "row": {"a": 1}}]}
+    opener = _FakeOpener(payload, revision=None)
+    with pytest.raises(RuntimeError, match="revision"):
+        hf_pack.default_fetch_rows("owner/data", REV, "cfg", "train", [0], opener=opener)
+
+
+def test_rebuild_with_fewer_rows_removes_stale_cases(tmp_path):
+    pack_dir = _build(tmp_path, rows=(3, 7, 9))
+    assert (pack_dir / "cases" / "hf-demo-3.json").is_file()
+    pack_dir = _build(tmp_path, rows=(3,))
+    assert not (pack_dir / "cases" / "hf-demo-3.json").exists()
+    assert hf_pack.verify_pack(pack_dir) == []
+
+
+def test_hf_pack_main_rejects_bad_rows_and_pack_names(tmp_path):
+    assert hf_pack.main([
+        "--packs-dir", str(tmp_path), "build", "--pack", "demo",
+        "--dataset", "o/d", "--revision", REV, "--license", "MIT", "--rows", "1,x",
+    ]) == 2
+    assert hf_pack.main([
+        "--packs-dir", str(tmp_path), "verify", "--pack", "../escape",
+    ]) == 2
+
+
+def test_run_main_rejects_duplicate_case_ids(tmp_path, monkeypatch):
+    # Duplicate rejection is pack-scoped; exercise it via --pack with a
+    # verified pack whose cases dir gains a duplicate-id file (manifest
+    # updated so verification still passes, dup check is the runner's).
+    pack_dir = _build(tmp_path)
+    dup = pack_dir / "cases" / "hf-demo-1-copy.json"
+    dup.write_bytes((pack_dir / "cases" / "hf-demo-1.json").read_bytes())
+    manifest_path = pack_dir / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["files"].append(
+        {"path": "cases/hf-demo-1-copy.json", "sha256": hashlib.sha256(dup.read_bytes()).hexdigest()}
+    )
+    manifest_path.write_bytes(hf_pack._json_bytes(manifest))
+
+    def fake_preflight(hermes, timeout):
+        return True, "hermes test"
+
+    def fake_probe(hermes, timeout, model):
+        return True, "probe ok"
+
+    monkeypatch.setattr(eval_run, "preflight", fake_preflight)
+    monkeypatch.setattr(eval_run, "probe_session_record", fake_probe)
+
+    rc = eval_run.main(["--pack", "demo", "--packs-dir", str(tmp_path)])
 
     assert rc == 2
