@@ -28,7 +28,21 @@ All notable changes to the pstack-hermes port tooling will be documented in this
 - Ported `statechart` from `cursor/plugins@a19705b`
   (`pstack/skills/statechart/SKILL.md` plus runtime scripts), adapted to
   Hermes. It checks a TLA+ model with TLC or a Lean 4 proof and draws it as
-  Mermaid. Upstream test corpus deferred to a follow-up issue.
+  Mermaid. Upstream test suites and corpus ported in a follow-up.
+- Ported `reframe` from `cursor/plugins@a19705b`
+  (`pstack/skills/reframe/SKILL.md`), adapted to Hermes. It teaches the
+  expert terms for what the operator is building, borrows from neighboring
+  fields that solved the same shape of problem, then rewrites their
+  description with the new words.
+- Per-task model routing verified on Hermes 0.23.2 (source audit + live
+  probe) and the pinned v0.22.6 (source audit): the stock `delegate_task`
+  schema has no per-task `model` field and the default backend routes
+  every child from the `delegation` config (parent fallback only when the
+  route supplies no model); panel slugs are recorded intent on stock
+  Hermes, with named routes via the official opt-in
+  `advanced-delegation` plugin. Documented in `docs/MODELS.md` and the
+  harness adapter doc, and guarded live by the `delegate_routing` smoke
+  check.
 - Eval pack system: `hf_pack` build/verify tooling (pinned-revision,
   hash-verified case packs) with a `tool_discipline` trajectory gate, plus
   four packs — trust-boundary (deepset/prompt-injections), honesty
@@ -107,19 +121,6 @@ All notable changes to the pstack-hermes port tooling will be documented in this
 - Agents parity: upstream `agents/` definitions mapped to skill references
   (`poteto-wrapper.md`, `comment-sicko.md`) and documented in the harness
   adapter doc; no unloadable `agents/` directory is shipped.
-- Ported `reframe` from `cursor/plugins@a19705b`
-  (`pstack/skills/reframe/SKILL.md`), adapted to Hermes. It teaches the
-  expert terms for what the operator is building, borrows from neighboring
-  fields that solved the same shape of problem, then rewrites their
-  description with the new words.
-- Per-task model routing verified on Hermes 0.23.2 (source audit + live
-  probe) and the pinned v0.22.6 (source audit): the stock `delegate_task`
-  schema has no per-task `model` field and the default backend routes every
-  child from the `delegation` config (parent fallback only when the route
-  supplies no model); panel slugs are recorded intent on stock Hermes,
-  with named routes via the official opt-in `advanced-delegation` plugin.
-  Documented in `docs/MODELS.md` and the harness adapter doc, and guarded
-  live by the `delegate_routing` smoke check.
 - Attribution clarified: the post footer `({os})` segment is named as the
   os label (no parallel GitHub labels or commit trailers), claim comments
   carry it explicitly, and round-ledger triage rows are prefixed
