@@ -268,11 +268,17 @@ def _subprocess_env() -> dict[str, str]:
     """Bind `gh` to github.com, matching the only origin URL this tool accepts.
 
     Inherited GIT_DIR/GIT_WORK_TREE are cleared so `--root` cannot be
-    overridden by the caller's environment.
+    overridden by the caller's environment. Terminal/color forcing vars
+    are stripped and NO_COLOR set so captured `gh` JSON stays parseable;
+    the pager is disabled for the same reason.
     """
     env = {**os.environ, "GH_HOST": "github.com"}
     env.pop("GIT_DIR", None)
     env.pop("GIT_WORK_TREE", None)
+    for var in ("GH_FORCE_TTY", "CLICOLOR_FORCE", "FORCE_COLOR", "CLICOLOR", "GH_ACCESSIBLE_COLORS"):
+        env.pop(var, None)
+    env["NO_COLOR"] = "1"
+    env["GH_PAGER"] = ""
     return env
 
 
@@ -297,13 +303,20 @@ def _expect(proc: subprocess.CompletedProcess, what: str) -> None:
 
 
 GITHUB_REMOTE_RE = re.compile(
-    r"github\.com[:/](?P<repo>[^/]+/[^/]+?)(?:\.git)?/?$", re.IGNORECASE
+    r"(?:https://(?:[^@/]+@)?github\.com/|ssh://(?:[^@/]+@)?github\.com/"
+    r"|(?:[^@/]+@)?github\.com:)"
+    r"(?P<repo>[^/\s]+/[^/\s]+?)(?:\.git)?/?$",
+    re.IGNORECASE,
 )
 
 
 def _repo_from_remote(url: str) -> str:
-    """Extract owner/name from a GitHub HTTPS or SSH remote URL."""
-    match = GITHUB_REMOTE_RE.search(url.strip())
+    """Extract owner/name from a GitHub HTTPS or SSH remote URL.
+
+    Anchored full-match only: a substring match would accept lookalike
+    hosts (evilgithub.com, evil.example/github.com/...).
+    """
+    match = GITHUB_REMOTE_RE.fullmatch(url.strip())
     return match.group("repo") if match else ""
 
 
@@ -314,16 +327,28 @@ def _require_origin_repo(root: Path, repo: str, runner) -> None:
     branch from the fork's origin would report success and leave upstream's
     branch in place.
     """
-    urls = {}
+    # Enumerate EVERY configured fetch/push URL (--all): git publishes to
+    # all pushurls, so checking only the first would let a mirrored origin
+    # pass while pushes/deletes land elsewhere.
+    urls: dict[str, list[str]] = {}
     for extra in ([], ["--push"]):
-        proc = runner(["git", "remote", "get-url", *extra, "origin"], root)
+        proc = runner(["git", "remote", "get-url", *extra, "--all", "origin"], root)
         if proc.returncode != 0:
             raise RuntimeError(f"cannot read origin remote: {(proc.stderr or '').strip()[:300]}")
-        urls["push" if extra else "fetch"] = proc.stdout.strip()
+        urls["push" if extra else "fetch"] = [
+            line.strip() for line in proc.stdout.splitlines() if line.strip()
+        ]
     expected = repo.casefold()
-    fetch_repo = _repo_from_remote(urls["fetch"])
-    push_repo = _repo_from_remote(urls["push"])
-    if fetch_repo.casefold() != expected or push_repo.casefold() != expected:
+
+    def _all_match(kind: str) -> str:
+        repos = [_repo_from_remote(u) for u in urls[kind]]
+        if not repos or any(r.casefold() != expected for r in repos):
+            return repos[0] if repos else "unsupported remote"
+        return expected
+
+    fetch_repo = _all_match("fetch")
+    push_repo = _all_match("push")
+    if fetch_repo != expected or push_repo != expected:
         # Never echo the URLs: an HTTPS remote can embed a credential.
         raise RuntimeError(
             f"origin does not match --repo {repo} "
@@ -556,7 +581,8 @@ def cmd_prepare(args, runner=run) -> int:
         try:
             _expect(runner(["git", "reset", "--soft", base_sha], root), "git reset --soft")
             message = "\n".join(
-                f"- #{pr['number']} {pr['ecosystem']}: {pr['title']}" for pr in prs
+                f"- #{pr['number']}@{pr['headRefOid']} {pr['ecosystem']}: {pr['title']}"
+                for pr in prs
             )
             _expect(
                 runner(["git", "commit", "-m", batch_title(prs), "-m", message], root),
@@ -594,6 +620,12 @@ def cmd_prepare(args, runner=run) -> int:
         }
         for path in changed
     )
+    bound = runner(["git", "rev-parse", "HEAD"], root)
+    if bound.returncode != 0:
+        print("dependabot-batch: git rev-parse HEAD failed", file=sys.stderr)
+        return 2
+    gated_tip = bound.stdout.strip()
+
     if not args.skip_gates:
         for name, cmd, cwd_rel in GATE_COMMANDS:
             cwd = root / cwd_rel if cwd_rel else root
@@ -612,11 +644,16 @@ def cmd_prepare(args, runner=run) -> int:
                 print(tail(output, 20), file=sys.stderr)
                 return 1
 
+    # Re-read HEAD: refuse if the checkout moved while gates ran, so the
+    # attested/pushed commit is the one the gates actually checked.
     gated = runner(["git", "rev-parse", "HEAD"], root)
-    if gated.returncode != 0:
-        print("dependabot-batch: git rev-parse HEAD failed", file=sys.stderr)
-        return 2
-    gated_tip = gated.stdout.strip()
+    if gated.returncode != 0 or gated.stdout.strip() != gated_tip:
+        print(
+            f"dependabot-batch: HEAD moved during gates "
+            f"({gated.stdout.strip()[:7] or '?'} != {gated_tip[:7]}); rerun",
+            file=sys.stderr,
+        )
+        return 1
 
     try:
         body_file = _git_path(root, f"DEPENDABOT_BATCH_BODY-{gated_tip[:12]}.md", runner)
@@ -704,6 +741,35 @@ def _head_oid(number: int, repo: str, root: Path, runner) -> str:
         return ""
 
 
+def _head_state_oid(number: int, repo: str, root: Path, runner) -> tuple[str, str]:
+    """(state, head OID), or ('', '') when the lookup fails or is unparseable."""
+    proc = runner(
+        ["gh", "pr", "view", str(number), "--repo", repo, "--json", "state,headRefOid"],
+        root,
+    )
+    if proc.returncode != 0 or not proc.stdout.strip():
+        return "", ""
+    try:
+        data = json.loads(proc.stdout)
+    except json.JSONDecodeError:
+        return "", ""
+    return str(data.get("state") or ""), str(data.get("headRefOid") or "")
+
+
+def _merged_supersedes(data: dict) -> dict[int, str]:
+    """Map PR number -> head OID from the merged batch's frozen commits.
+
+    The batch commit message embeds `#<n>@<oid>` per original (prepare);
+    server-side commits cannot be edited after merge, unlike the PR body.
+    """
+    merged: dict[int, str] = {}
+    for commit in data.get("commits") or []:
+        text = f"{commit.get('messageHeadline') or ''}\n{commit.get('messageBody') or ''}"
+        for number, oid in re.findall(r"#(\d+)@([0-9a-f]{40})", text):
+            merged[int(number)] = oid
+    return merged
+
+
 def _identity_ok(data: dict, repo: str) -> bool:
     # `gh pr view --json author` exports bot logins as `app/dependabot`; the
     # REST discovery path uses `dependabot[bot]`. Normalize the gh prefix.
@@ -717,16 +783,21 @@ def cmd_close(args, runner=run) -> int:
     root = args.root
     expected: dict[int, str | None] = {}
 
+    batch_base = ""
     if args.batch_pr:
         view = runner(
             ["gh", "pr", "view", str(args.batch_pr), "--repo", args.repo,
-             "--json", "body,state,mergedAt"],
+             "--json", "body,state,mergedAt,baseRefName,commits"],
             root,
         )
         if view.returncode != 0:
             print(f"dependabot-batch: {view.stderr.strip()[:300]}", file=sys.stderr)
             return 2
-        data = json.loads(view.stdout)
+        try:
+            data = json.loads(view.stdout)
+        except json.JSONDecodeError:
+            print("dependabot-batch: cannot parse batch PR view; refusing", file=sys.stderr)
+            return 2
         if not data.get("mergedAt"):
             print(
                 f"dependabot-batch: batch PR #{args.batch_pr} is not merged; "
@@ -734,6 +805,7 @@ def cmd_close(args, runner=run) -> int:
                 file=sys.stderr,
             )
             return 1
+        batch_base = str(data.get("baseRefName") or "")
         pairs = superseded_from_body(data.get("body") or "")
         if not pairs:
             print("dependabot-batch: no supersedes marker in the batch PR body", file=sys.stderr)
@@ -745,7 +817,19 @@ def cmd_close(args, runner=run) -> int:
                 file=sys.stderr,
             )
             return 1
-        expected = dict(pairs)
+        # The merged commits are the authority: GitHub freezes them at merge,
+        # while the PR body stays editable. A body edited after merge must
+        # not redirect cleanup to a different PR.
+        merged = _merged_supersedes(data)
+        if not merged or merged != dict(pairs):
+            print(
+                "dependabot-batch: supersedes marker does not match the merged "
+                f"commits of #{args.batch_pr}; refusing (legacy batches without "
+                "commit-bound OIDs need manual close)",
+                file=sys.stderr,
+            )
+            return 1
+        expected = merged
         target = f"#{args.batch_pr}"
         if args.prs:
             extra = [number for number in args.prs if number not in expected]
@@ -782,7 +866,7 @@ def cmd_close(args, runner=run) -> int:
     for number in numbers:
         view = runner(
             ["gh", "pr", "view", str(number), "--repo", args.repo,
-             "--json", "headRefName,state,author,headRepository,headRefOid"],
+             "--json", "headRefName,state,author,headRepository,headRefOid,baseRefName"],
             root,
         )
         if view.returncode != 0:
@@ -790,11 +874,24 @@ def cmd_close(args, runner=run) -> int:
                   file=sys.stderr)
             failures += 1
             continue
-        data = json.loads(view.stdout)
+        try:
+            data = json.loads(view.stdout)
+        except json.JSONDecodeError:
+            print(f"dependabot-batch: cannot parse #{number} view; skipping", file=sys.stderr)
+            failures += 1
+            continue
         head = str(data.get("headRefName") or "")
         if not head.startswith(DEPENDABOT_PREFIX) or not _identity_ok(data, args.repo):
             print(f"dependabot-batch: skip #{number}: not an origin-hosted dependabot PR",
                   file=sys.stderr)
+            failures += 1
+            continue
+        if batch_base and str(data.get("baseRefName") or "") != batch_base:
+            print(
+                f"dependabot-batch: skip #{number}: targets "
+                f"{data.get('baseRefName') or '?'} not batch base {batch_base}; left open",
+                file=sys.stderr,
+            )
             failures += 1
             continue
         want = expected.get(number)
@@ -814,7 +911,17 @@ def cmd_close(args, runner=run) -> int:
         if already_closed:
             # A retry after a partial run: the PR is closed; the branch is the
             # only remaining cleanup. If it is already absent, this original
-            # is complete.
+            # is complete. Re-verify the closed state right before deleting:
+            # a reopen-without-push must keep its branch.
+            live_state, _ = _head_state_oid(number, args.repo, root, runner)
+            if live_state != "CLOSED":
+                print(
+                    f"dependabot-batch: skip #{number}: PR is {live_state or 'unverifiable'} "
+                    "at delete time; branch left in place",
+                    file=sys.stderr,
+                )
+                failures += 1
+                continue
             probe = runner(["git", "ls-remote", "--heads", "origin", head], root)
             if probe.returncode == 0 and not probe.stdout.strip():
                 print(f"  already closed #{number}, branch {head} absent")
@@ -846,6 +953,15 @@ def cmd_close(args, runner=run) -> int:
             # between the head read and the close, reopen instead of leaving a
             # PR closed on a commit the batch never contained.
             after_oid = _head_oid(number, args.repo, root, runner)
+            after_state, _ = _head_state_oid(number, args.repo, root, runner)
+            if after_state != "CLOSED":
+                print(
+                    f"dependabot-batch: skip #{number}: PR is {after_state or 'unverifiable'} "
+                    "after close; branch left in place",
+                    file=sys.stderr,
+                )
+                failures += 1
+                continue
             if not after_oid:
                 print(
                     f"dependabot-batch: closed #{number} but could not verify its head; "

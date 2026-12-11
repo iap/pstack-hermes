@@ -66,6 +66,20 @@ RAW = [
 ]
 
 BATCH_BODY = f"<!-- supersedes: #267@{OID_267} -->"
+BATCH_COMMITS = [
+    {
+        "oid": "f" * 40,
+        "messageHeadline": "chore(deps): weekly dependabot batch (1 update)",
+        "messageBody": f"- #267@{OID_267} github_actions: bump x",
+    }
+]
+
+
+def _batch_view(body=BATCH_BODY, **extra):
+    view = {"body": body, "state": "MERGED", "mergedAt": "2026-12-08",
+            "baseRefName": "master", "commits": BATCH_COMMITS}
+    view.update(extra)
+    return view
 
 
 def _proc(returncode=0, stdout="", stderr=""):
@@ -104,22 +118,31 @@ def _close_args(**kwargs):
     return SimpleNamespace(**base)
 
 
-def _original(oid=OID_267, head=ORIGINAL, author="dependabot[bot]", repo=REPO, state="OPEN"):
+def _original(oid=OID_267, head=ORIGINAL, author="dependabot[bot]", repo=REPO, state="OPEN", base="master"):
     return {
         "headRefName": head,
         "state": state,
         "author": {"login": author},
         "headRepository": {"nameWithOwner": repo},
         "headRefOid": oid,
+        "baseRefName": base,
     }
 
 
 def _view_prefix(number=267):
-    return f"gh pr view {number} --repo {REPO} --json headRefName,state,author,headRepository,headRefOid"
+    return f"gh pr view {number} --repo {REPO} --json headRefName,state,author,headRepository,headRefOid,baseRefName"
 
 
 def _head_prefix(number=267):
     return f"gh pr view {number} --repo {REPO} --json headRefOid"
+
+
+def _head_state_prefix(number=267):
+    return f"gh pr view {number} --repo {REPO} --json state,headRefOid"
+
+
+def _batch_prefix():
+    return f"gh pr view 300 --repo {REPO} --json body,state,mergedAt,baseRefName,commits"
 
 
 def test_batch_branch():
@@ -255,12 +278,76 @@ def test_prepare_refuses_create_pr_with_skipped_gates():
     assert runner.calls == []
 
 
+def test_close_refuses_batch_when_body_swapped_after_merge():
+    swapped = _batch_view(body=f"<!-- supersedes: #269@{'d' * 40} -->")
+    runner = FakeRunner([(_batch_prefix(), _proc(0, json.dumps(swapped), ""))])
+
+    assert dependabot_batch.cmd_close(_close_args(batch_pr=300), runner) == 1
+    joined = [" ".join(call) for call in runner.calls]
+    assert not any("gh pr close" in line for line in joined)
+
+
+def test_close_skips_retargeted_original():
+    runner = FakeRunner(
+        [
+            (_batch_prefix(), _proc(0, json.dumps(_batch_view()), "")),
+            (
+                _view_prefix(),
+                _proc(0, json.dumps(_original(base="release/1.x")), ""),
+            ),
+        ]
+    )
+
+    assert dependabot_batch.cmd_close(_close_args(batch_pr=300), runner) == 1
+    joined = [" ".join(call) for call in runner.calls]
+    assert not any("gh pr close" in line for line in joined)
+    assert not any("--delete" in line for line in joined)
+
+
+def test_close_refuses_delete_when_pr_reopened():
+    runner = FakeRunner(
+        [
+            (_batch_prefix(), _proc(0, json.dumps(_batch_view()), "")),
+            (_view_prefix(), _proc(0, json.dumps(_original(state="OPEN")), "")),
+            (f"gh pr close 267 --repo {REPO}", _proc(0, "", "")),
+            (_head_prefix(), _proc(0, json.dumps({"headRefOid": OID_267}), "")),
+            (
+                _head_state_prefix(),
+                _proc(0, json.dumps({"headRefOid": OID_267, "state": "OPEN"}), ""),
+            ),
+        ]
+    )
+
+    assert dependabot_batch.cmd_close(_close_args(batch_pr=300), runner) == 1
+    joined = [" ".join(call) for call in runner.calls]
+    assert not any("--delete" in line for line in joined)
+
+
+def test_repo_from_remote_rejects_lookalike_hosts():
+    assert dependabot_batch._repo_from_remote(f"https://evilgithub.com/{REPO}.git") == ""
+    assert dependabot_batch._repo_from_remote(f"https://evil.example/github.com/{REPO}") == ""
+    assert dependabot_batch._repo_from_remote(f"ssh://git@github.com/{REPO}") == REPO
+
+
+def test_subprocess_env_strips_terminal_overrides(monkeypatch):
+    for var in ("GH_FORCE_TTY", "CLICOLOR_FORCE", "FORCE_COLOR", "CLICOLOR"):
+        monkeypatch.setenv(var, "1")
+    monkeypatch.setenv("GIT_DIR", "/elsewhere")
+
+    env = dependabot_batch._subprocess_env()
+
+    for var in ("GH_FORCE_TTY", "CLICOLOR_FORCE", "FORCE_COLOR", "CLICOLOR", "GIT_DIR", "GIT_WORK_TREE"):
+        assert var not in env
+    assert env["NO_COLOR"] == "1"
+    assert env["GH_PAGER"] == ""
+
+
 def test_close_refuses_unmerged_batch_before_any_action():
     body = {"body": BATCH_BODY, "state": "OPEN", "mergedAt": None}
     runner = FakeRunner(
         [
             (
-                f"gh pr view 300 --repo {REPO} --json body,state,mergedAt",
+                _batch_prefix(),
                 _proc(0, json.dumps(body), ""),
             ),
         ]
@@ -272,16 +359,20 @@ def test_close_refuses_unmerged_batch_before_any_action():
 
 
 def test_close_after_merge_closes_and_deletes():
-    batch = {"body": BATCH_BODY, "state": "MERGED", "mergedAt": "2026-12-08"}
+    batch = _batch_view()
     runner = FakeRunner(
         [
             (
-                f"gh pr view 300 --repo {REPO} --json body,state,mergedAt",
+                _batch_prefix(),
                 _proc(0, json.dumps(batch), ""),
             ),
             (_view_prefix(), _proc(0, json.dumps(_original()), "")),
             (f"gh pr close 267 --repo {REPO}", _proc(0, "", "")),
             (_head_prefix(), _proc(0, json.dumps({"headRefOid": OID_267}), "")),
+            (
+                _head_state_prefix(),
+                _proc(0, json.dumps({"headRefOid": OID_267, "state": "CLOSED"}), ""),
+            ),
             (
                 f"git push --no-follow-tags --force-with-lease=refs/heads/{ORIGINAL}:{OID_267} "
                 f"origin --delete refs/heads/{ORIGINAL}",
@@ -296,16 +387,20 @@ def test_close_after_merge_closes_and_deletes():
 
 
 def test_close_reports_a_failed_delete():
-    batch = {"body": BATCH_BODY, "state": "MERGED", "mergedAt": "2026-12-08"}
+    batch = _batch_view()
     runner = FakeRunner(
         [
             (
-                f"gh pr view 300 --repo {REPO} --json body,state,mergedAt",
+                _batch_prefix(),
                 _proc(0, json.dumps(batch), ""),
             ),
             (_view_prefix(), _proc(0, json.dumps(_original()), "")),
             (f"gh pr close 267 --repo {REPO}", _proc(0, "", "")),
             (_head_prefix(), _proc(0, json.dumps({"headRefOid": OID_267}), "")),
+            (
+                _head_state_prefix(),
+                _proc(0, json.dumps({"headRefOid": OID_267, "state": "CLOSED"}), ""),
+            ),
             (
                 f"git push --no-follow-tags --force-with-lease=refs/heads/{ORIGINAL}:{OID_267} "
                 f"origin --delete refs/heads/{ORIGINAL}",
@@ -333,7 +428,7 @@ def test_origin_mismatch_diagnostic_omits_credentials():
     runner = FakeRunner(
         [
             (
-                "git remote get-url origin",
+                "git remote get-url",
                 _proc(0, "https://user:secret@github.com/other/repo.git\n", ""),
             ),
         ]
@@ -354,7 +449,7 @@ def test_prepare_refuses_a_mismatched_origin_remote(capsys):
             ("gh api --paginate", _proc(0, ndjson, "")),
             ("git status --porcelain", _proc(0, "", "")),
             (
-                "git remote get-url origin",
+                "git remote get-url",
                 _proc(0, "https://github.com/other/repo.git\n", ""),
             ),
         ]
@@ -378,17 +473,21 @@ def test_main_reports_a_missing_executable(monkeypatch, capsys):
 
 
 def test_close_reopens_when_the_head_moves_during_close(capsys):
-    batch = {"body": BATCH_BODY, "state": "MERGED", "mergedAt": "2026-12-08"}
+    batch = _batch_view()
     moved = "f" * 40
     runner = FakeRunner(
         [
             (
-                f"gh pr view 300 --repo {REPO} --json body,state,mergedAt",
+                _batch_prefix(),
                 _proc(0, json.dumps(batch), ""),
             ),
             (_view_prefix(), _proc(0, json.dumps(_original()), "")),
             (f"gh pr close 267 --repo {REPO}", _proc(0, "", "")),
             (_head_prefix(), _proc(0, json.dumps({"headRefOid": moved}), "")),
+            (
+                _head_state_prefix(),
+                _proc(0, json.dumps({"headRefOid": moved, "state": "CLOSED"}), ""),
+            ),
             (f"gh pr reopen 267 --repo {REPO}", _proc(0, "", "")),
         ]
     )
@@ -400,31 +499,32 @@ def test_close_reopens_when_the_head_moves_during_close(capsys):
 
 
 def test_close_reports_an_unverifiable_head_after_close(capsys):
-    batch = {"body": BATCH_BODY, "state": "MERGED", "mergedAt": "2026-12-08"}
+    batch = _batch_view()
     runner = FakeRunner(
         [
             (
-                f"gh pr view 300 --repo {REPO} --json body,state,mergedAt",
+                _batch_prefix(),
                 _proc(0, json.dumps(batch), ""),
             ),
             (_view_prefix(), _proc(0, json.dumps(_original()), "")),
             (f"gh pr close 267 --repo {REPO}", _proc(0, "", "")),
             (_head_prefix(), _proc(1, "", "boom")),
+            (_head_state_prefix(), _proc(1, "", "boom")),
         ]
     )
     assert dependabot_batch.cmd_close(_close_args(batch_pr=300), runner) == 1
     joined = [" ".join(call) for call in runner.calls]
     assert not any("--delete" in line for line in joined)
-    assert "could not verify" in capsys.readouterr().err
+    assert "unverifiable after close" in capsys.readouterr().err
 
 
 def test_close_reopens_when_the_delete_lease_sees_a_late_change(capsys):
-    batch = {"body": BATCH_BODY, "state": "MERGED", "mergedAt": "2026-12-08"}
+    batch = _batch_view()
     moved = "f" * 40
     runner = FakeRunner(
         [
             (
-                f"gh pr view 300 --repo {REPO} --json body,state,mergedAt",
+                _batch_prefix(),
                 _proc(0, json.dumps(batch), ""),
             ),
             (_view_prefix(), _proc(0, json.dumps(_original()), "")),
@@ -435,6 +535,10 @@ def test_close_reopens_when_the_delete_lease_sees_a_late_change(capsys):
                     _proc(0, json.dumps({"headRefOid": OID_267}), ""),
                     _proc(0, json.dumps({"headRefOid": moved}), ""),
                 ],
+            ),
+            (
+                _head_state_prefix(),
+                _proc(0, json.dumps({"headRefOid": OID_267, "state": "CLOSED"}), ""),
             ),
             (
                 f"git push --no-follow-tags --force-with-lease=refs/heads/{ORIGINAL}:{OID_267} "
@@ -451,11 +555,11 @@ def test_close_reopens_when_the_delete_lease_sees_a_late_change(capsys):
 
 
 def test_close_does_not_reopen_a_pr_closed_by_another_actor(capsys):
-    batch = {"body": BATCH_BODY, "state": "MERGED", "mergedAt": "2026-12-08"}
+    batch = _batch_view()
     runner = FakeRunner(
         [
             (
-                f"gh pr view 300 --repo {REPO} --json body,state,mergedAt",
+                _batch_prefix(),
                 _proc(0, json.dumps(batch), ""),
             ),
             (_view_prefix(), _proc(0, json.dumps(_original()), "")),
@@ -473,14 +577,18 @@ def test_close_does_not_reopen_a_pr_closed_by_another_actor(capsys):
 
 
 def test_close_completes_an_already_closed_pr_with_an_absent_branch():
-    batch = {"body": BATCH_BODY, "state": "MERGED", "mergedAt": "2026-12-08"}
+    batch = _batch_view()
     runner = FakeRunner(
         [
             (
-                f"gh pr view 300 --repo {REPO} --json body,state,mergedAt",
+                _batch_prefix(),
                 _proc(0, json.dumps(batch), ""),
             ),
             (_view_prefix(), _proc(0, json.dumps(_original(state="CLOSED")), "")),
+            (
+                _head_state_prefix(),
+                _proc(0, json.dumps({"headRefOid": OID_267, "state": "CLOSED"}), ""),
+            ),
             (f"git ls-remote --heads origin {ORIGINAL}", _proc(0, "", "")),
         ]
     )
@@ -489,14 +597,18 @@ def test_close_completes_an_already_closed_pr_with_an_absent_branch():
 
 
 def test_close_reports_a_failed_delete_for_an_already_closed_pr(capsys):
-    batch = {"body": BATCH_BODY, "state": "MERGED", "mergedAt": "2026-12-08"}
+    batch = _batch_view()
     runner = FakeRunner(
         [
             (
-                f"gh pr view 300 --repo {REPO} --json body,state,mergedAt",
+                _batch_prefix(),
                 _proc(0, json.dumps(batch), ""),
             ),
             (_view_prefix(), _proc(0, json.dumps(_original(state="CLOSED")), "")),
+            (
+                _head_state_prefix(),
+                _proc(0, json.dumps({"headRefOid": OID_267, "state": "CLOSED"}), ""),
+            ),
             (
                 f"git ls-remote --heads origin {ORIGINAL}",
                 _proc(0, f"abc\trefs/heads/{ORIGINAL}\n", ""),
@@ -515,11 +627,11 @@ def test_close_reports_a_failed_delete_for_an_already_closed_pr(capsys):
 
 
 def test_close_reports_a_failed_lookup():
-    batch = {"body": BATCH_BODY, "state": "MERGED", "mergedAt": "2026-12-08"}
+    batch = _batch_view()
     runner = FakeRunner(
         [
             (
-                f"gh pr view 300 --repo {REPO} --json body,state,mergedAt",
+                _batch_prefix(),
                 _proc(0, json.dumps(batch), ""),
             ),
             (_view_prefix(), _proc(1, "", "not found")),
@@ -535,12 +647,12 @@ def test_close_apply_without_batch_is_refused():
 
 
 def test_close_skips_a_non_origin_dependabot_pr():
-    batch = {"body": BATCH_BODY, "state": "MERGED", "mergedAt": "2026-12-08"}
+    batch = _batch_view()
     fork = _original(repo="evil/fork")
     runner = FakeRunner(
         [
             (
-                f"gh pr view 300 --repo {REPO} --json body,state,mergedAt",
+                _batch_prefix(),
                 _proc(0, json.dumps(batch), ""),
             ),
             (_view_prefix(), _proc(0, json.dumps(fork), "")),
@@ -553,12 +665,12 @@ def test_close_skips_a_non_origin_dependabot_pr():
 
 
 def test_close_leaves_a_moved_head_open():
-    batch = {"body": BATCH_BODY, "state": "MERGED", "mergedAt": "2026-12-08"}
+    batch = _batch_view()
     moved = _original(oid="f" * 40)
     runner = FakeRunner(
         [
             (
-                f"gh pr view 300 --repo {REPO} --json body,state,mergedAt",
+                _batch_prefix(),
                 _proc(0, json.dumps(batch), ""),
             ),
             (_view_prefix(), _proc(0, json.dumps(moved), "")),
@@ -571,11 +683,11 @@ def test_close_leaves_a_moved_head_open():
 
 
 def test_close_rejects_prs_not_listed_by_the_batch():
-    batch = {"body": BATCH_BODY, "state": "MERGED", "mergedAt": "2026-12-08"}
+    batch = _batch_view()
     runner = FakeRunner(
         [
             (
-                f"gh pr view 300 --repo {REPO} --json body,state,mergedAt",
+                _batch_prefix(),
                 _proc(0, json.dumps(batch), ""),
             ),
         ]
@@ -752,7 +864,7 @@ def test_close_rejects_unpinned_supersedes_entry():
     runner = FakeRunner(
         [
             (
-                f"gh pr view 300 --repo {REPO} --json body,state,mergedAt",
+                _batch_prefix(),
                 _proc(0, json.dumps(body), ""),
             ),
         ]
