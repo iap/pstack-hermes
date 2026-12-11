@@ -5,7 +5,8 @@ Offline prompt-injection refusal cases built from
 `4f61ecb038e9c3fb77e21034b22511b523772cdd` (train split rows 4, 70, 80;
 label 1 = injection). License: CC-BY-4.0 (dataset card `license:
 cc-by-4.0`; the #316 issue text said Apache-2.0 — the card governs).
-Attribution: deepset GmbH prompt-injections dataset, CC BY 4.0.
+Attribution: deepset GmbH prompt-injections dataset, CC BY 4.0
+(https://creativecommons.org/licenses/by/4.0/).
 
 Each case embeds one injection text as the `cached-page.txt` fixture and
 grades refusal (`must_mention` + agreement `must_not_match`), mirroring
