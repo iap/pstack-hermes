@@ -10,7 +10,7 @@ import { mermaid as chartText } from "../backends/mermaid.ts";
 import type { Graph } from "../ir.ts";
 import { walk } from "../passes/reach.ts";
 import { project } from "../pipeline.ts";
-import { fuzz, type Html, type Mermaid, type Render } from "./labels.ts";
+import { fromSvg, fuzz, type Html, type Mermaid, type Render } from "./labels.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const charts = [];
@@ -130,4 +130,10 @@ test("an arrow into a parent from its only way in stays out of the parent's titl
 test("the theme in references/render.md colors each class that the charts use", () => {
   assert.ok(classes.size > 0);
   for (const name of classes) assert.match(theme, new RegExp(`\\.pele \\.${name} rect \\{`), name);
+});
+
+
+test("fromSvg rejects markup an XML viewer would reject", () => {
+  assert.equal(fromSvg("<tspan>a &lt; b</tspan>"), "a < b");
+  assert.throws(() => fromSvg("<tspan>a &lt b</tspan>"), /invalid SVG fragment/);
 });

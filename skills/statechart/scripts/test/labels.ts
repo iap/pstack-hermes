@@ -364,10 +364,21 @@ const decoded = (s: string) =>
 const MARKER_END = /marker-end="url\([\d+./:=?A-Za-z-]*?#/g;
 const rewritten = (s: string) =>
   /ﬂ°|¶ß/.test(s) || s.replace(MARKER_END, 'marker-end="url(#') !== s;
-const fromSvg = (s: string) => {
+let sharedWindow: JSDOM["window"] | undefined;
+export const fromSvg = (s: string) => {
   const joined = s.replace(/<\/tspan>\s*<tspan[^>]*>/g, " ");
-  const dom = new JSDOM(`<!doctype html><body>${joined}</body>`);
-  return dom.window.document.body.textContent ?? "";
+  sharedWindow ??= new JSDOM("").window;
+  const doc = new sharedWindow.DOMParser().parseFromString(
+    `<svg xmlns="http://www.w3.org/2000/svg">${joined}</svg>`,
+    "image/svg+xml",
+  );
+  const parserError = doc.querySelector("parsererror");
+  if (parserError) {
+    throw new Error(
+      `invalid SVG fragment (XML parse error): ${parserError.textContent ?? ""}`,
+    );
+  }
+  return doc.documentElement.textContent ?? "";
 };
 
 type Node = { text: string; parent: string | null; group: boolean };
