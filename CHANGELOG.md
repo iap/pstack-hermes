@@ -88,6 +88,10 @@ All notable changes to the pstack-hermes port tooling will be documented in this
   with named routes via the official opt-in `advanced-delegation` plugin.
   Documented in `docs/MODELS.md` and the harness adapter doc, and guarded
   live by the `delegate_routing` smoke check.
+- Attribution clarified: the post footer `({os})` segment is named as the
+  os label (no parallel GitHub labels or commit trailers), claim comments
+  carry it explicitly, and round-ledger triage rows are prefixed
+  `<os>/<agent>` for multi-device coordination.
 - `benchmark-checklist` wired into the `perf-issue` (baseline acceptance)
   and `hillclimb` (harness freeze) playbooks, so measured numbers are vetted
   before they are trusted.

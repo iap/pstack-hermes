@@ -124,7 +124,8 @@ issue, not through refs.
 
 - **Claim first.** Check the issue's assignees, open PRs and recent comments;
   if it is already claimed, take another issue or ask the user. Otherwise post
-  one claim comment naming the branch/PR and the machine or agent, re-read the
+  one claim comment naming the branch/PR (the post-attribution footer
+  supplies the agent + os label), re-read the
   issue, and start only if no earlier active claim exists (lower comment id).
   If one does, withdraw yours and take another issue - the earliest claim wins,
   except that a confirmed handoff transfers the claim to the successor.
