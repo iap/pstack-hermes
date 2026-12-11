@@ -52,7 +52,7 @@ Give it frontmatter (`name` matching the directory and a description naming the 
 - **Evidence:** what to capture and where: command, tool version, exit code, solver stats, admits/axioms/assumes, bounds, and the counterexample trace on failure.
 - **Interpret:** how to tell a real bug from a modeling error, and what to do for each.
 - **Cleanup:** remove only instances and scratch state this run created; never kill by process name. Evidence survives cleanup.
-- **Coverage record:** covered paths, the checked commit, and how to tell when the record is stale.
+- **Coverage record:** a credential-free repository identity this verifier belongs to (remote URL with userinfo, query, and fragment stripped - never write a token-bearing URL into a skill file; if it cannot be safely sanitized, use the canonical repo root path), covered paths, the checked commit, and how to tell when the record is stale.
 
 Reuse the operational standards in `create-verification-skill` for evidence, cleanup, and helpers, but do not force its app-launch/drive sections onto a proof.
 
@@ -64,4 +64,4 @@ If the toolchain is unavailable, run the fallback end to end and record exactly 
 
 ## 6. Hand off
 
-Report what was verified, the tool and why, the bounds, the findings in plain words, how to run it, and what it does not cover. Suggest a second target only if it is close. If the generated skill has a feature map, point the user at `maintain-verification-skill` for upkeep; otherwise keep the coverage record and sync commit in the generated skill.
+Report what was verified, the tool and why, the bounds, the findings in plain words, how to run it, and what it does not cover. Suggest a second target only if it is close. If the generated skill has a feature map, point the user at `maintain-verification-skill` for upkeep. For formal-verification upkeep after later code changes, point at `maintain-formal-verification-skill` (`pstack:maintain-formal-verification-skill` on plugin installs); otherwise keep the coverage record and sync commit in the generated skill.
