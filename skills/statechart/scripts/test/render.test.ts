@@ -22,28 +22,16 @@ const guide = fs.readFileSync(path.join(here, "../../references/render.md"), "ut
 const css = guide.match(/```css\n([\s\S]*?)```/);
 assert.ok(css, "references/render.md has no css block");
 const theme = css[1];
-const cache = path.join(
-  process.env.XDG_CACHE_HOME ?? path.join(os.homedir(), ".cache"),
-  "statechart",
-);
-const install = (name: string, ...packages: string[]) => {
-  const dir = path.join(cache, name);
-  execFileSync(
-    "npm",
-    ["install", "--prefix", dir, "--no-audit", "--no-fund", "--save-exact", ...packages],
-    { stdio: ["ignore", "pipe", "pipe"] },
-  );
-  return createRequire(path.join(dir, "package.json"));
-};
+const localRequire = createRequire(path.join(here, "../package.json"));
 
 let render: Render;
 let mermaid: Mermaid;
 let html: Html;
 before(async () => {
-  const pele = install("test-pele-1.9.0", "pele@1.9.0");
+  const pele = localRequire;
   ({ render } = await import(pathToFileURL(pele.resolve("pele")).href));
 
-  const parser = install("test-mermaid-11.16.0", "mermaid@11.16.0", "jsdom@26.1.0");
+  const parser = localRequire;
   const { window } = new (parser("jsdom").JSDOM)("");
   Object.assign(globalThis, { window, document: window.document, DOMParser: window.DOMParser });
   mermaid = (await import(pathToFileURL(parser.resolve("mermaid")).href)).default;

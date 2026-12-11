@@ -10,7 +10,7 @@ Draw how a TLA+ system moves between states or how a Lean 4 proof works, in the 
 
 ## Run
 
-Trust gate: `--view` modules are JavaScript the command imports, and Lean runs elaborate Lake package code - both execute with your credentials and filesystem access. Only chart checkouts and view modules from a source you trust; on an unfamiliar checkout, report the exact command instead of running it. Copying a Lake package to scratch does not contain that execution. In a Docker terminal backend without the profile mounted, the scripts directory is unreachable - run from a host or CLI session instead. No environment hooks bypass the shipped audit path: replay/extraction env overrides were removed (test-only reintroduction is tracked in #370).
+Trust gate: `--view` modules are JavaScript the command imports, and Lean runs elaborate Lake package code - both execute with your credentials and filesystem access. Only chart checkouts and view modules from a source you trust; on an unfamiliar checkout, report the exact command instead of running it. Copying a Lake package to scratch does not contain that execution. In a Docker terminal backend without the profile mounted, the scripts directory is unreachable - run from a host or CLI session instead. Environment hooks (`STATECHART_LEAN_REPLAY`, `STATECHART_LEAN_EXTRACT_CMD`) exist only behind the explicit `STATECHART_TEST_HOOKS=1` opt-in for the hermetic test suites: they warn on stderr, and facts from them are never proof evidence.
 
 ## Run
 

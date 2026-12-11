@@ -4,7 +4,7 @@ import { once } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { plainText } from "../backends/plain-text.ts";
@@ -13,6 +13,10 @@ import { drawn } from "./drawn.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const corpus = path.join(here, "corpus");
+const createdTmp: string[] = [];
+after(() => {
+  for (const dir of createdTmp) fs.rmSync(dir, { recursive: true, force: true });
+});
 const read = (file: string) => fs.readFileSync(file, "utf8");
 
 function run(
@@ -32,6 +36,7 @@ function run(
   } = {},
 ) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "statechart-cli-"));
+  createdTmp.push(tmp);
   const out = path.join(tmp, "out");
   const log = path.join(tmp, "configs.log");
   const name = path.basename(dir);
@@ -135,15 +140,17 @@ const launcher = path.join(here, "../statechart");
 
 const launcherTools = () => {
   const bin = fs.mkdtempSync(path.join(os.tmpdir(), "statechart-bin-"));
-  for (const tool of ["dirname", "readlink", "sed"]) {
+  for (const tool of ["dirname", "readlink", "sed", "mise"]) {
     const found = spawnSync("sh", ["-c", `command -v ${tool}`], { encoding: "utf8" });
-    fs.symlinkSync(found.stdout.trim(), path.join(bin, tool));
+    if (found.stdout.trim()) fs.symlinkSync(found.stdout.trim(), path.join(bin, tool));
   }
   return bin;
 };
 
 const linkedLauncher = () => {
-  const links = fs.mkdtempSync(path.join(os.tmpdir(), "statechart-links-"));
+  const links = fs.realpathSync(
+    fs.mkdtempSync(path.join(os.tmpdir(), "statechart-links-")),
+  );
   const [first, second] = [path.join(links, "a"), path.join(links, "b")];
   fs.mkdirSync(first);
   fs.mkdirSync(second);

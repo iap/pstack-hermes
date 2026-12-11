@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { check, PINNED_FLAGS } from "../run.ts";
 
@@ -11,11 +11,19 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const corpus = path.join(here, "corpus");
 const skip = !process.env.TLA2TOOLS && "set TLA2TOOLS to the path of tla2tools.jar to run TLC";
 const read = (file: string) => fs.readFileSync(file, "utf8");
+const createdTmp: string[] = [];
+const trackTmp = (dir: string): string => {
+  createdTmp.push(dir);
+  return dir;
+};
+after(() => {
+  for (const dir of createdTmp) fs.rmSync(dir, { recursive: true, force: true });
+});
 
 for (const name of fs.readdirSync(corpus)) {
   test(`${name} gives the committed chart and report when TLC runs`, { skip }, () => {
     const dir = path.join(corpus, name);
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "statechart-corpus-"));
+    const tmp = trackTmp(fs.mkdtempSync(path.join(os.tmpdir(), "statechart-corpus-")));
     const tlc = path.join(tmp, "tlc");
     const out = path.join(tmp, "out");
     fs.mkdirSync(tlc);
@@ -40,7 +48,14 @@ for (const name of fs.readdirSync(corpus)) {
       },
     );
     assert.equal(r.stderr, "");
+    const first = path.join(dir, "verdict-1.exit");
+    const plain = fs.existsSync(first) ? Number(read(first)) : 0;
+    assert.equal(r.status, plain === 0 ? 0 : [11, 12, 13].includes(plain) ? 1 : 2);
     if (process.env.STATECHART_UPDATE) {
+      // Validate before touching goldens: a failed or partial refresh must
+      // never erase the checked-in fixture set.
+      for (const f of ["chart.mmd", "report.md"])
+        assert.ok(fs.existsSync(path.join(out, f)), `refresh output missing ${f}`);
       for (const f of fs.readdirSync(dir))
         if (/\.(out|exit|dot|mmd|md)$/.test(f)) fs.rmSync(path.join(dir, f));
       for (const f of fs.readdirSync(tlc)) fs.copyFileSync(path.join(tlc, f), path.join(dir, f));
@@ -48,9 +63,6 @@ for (const name of fs.readdirSync(corpus)) {
         fs.copyFileSync(path.join(out, f), path.join(dir, f));
     }
     const report = read(path.join(out, "report.md"));
-    const first = path.join(dir, "verdict-1.exit");
-    const plain = fs.existsSync(first) ? Number(read(first)) : 0;
-    assert.equal(r.status, plain === 0 ? 0 : [11, 12, 13].includes(plain) ? 1 : 2);
     assert.equal(report, read(path.join(dir, "report.md")));
     assert.equal(read(path.join(out, "chart.mmd")), read(path.join(dir, "chart.mmd")));
   });
@@ -426,13 +438,15 @@ test(
   { skip },
   async () => {
     const base = broken();
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "statechart-corpus-"));
+    const tmp = trackTmp(fs.mkdtempSync(path.join(os.tmpdir(), "statechart-corpus-")));
     const saved = process.env.TMPDIR;
     process.env.TMPDIR = tmp;
+    let result: Awaited<ReturnType<typeof check>> | undefined;
     try {
-      await check(`${login}.tla`, `${login}.cfg`);
+      result = await check(`${login}.tla`, `${login}.cfg`);
       await assert.rejects(check(`${base}.tla`, `${base}.cfg`), /SANY could not read/);
     } finally {
+      result?.cleanup();
       if (saved === undefined) delete process.env.TMPDIR;
       else process.env.TMPDIR = saved;
     }

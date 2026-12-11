@@ -25,42 +25,16 @@ const cssMatch = guide.match(/```css\n([\s\S]*?)```/);
 assert.ok(cssMatch, "references/render.md has no css block");
 const theme = cssMatch[1];
 
-const cache = path.join(
-  process.env.XDG_CACHE_HOME ?? path.join(os.homedir(), ".cache"),
-  "statechart",
-);
-
-const install = (name: string, checkPkg: string, ...packages: string[]) => {
-  const dir = path.join(cache, name);
-  const pkgJson = path.join(dir, "package.json");
-  if (fs.existsSync(pkgJson)) {
-    try {
-      const req = createRequire(pkgJson);
-      req.resolve(checkPkg);
-      return req;
-    } catch {}
-  }
-  execFileSync(
-    "npm",
-    ["install", "--prefix", dir, "--no-audit", "--no-fund", "--save-exact", ...packages],
-    { stdio: ["ignore", "pipe", "pipe"] },
-  );
-  return createRequire(pkgJson);
-};
+const localRequire = createRequire(path.join(here, "../package.json"));
 
 let render: RenderFn;
 let mermaid: MermaidApi;
 
 before(async () => {
-  const pele = install("test-lean-pele-1.9.0", "pele", "pele@1.9.0");
+  const pele = localRequire;
   ({ render } = await import(pathToFileURL(pele.resolve("pele")).href));
 
-  const parser = install(
-    "test-lean-mermaid-11.16.0",
-    "mermaid",
-    "mermaid@11.16.0",
-    "jsdom@26.1.0",
-  );
+  const parser = localRequire;
   const { window } = new (parser("jsdom").JSDOM)("");
   Object.assign(globalThis, { window, document: window.document, DOMParser: window.DOMParser });
   mermaid = (await import(pathToFileURL(parser.resolve("mermaid")).href)).default;

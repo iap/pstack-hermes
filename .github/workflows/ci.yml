@@ -207,6 +207,7 @@ jobs:
         run: bun run typecheck
 
       - name: Set up Node for statechart tests
+        if: runner.os == 'Linux'
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
@@ -216,7 +217,10 @@ jobs:
       # stay manual via skills/statechart/scripts `npm test` equivalent
       # (`node --test test/*.test.ts`); toolchain-gated cases skip here via
       # their TLA2TOOLS/LEAN_SYSROOT guards.
+      # Upstream harness assumes POSIX spawn/shebang semantics; native
+      # Windows runners are excluded until that is addressed upstream.
       - name: Statechart hermetic tests
+        if: runner.os == 'Linux'
         working-directory: skills/statechart/scripts
         run: |
           bun install --frozen-lockfile

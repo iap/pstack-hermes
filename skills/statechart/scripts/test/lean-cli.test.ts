@@ -184,17 +184,18 @@ for (const [sig, expectedCode] of [
 ] as const) {
   test(`lean CLI cleans up child group and writes nothing on ${sig} (exit ${expectedCode})`, async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "statechart-lean-sig-"));
+    const marker = path.join(tmp, "started.pid");
+    let child: ReturnType<typeof spawn> | undefined;
     try {
       const leanPath = path.join(tmp, "Slow.lean");
       fs.writeFileSync(leanPath, "theorem t : True := trivial\n");
-      const marker = path.join(tmp, "started.pid");
       const fakeExtractor = path.join(tmp, "slow-extract.mjs");
       fs.writeFileSync(
         fakeExtractor,
         `import fs from "node:fs";\nfs.writeFileSync(${JSON.stringify(marker)}, String(process.pid));\nsetInterval(() => {}, 1000);\n`,
       );
       const out = path.join(tmp, "out");
-      const child = spawn(process.execPath, [entryTs, leanPath, "t", "--out", out], {
+      child = spawn(process.execPath, [entryTs, leanPath, "t", "--out", out], {
         stdio: ["ignore", "pipe", "pipe"],
         env: { ...process.env, STATECHART_LEAN_EXTRACT_CMD: fakeExtractor, STATECHART_TEST_HOOKS: "1" },
       });
@@ -216,13 +217,23 @@ for (const [sig, expectedCode] of [
       assert.deepEqual(leftovers, []);
 
       let alive = true;
-      try {
-        process.kill(childPid, 0);
-      } catch {
-        alive = false;
+      for (let i = 0; i < 40 && alive; i++) {
+        try {
+          process.kill(childPid, 0);
+        } catch {
+          alive = false;
+          break;
+        }
+        await sleep(50);
       }
       assert.equal(alive, false, "extractor process survived signal cleanup");
     } finally {
+      try {
+        if (fs.existsSync(marker)) process.kill(Number(read(marker).trim()), "SIGKILL");
+      } catch {}
+      try {
+        child?.kill("SIGKILL");
+      } catch {}
       fs.rmSync(tmp, { recursive: true, force: true });
     }
   });
@@ -295,6 +306,9 @@ test("extractFacts AbortSignal kills spawned child process", async () => {
     else process.env.STATECHART_LEAN_REPLAY = prevReplay;
     if (prevHooks === undefined) delete process.env.STATECHART_TEST_HOOKS;
     else process.env.STATECHART_TEST_HOOKS = prevHooks;
+    try {
+      if (fs.existsSync(marker)) process.kill(Number(read(marker).trim()), "SIGKILL");
+    } catch {}
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
@@ -354,7 +368,10 @@ test("lean CLI supports --tactics and --view and exits 2 when a view tries to hi
         "--out",
         badOut,
       ],
-      env: { STATECHART_LEAN_REPLAY: path.join(corpus, "WithSorry") },
+      env: {
+        STATECHART_LEAN_REPLAY: path.join(corpus, "WithSorry"),
+        STATECHART_TEST_HOOKS: "1",
+      },
     });
     assert.equal(rBad.status, 2);
     assert.match(rBad.stderr, /tried to hide .*bad_helper.*unproven gap \(sorry\)/);

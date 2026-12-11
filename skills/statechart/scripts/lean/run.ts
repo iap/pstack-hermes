@@ -369,6 +369,7 @@ export async function extractFactsBatch(input: {
 }): Promise<Facts[]> {
   if (input.theorems.length === 0) return [];
   const absFile = path.resolve(input.file);
+  if (!fs.existsSync(absFile)) throw new Error(`Cannot find Lean file ${input.file}.`);
 
   const pkg = findPackageRoot(absFile);
   const pinnedVersion = pkg.toolchainFile
