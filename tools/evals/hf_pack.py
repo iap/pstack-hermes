@@ -22,7 +22,9 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
+import shutil
 import sys
 import urllib.error
 import urllib.parse
@@ -282,29 +284,32 @@ def build_pack(pack: str, dataset: str, revision: str, license_name: str,
     cases_dir = pack_dir / "cases"
     if pack_dir.is_symlink() or cases_dir.is_symlink():
         raise ValueError(f"pack destination {pack_dir} or its cases/ is a symlink; refusing")
-    cases_dir.mkdir(parents=True, exist_ok=True)
-    for existing in cases_dir.glob("*.json"):
+    for existing in cases_dir.glob("*.json") if cases_dir.is_dir() else []:
         if existing.is_symlink() or _safe_relpath(pack_dir, f"cases/{existing.name}") is None:
             raise ValueError(f"existing case file {existing} escapes the pack; refusing")
     # Preserve non-case files a maintainer placed in the pack (e.g. fixtures/
     # sidecars) in the new inventory instead of orphaning them unlisted.
-    preserved = [
-        p for p in pack_dir.rglob("*")
-        if p.is_file()
-        and p.relative_to(pack_dir).as_posix() != MANIFEST_NAME
-        and not p.relative_to(pack_dir).as_posix().startswith("cases/")
-    ]
-    wanted = {rel for rel, _data in staged_cases}
-    for existing in cases_dir.glob("*.json"):
-        if f"cases/{existing.name}" not in wanted:
-            existing.unlink()
+    # Policy: symlinked sidecars are refused (never read through), and any
+    # path resolving outside the pack refuses — both before any write.
+    preserved: list[tuple[str, bytes]] = []
+    if pack_dir.is_dir():
+        for path in sorted(pack_dir.rglob("*")):
+            rel = path.relative_to(pack_dir).as_posix()
+            if rel == MANIFEST_NAME or rel.startswith("cases/"):
+                continue
+            if path.is_symlink():
+                raise ValueError(f"sidecar {path} is a symlink; refusing to read through it")
+            if not path.is_file():
+                continue
+            if _safe_relpath(pack_dir, rel) is None:
+                raise ValueError(f"sidecar {path} escapes the pack; refusing")
+            data = path.read_bytes()
+            preserved.append((rel, data))
     files: list[dict] = []
     for rel, data in staged_cases:
-        (pack_dir / rel).write_bytes(data)
         files.append({"path": rel, "sha256": _sha256(data)})
-    for path in preserved:
-        rel = path.relative_to(pack_dir).as_posix()
-        files.append({"path": rel, "sha256": _sha256(path.read_bytes())})
+    for rel, data in preserved:
+        files.append({"path": rel, "sha256": _sha256(data)})
     manifest = {
         "pack": pack,
         "dataset": dataset,
@@ -319,20 +324,46 @@ def build_pack(pack: str, dataset: str, revision: str, license_name: str,
     problems = validate_manifest(manifest, pack_dir)
     if problems:
         raise ValueError(f"built manifest invalid: {problems}")
-    # Write the manifest last via temp+replace: a failure mid-write must not
-    # leave the previous manifest pointing at half-replaced cases. (Cases
-    # were staged in memory and validated above; the manifest is what
-    # verify hashes against, so it lands atomically.)
-    manifest_tmp = pack_dir / (MANIFEST_NAME + ".tmp")
-    manifest_tmp.write_bytes(_json_bytes(manifest))
+    # Publish atomically: build the complete replacement in a private
+    # staging dir on the same filesystem, verify it there, then swap.
+    # A failure at any point before the swap leaves the previous pack
+    # byte-for-byte intact; the swap itself rolls back on error.
+    import tempfile
+
+    packs_dir.mkdir(parents=True, exist_ok=True)
+    staging_root = Path(tempfile.mkdtemp(prefix=f".{pack}-staging-", dir=packs_dir))
+    staging = staging_root / pack
+    staging.mkdir(parents=True)
+    backup: Path | None = None
     try:
-        manifest_tmp.replace(pack_dir / MANIFEST_NAME)
-    except OSError:
-        manifest_tmp.unlink(missing_ok=True)
-        raise
-    post = verify_pack(pack_dir)
-    if post:
-        raise ValueError(f"built pack does not verify: {post}")
+        staged_cases_dir = staging / "cases"
+        staged_cases_dir.mkdir(parents=True)
+        for rel, data in staged_cases:
+            (staging / rel).parent.mkdir(parents=True, exist_ok=True)
+            (staging / rel).write_bytes(data)
+        for rel, data in preserved:
+            dest = staging / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(data)
+        (staging / MANIFEST_NAME).write_bytes(_json_bytes(manifest))
+        post = verify_pack(staging)
+        if post:
+            raise ValueError(f"built pack does not verify: {post}")
+        if pack_dir.exists():
+            backup = packs_dir / f".{pack}-backup-{os.getpid()}"
+            pack_dir.replace(backup)
+        try:
+            staging.replace(pack_dir)
+        except OSError:
+            if backup is not None and backup.exists():
+                backup.replace(pack_dir)
+            raise
+        staging = None
+        if backup is not None:
+            shutil.rmtree(backup, ignore_errors=True)
+    finally:
+        if staging_root.exists():
+            shutil.rmtree(staging_root, ignore_errors=True)
     return pack_dir
 
 

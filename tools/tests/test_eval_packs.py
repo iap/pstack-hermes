@@ -362,6 +362,42 @@ def test_fetch_rows_requires_config_and_split():
         hf_pack.default_fetch_rows("owner/data", REV, "", "", [0], opener=opener)
 
 
+def test_build_refuses_symlinked_sidecar(tmp_path):
+    pack_dir = _build(tmp_path)
+    outside = tmp_path / "outside.txt"
+    outside.write_text("secret", encoding="utf-8")
+    try:
+        (pack_dir / "fixtures-link.txt").symlink_to(outside)
+    except OSError:
+        pytest.skip("symlink creation not permitted on this host")
+
+    with pytest.raises(ValueError, match="symlink"):
+        _build(tmp_path, rows=(3,))
+
+    assert outside.read_text(encoding="utf-8") == "secret"
+    # Old cases untouched (the refusal happens before any write).
+    assert (pack_dir / "cases" / "hf-demo-1.json").is_file()
+
+
+def test_failed_rebuild_preserves_previous_pack(tmp_path, monkeypatch):
+    pack_dir = _build(tmp_path)
+    before = {p.relative_to(pack_dir).as_posix(): p.read_bytes()
+              for p in pack_dir.rglob("*") if p.is_file()}
+
+    def boom(*args, **kwargs):
+        raise OSError("simulated write failure")
+
+    monkeypatch.setattr(hf_pack.Path, "write_bytes", boom)
+    with pytest.raises(OSError):
+        _build(tmp_path, rows=(9, 10))
+
+    monkeypatch.undo()
+    after = {p.relative_to(pack_dir).as_posix(): p.read_bytes()
+             for p in pack_dir.rglob("*") if p.is_file()}
+    assert after == before
+    assert hf_pack.verify_pack(pack_dir) == []
+
+
 def test_run_main_rejects_duplicate_case_ids(tmp_path, monkeypatch):
     # Duplicate rejection is pack-scoped; exercise it via --pack with a
     # verified pack whose cases dir gains a duplicate-id file (manifest
