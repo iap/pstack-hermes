@@ -367,10 +367,11 @@ const fromSvg = (s: string) =>
   s
     .replace(/<\/tspan>\s*<tspan[^>]*>/g, " ")
     .replace(/<[^>]*>/g, "")
-    .replace(/&#x([0-9a-f]+);/gi, (_, h) => fromRef(parseInt(h, 16)))
-    .replace(/&#(\d+);/g, (_, d) => fromRef(Number(d)))
-    .replace(/&(quot|lt|gt|apos|nbsp);/g, (_, n) => NAMED[n])
-    .replace(/&amp;/g, "&");
+    .replace(
+      /&#x([0-9a-f]+);|&#(\d+);|&(quot|lt|gt|apos|nbsp|amp);/gi,
+      (_, h, d, n) =>
+        h ? fromRef(parseInt(h, 16)) : d ? fromRef(Number(d)) : n === "amp" ? "&" : NAMED[n],
+    );
 
 type Node = { text: string; parent: string | null; group: boolean };
 

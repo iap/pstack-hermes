@@ -221,15 +221,14 @@ function caseOf(m: Model): Case {
 }
 
 function viewOf(v: NonNullable<Model["view"]>, vars: string[], actions: string[]) {
-  const json = JSON.stringify;
   const state = {
     string: `pick(VARS.map((n) => v[n]), 0)`,
     parents: `[pick(v[VARS[0]], 1), pick(VARS.map((n) => v[n]), 2)]`,
-    regions: `Object.fromEntries(${json(v.regions)}.map((r, k) => [r, pick(v[VARS[k % VARS.length]], k)]))`,
+    regions: `Object.fromEntries(${JSON.stringify(v.regions)}.map((r, k) => [r, pick(v[VARS[k % VARS.length]], k)]))`,
   }[v.form];
   const lines = [
-    `const VARS = ${json(vars)};`,
-    `const LABELS = ${json(v.labels)};`,
+    `const VARS = ${JSON.stringify(vars)};`,
+    `const LABELS = ${JSON.stringify(v.labels)};`,
     "const pick = (value, salt, from = LABELS) => {",
     "  let h = salt;",
     '  for (const c of JSON.stringify(value) ?? "") h = (h * 31 + c.codePointAt(0)) >>> 0;',
@@ -241,16 +240,16 @@ function viewOf(v: NonNullable<Model["view"]>, vars: string[], actions: string[]
   if (steps) {
     const labels = actions.map((a, k) => [a, k < steps.length ? steps[k] : a]);
     lines.push(
-      `const STEPS = new Map(${json(labels)});`,
+      `const STEPS = new Map(${JSON.stringify(labels)});`,
       "export const step = (action) => STEPS.get(action);",
     );
   }
-  if (v.title) lines.push(`export const title = ${json(v.title)};`);
+  if (v.title) lines.push(`export const title = ${JSON.stringify(v.title)};`);
   if (v.groups) {
     const colors = v.groups.map((g, k) => [g, COLORS[k]]);
     lines.push(
-      `export const colors = Object.fromEntries(${json(colors)});`,
-      `export const group = (v) => pick(v[VARS[0]], 3, ${json(v.groups)});`,
+      `export const colors = Object.fromEntries(${JSON.stringify(colors)});`,
+      `export const group = (v) => pick(v[VARS[0]], 3, ${JSON.stringify(v.groups)});`,
     );
   }
   return `${lines.join("\n")}\n`;
