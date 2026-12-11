@@ -17,6 +17,9 @@ All notable changes to the pstack-hermes port tooling will be documented in this
   lints, or tests, then prune survivors by blinded ablation. Scoped as the
   meta-audit workflow only - style stays with `unslop`, doc structure with
   `technical-writing`, code comments with `no-comments`.
+- Ported `in-your-own-words` from `cursor/plugins@a19705b`
+  (`pstack/skills/in-your-own-words/SKILL.md`), adapted to Hermes: restates
+  the user's goals and problem in your own words, without starting the work.
 - Ported `statechart` from `cursor/plugins@a19705b`
   (`pstack/skills/statechart/SKILL.md` plus runtime scripts), adapted to
   Hermes. It checks a TLA+ model with TLC or a Lean 4 proof and draws it as
