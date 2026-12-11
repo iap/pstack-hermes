@@ -405,6 +405,16 @@ def test_latest_qodo_commit_helper():
     assert gate._latest_qodo_commit(comments) == "b" * 40
 
 
+def test_reviewed_head_prefers_review_updated_line():
+    a, b = "a" * 40, "b" * 40
+    body = (
+        "<h3>Code Review by Qodo</h3>\n"
+        f'Review updated until commit <a href="https://github.com/o/r/commit/{a}">{a[:7]}</a>\n'
+        f"Resolving commit: https://github.com/o/r/commit/{b}\n"
+    )
+    assert gate._reviewed_head_of(body) == a
+
+
 def test_qodo_coverage_requires_review_marker():
     head = "a" * 40
     ack = {

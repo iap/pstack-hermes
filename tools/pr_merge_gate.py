@@ -62,6 +62,10 @@ QODO_COMMIT_RE = re.compile(r"github\.com/[^/\s]+/[^/\s]+/commit/([0-9a-f]{40})"
 # Only Qodo's review comment certifies coverage. Acknowledgment, billing, and
 # quoted replies can carry commit links too, and they are not a review.
 QODO_REVIEW_MARKER_RE = re.compile(r"code review by qodo", re.IGNORECASE)
+# Qodo states the reviewed head in a header line; finding "resolving commit"
+# links can appear later in the same edited comment and are not the head.
+QODO_UPDATED_UNTIL_RE = re.compile(r"review updated until commit", re.IGNORECASE)
+COMMIT_SHA_RE = re.compile(r"[0-9a-f]{40}")
 # A CodeRabbit success whose summary says skipped, no files, or rate-limited is
 # a no-op, not a verdict (docs/agent/bot-reviews.md "SHA check").
 CODERABBIT_NOOP_RE = re.compile(
@@ -134,6 +138,16 @@ def _reviewed_head_of(body: str, repo: str | None = None) -> str | None:
     """
     if not QODO_REVIEW_MARKER_RE.search(body or ""):
         return None
+    # Prefer the explicit reviewed-head line: an edited Qodo comment keeps
+    # resolving-commit links from earlier rounds after it.
+    until: str | None = None
+    for line in (body or "").splitlines():
+        if QODO_UPDATED_UNTIL_RE.search(line):
+            sha = COMMIT_SHA_RE.search(line)
+            if sha:
+                until = sha.group(0)
+    if until:
+        return until
     matches = _qodo_commit_re(repo).findall(body or "")
     return matches[-1] if matches else None
 
