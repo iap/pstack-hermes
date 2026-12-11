@@ -268,6 +268,76 @@ def test_batch_body_skip_gates_leaves_boxes_unchecked():
     assert "- [x] `uv run --frozen ruff check tools`" not in body
 
 
+def _prepare_create_sequence(create_result):
+    ndjson = "\n".join(json.dumps(row) for row in RAW)
+    base = "1" * 40
+    tip = "2" * 40
+    gate_stubs = [(f"{' '.join(cmd)}", _proc(0, "ok", "")) for _name, cmd, _cwd in dependabot_batch.GATE_COMMANDS]
+    return FakeRunner(
+        [
+            ("gh api --paginate", _proc(0, ndjson, "")),
+            ("git status --porcelain", _proc(0, "", "")),
+            ("git fetch origin --prune", _proc(0, "", "")),
+            ("git fetch --no-prune --no-prune-tags origin dependabot/", _proc(0, "", "")),
+            ("git rev-parse --verify --quiet refs/heads/", _proc(1, "", "")),
+            ("git rev-parse --verify --quiet refs/remotes/origin/", _proc(1, "", "")),
+            ("git switch -c ", _proc(0, "", "")),
+            (
+                "git rev-parse HEAD",
+                [
+                    _proc(0, base + "\n"),
+                    _proc(0, base + "\n"),
+                    _proc(0, tip + "\n"),
+                    _proc(0, tip + "\n"),
+                    _proc(0, tip + "\n"),
+                    _proc(0, tip + "\n"),
+                    _proc(0, tip + "\n"),
+                ],
+            ),
+            ("git rev-parse FETCH_HEAD", [_proc(0, OID_267 + "\n"), _proc(0, OID_269 + "\n")]),
+            ("git merge --squash ", _proc(0, "", "")),
+            ("git diff --cached --quiet", _proc(1, "", "")),
+            ("git commit -m temp: batch", _proc(0, "", "")),
+            ("git update-ref ", _proc(0, "", "")),
+            ("git reset --soft ", _proc(0, "", "")),
+            ("git commit -m chore(deps): weekly dependabot batch", _proc(0, "", "")),
+            ("git rev-parse HEAD", _proc(0, tip + "\n")),
+            *gate_stubs,
+            ("git rev-parse --git-path", _proc(0, ".git\n", "")),
+            ("git push --no-follow-tags", _proc(0, "", "")),
+            ("git branch --set-upstream-to", _proc(0, "", "")),
+            ("gh pr create", create_result),
+        ]
+    ), base, tip
+
+
+def test_prepare_create_pr_verifies_head_matches_gated_tip(capsys, tmp_path):
+    runner, _base, tip = _prepare_create_sequence(
+        _proc(0, f"https://github.com/{REPO}/pull/400\n", "")
+    )
+    runner.mapping.append(
+        ("gh pr view 400 --repo", _proc(0, json.dumps({"headRefOid": "9" * 40}), ""))
+    )
+    args = SimpleNamespace(
+        repo=REPO, root=tmp_path, date="2026-12-08", base="master",
+        branch="", push=True, create_pr=True, skip_gates=False,
+    )
+    assert dependabot_batch.cmd_prepare(args, runner) == 1
+    assert "!= gated" in capsys.readouterr().err
+
+
+def test_prepare_create_pr_failure_prints_manual_command(capsys, tmp_path):
+    runner, _base, _tip = _prepare_create_sequence(_proc(1, "", "boom"))
+    args = SimpleNamespace(
+        repo=REPO, root=tmp_path, date="2026-12-08", base="master",
+        branch="", push=True, create_pr=True, skip_gates=False,
+    )
+    assert dependabot_batch.cmd_prepare(args, runner) == 2
+    err = capsys.readouterr().err
+    assert "push succeeded" in err
+    assert "gh pr create" in err
+
+
 def test_prepare_refuses_create_pr_with_skipped_gates():
     runner = FakeRunner([])
     args = SimpleNamespace(

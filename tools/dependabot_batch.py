@@ -691,21 +691,36 @@ def cmd_prepare(args, runner=run) -> int:
             return 2
 
     if args.create_pr:
+        create_cmd = [
+            "gh", "pr", "create", "--repo", args.repo, "--base", args.base,
+            "--head", branch, "--title", batch_title(prs),
+            "--body-file", str(body_file),
+        ]
         try:
-            _expect(
-                runner(
-                    [
-                        "gh", "pr", "create", "--repo", args.repo, "--base", args.base,
-                        "--head", branch, "--title", batch_title(prs),
-                        "--body-file", str(body_file),
-                    ],
-                    root,
-                ),
-                "gh pr create",
-            )
+            created = runner(create_cmd, root)
+            _expect(created, "gh pr create")
         except RuntimeError as exc:
             print(f"dependabot-batch: {exc}", file=sys.stderr)
+            print(
+                "dependabot-batch: push succeeded; finish PR creation manually:\n"
+                f"  {' '.join(shlex.quote(part) for part in create_cmd)}\n"
+                f"  body: {body_file}",
+                file=sys.stderr,
+            )
             return 2
+        # gh prints the PR URL on success; verify its head is the gated tip
+        # (a concurrent push between our push and create would otherwise
+        # present ungated code with gated evidence).
+        url = (created.stdout or "").strip().splitlines()[-1] if created.stdout.strip() else ""
+        number = url.rstrip("/").rsplit("/", 1)[-1]
+        live = _head_oid(int(number), args.repo, root, runner) if number.isdigit() else ""
+        if live != gated_tip:
+            print(
+                f"dependabot-batch: created PR #{number} head {live[:7] or '?'} != gated "
+                f"{gated_tip[:7]}; do not treat its body attestations as gated evidence",
+                file=sys.stderr,
+            )
+            return 1
         print("dependabot-batch: batch PR created")
         return 0
 
