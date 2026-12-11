@@ -215,6 +215,13 @@ def test_skipped_retry_does_not_hide_pending_run():
     assert any("check not finished: CodeRabbit" in p for p in problems)
 
 
+def test_ambiguous_success_does_not_hide_pending_run():
+    pending = run("CodeRabbit", "", status="in_progress") | {"id": 1}
+    ambiguous = run("CodeRabbit", "success") | {"id": 2, "_pr_ambiguous": True}
+    problems = gate.evaluate([pending, ambiguous], BODY_CLEAN)
+    assert any("check not finished: CodeRabbit" in p for p in problems)
+
+
 def test_noop_regex_ignores_skipped_file_mentions():
     assert gate._coderabbit_noop({"output": {"title": "Review skipped"}})
     assert gate._coderabbit_noop({"output": {"summary": "Result: Skipped - rate limit"}})

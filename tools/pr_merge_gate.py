@@ -233,7 +233,7 @@ def _coderabbit_problems(check_runs: list[dict]) -> list[str]:
         if unfinished is not None and unfinished is not ordered[-1]:
             # A later non-conclusive run must not hide a still-unfinished one.
             conclusive = last(
-                lambda e: _conclusion(e) == "SUCCESS"
+                lambda e: _coderabbit_success(e)
                 or _conclusion(e) in FAILING
                 or _conclusion(e) in STALE
             )
