@@ -69,8 +69,9 @@ def test_generated_node_modules_are_skipped(tmp_path):
 
 
 def test_banned_file_via_symlinked_dir_to_outside_is_not_scanned(tmp_path):
-    # Staging boundary: a dir link escaping the package is not descended,
-    # so host content outside the package never affects the verdict.
+    # Staging boundary: a dir link escaping the package is not descended
+    # (host content never affects the needle scan), but the escaping link
+    # itself is flagged — ZIP/Git-install consumers copy differently.
     pkg = tmp_path / "pkg"
     skills = pkg / "skills"
     skills.mkdir(parents=True)
@@ -85,7 +86,10 @@ def test_banned_file_via_symlinked_dir_to_outside_is_not_scanned(tmp_path):
     if not (skills / "linkdir").is_dir():
         pytest.skip("symlinked dir does not traverse on this host/platform")
 
-    assert bans.find_violations(pkg) == []
+    violations = bans.find_violations(pkg)
+    assert violations != []
+    assert any("skills/linkdir" in v and "escapes package" in v for v in violations)
+    assert not any("evil.sh" in v for v in violations)
 
 
 def test_banned_file_via_internal_symlink_alias_is_reported_at_real_path(tmp_path):
@@ -158,7 +162,10 @@ def test_banned_file_via_junction_to_outside_is_not_scanned(tmp_path):
     if created.returncode != 0:
         pytest.skip(f"junction creation unavailable: {created.stderr.strip()}")
 
-    assert bans.find_violations(pkg) == []
+    violations = bans.find_violations(pkg)
+    assert violations != []
+    assert any("skills/linkdir" in v and "escapes package" in v for v in violations)
+    assert not any("evil.sh" in v for v in violations)
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="junctions are Windows-only")

@@ -549,7 +549,7 @@ def _scanned_directory_identity(path: Path) -> tuple[int, int, str]:
     return (st.st_dev, 0, os.path.realpath(path))
 
 
-def _iter_package_files(pkg: Path) -> list[Path]:
+def _iter_package_files(pkg: Path) -> tuple[list[Path], list[str]]:
     """Every file reachable under pkg's package entries, by link path.
 
     `Path.rglob` does not descend into symlinked directories, so banned
@@ -667,27 +667,35 @@ def _iter_package_files(pkg: Path) -> list[Path]:
     except (OSError, RuntimeError):
         pkg_resolved = Path(os.path.realpath(pkg))
     links: list[tuple[Path, tuple[str, ...]]] = []
+    escaping: list[str] = []
     walk(pkg, (), links)
     while links:
         next_links: list[tuple[Path, tuple[str, ...]]] = []
         for link, link_rel in sorted(links, key=lambda item: item[0]):
             # Staging boundary: never descend a link whose resolved
             # target escapes the package; internal aliases are descended.
+            # Escaping links are recorded for find_violations: other
+            # consumers (release ZIP, Git-installed trees) copy the tree
+            # differently than staging, so an escaping link must not pass
+            # silently.
             try:
                 resolved = link.resolve()
             except (OSError, RuntimeError):
+                escaping.append("/".join(link_rel))
                 continue
             if resolved != pkg_resolved and not resolved.is_relative_to(pkg_resolved):
+                escaping.append("/".join(link_rel))
                 continue
             if claim(link, link_rel, is_link=True):
                 walk(link, link_rel, next_links)
         links = next_links
-    return sorted(files)
+    return sorted(files), sorted(set(escaping))
 
 
 def iter_text_files(pkg: Path) -> Iterator[tuple[str, str]]:
     """Yield (posix-rel-path, text) for every UTF-8-decodable file in pkg."""
-    for p in _iter_package_files(pkg):
+    files, _escaping = _iter_package_files(pkg)
+    for p in files:
         rel = p.relative_to(pkg)
         if not is_package_path(rel):
             continue
@@ -728,6 +736,13 @@ def find_vocab_violations(pkg: Path) -> list[str]:
 def find_violations(pkg: Path) -> list[str]:
     """Return one human-readable line per banned construct found in pkg."""
     bad: list[str] = []
+    _files, escaping_links = _iter_package_files(pkg)
+    for rel in escaping_links:
+        bad.append(
+            f"{rel}: directory link escapes package "
+            "(staging rejects escaping links; ZIP/Git-install consumers copy differently) "
+            "[security, package-wide]"
+        )
     for rel, text in iter_text_files(pkg):
         for needle, why in SECURITY_BANS:
             if needle in text:
