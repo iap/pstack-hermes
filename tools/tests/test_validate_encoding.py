@@ -247,7 +247,7 @@ def test_path_length_gate_passes_short_paths_and_ignores_generated_deps(tmp_path
     validate.check_path_lengths(tmp_path, rep)
 
     assert not rep.failed
-    assert any("longest package path" in m for m in rep.passed)
+    assert any("longest path" in m for m in rep.passed)
 
 
 def test_path_length_gate_tracked_branch_and_boundary():
@@ -267,3 +267,33 @@ def test_path_length_gate_tracked_branch_and_boundary():
     validate.check_path_lengths(Path("."), rep, tracked={over})
     assert rep.failed
     assert any(over in m for m in rep.failed)
+
+
+def test_path_length_gate_counts_utf16_units_not_code_points():
+    # 59 supplementary-plane chars: 72 code points but 131 UTF-16 units.
+    rel = "assets/" + ("\U0001f600" * 59) + ".txt"
+    assert len(rel) <= validate.MAX_PACKAGE_PATH
+    rep = validate.Report()
+    validate.check_path_lengths(Path("."), rep, tracked={rel})
+    assert rep.failed
+    assert any("assets/" in m for m in rep.failed)
+
+
+def test_path_length_gate_flags_untracked_zip_root_file(tmp_path):
+    deep = tmp_path / "assets" / ("c" * 95)
+    deep.mkdir(parents=True)
+    (deep / "f.txt").write_text("x\n")
+
+    rep = validate.Report()
+    validate.check_path_lengths(tmp_path, rep, tracked=set())
+
+    assert rep.failed
+    assert any("assets/" in m for m in rep.failed)
+
+
+def test_path_length_gate_covers_tracked_docs_paths():
+    rel = "docs/" + ("d" * 90) + ".md"
+    rep = validate.Report()
+    validate.check_path_lengths(Path("."), rep, tracked={rel})
+    assert rep.failed
+    assert any(rel in m for m in rep.failed)

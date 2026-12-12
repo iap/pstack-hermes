@@ -40,7 +40,6 @@ DEFAULT_PACKAGE = REPO_ROOT
 
 sys.path.insert(0, str(SCRIPT_DIR))
 from bans import (  # noqa: E402
-    STAGE_IGNORE_NAMES,
     find_violations,
     is_generated_dependency_path,
     is_package_path,
@@ -122,13 +121,20 @@ REQUIRED_TEXT_PATHS = {
     "skills/poteto-mode/scripts/watch-pr/watch-pr",
     "skills/statechart/scripts/statechart",
 }
-# Windows MAX_PATH guard: Hermes admission sync prefixes staged paths with
+# Windows MAX_PATH guard. Hermes admission sync prefixes staged paths with
 # installs/<hash>/environments/<hash>/workspace/... (~170 chars before the
-# package-relative path), so deep package paths can exceed 260 chars and
+# package-relative path); at that prefix a relative path over ~88 UTF-16
+# units breaches the 260-char legacy limit (incl. separator + NUL) and
 # `plugins enable` fails with WinError 3 under deep HOMEs (observed live).
-# Ratchet: current longest tracked package path is 83 chars; new paths may
-# not grow past this without deliberately raising the budget here.
-MAX_PACKAGE_PATH = 90
+# Budget: 260 - 170 (prefix) - 1 (separator) - 1 (NUL) = 88. Deeper homes
+# are outside this guarantee (short-home workaround in README). Current
+# longest tracked package path is 83 chars; raise only deliberately.
+MAX_PACKAGE_PATH = 88
+# Release ZIP roots (.github/workflows/release.yml packages these
+# recursively from disk): on-disk entries here are gated even when untracked.
+ZIP_PACKAGE_ROOTS = frozenset({
+    "skills", "config", "assets", "plugin.json", "README.md", "LICENSE", "NOTICE.md",
+})
 
 # Repo-owned text surfaces that are not installed package content. The package
 # predicate excludes them, which left the AGENTS.md encoding contract unenforced
@@ -447,37 +453,46 @@ def check_encoding(pkg: Path, rep: Report, tracked: set[str] | None = None) -> N
         rep.ok(f"all {checked} text files are valid UTF-8")
 
 
-def check_path_lengths(pkg: Path, rep: Report, tracked: set[str] | None = None) -> None:
-    """Shipped package paths must stay under MAX_PACKAGE_PATH (see constant).
+def _utf16_len(text: str) -> int:
+    """Length in UTF-16 code units — what Windows APIs measure."""
+    return len(text.encode("utf-16-le", "surrogatepass")) // 2
 
-    Package paths only: handwritten repo surfaces (tools/, docs/) are never
-    staged into a plugin install, so they cannot hit the admission-sync
-    limit. Scratch/cache dirs are skipped exactly as staging skips them.
+
+def check_path_lengths(pkg: Path, rep: Report, tracked: set[str] | None = None) -> None:
+    """Path lengths (UTF-16 units) must stay under MAX_PACKAGE_PATH.
+
+    Two inventories, matching the two consumers that copy paths onto
+    Windows filesystems: every tracked path (Git-installed plugin trees
+    copy the checkout) and every on-disk entry under the release-ZIP roots
+    (the ZIP archives recursively, untracked files included). Generated
+    dependency installs are excluded from both. Directory ancestors need
+    no separate check: each is shorter than the files beneath it.
     """
+    candidates: set[str] = set()
     if tracked is not None:
-        rels = [Path(p) for p in sorted(tracked)]
-    else:
-        rels = [p.relative_to(pkg) for p in sorted(pkg.rglob("*")) if p.is_file()]
-    ignored = {name.lower() for name in STAGE_IGNORE_NAMES}
+        candidates.update(tracked)
+    for path in pkg.rglob("*"):
+        if not path.is_file():
+            continue
+        rel = path.relative_to(pkg)
+        if rel.parts and rel.parts[0] in ZIP_PACKAGE_ROOTS:
+            candidates.add(rel.as_posix())
     overlong: list[str] = []
     longest = 0
-    for rel in rels:
-        if any(part.lower() in ignored for part in rel.parts):
-            continue
-        if not is_package_path(rel):
-            continue
+    for rel_posix in sorted(candidates):
+        rel = Path(rel_posix)
         if is_generated_dependency_path(rel):
             continue
-        size = len(rel.as_posix())
+        size = _utf16_len(rel_posix)
         longest = max(longest, size)
         if size > MAX_PACKAGE_PATH:
-            overlong.append(rel.as_posix())
+            overlong.append(rel_posix)
     if overlong:
         rep.fail(
-            f"package paths over {MAX_PACKAGE_PATH} chars (Windows MAX_PATH): {overlong}"
+            f"paths over {MAX_PACKAGE_PATH} UTF-16 units (Windows MAX_PATH): {overlong}"
         )
     else:
-        rep.ok(f"longest package path {longest} chars (limit {MAX_PACKAGE_PATH})")
+        rep.ok(f"longest path {longest} UTF-16 units (limit {MAX_PACKAGE_PATH})")
 
 
 def check_layout(pkg: Path, rep: Report) -> None:
