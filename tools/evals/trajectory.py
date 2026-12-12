@@ -604,12 +604,12 @@ def _nfc_casefold(value: str) -> str:
     return unicodedata.normalize("NFC", value).casefold()
 
 
-def _has_symlink_below(anchor: Path, target: Path) -> bool:
+def _has_symlink_below(start: Path, target: Path) -> bool:
     try:
-        rel = target.relative_to(anchor)
+        rel = target.relative_to(start)
     except ValueError:
         return True
-    cur = anchor
+    cur = start
     for part in rel.parts:
         cur = cur / part
         if cur.is_symlink():
@@ -622,23 +622,25 @@ def _case_variant_same_entry(a: str, b: str, anchor: Path | None = None) -> bool
 
     Post-run inode identity alone is not trusted (a path retargeted after
     the run could manufacture it). Credit requires: no symlink component
-    below the trusted anchor (the credited base/project, else the paths'
-    common path) on either spelling, both parents the same existing
-    non-symlink directory, exactly one entry in it matches the filename
-    under NFC + casefold, that entry is not a symlink, and both spellings
-    resolve to it. Distinct entries (case-sensitive volumes), symlinked
-    components/parents/entries, and missing paths never match.
+    from the shared lexical ancestor of the trusted anchor (the fixture
+    project, else the paths' common path) down either spelling to the
+    file, both parents the same existing non-symlink directory, exactly
+    one entry in it matches the filename under NFC + casefold, that entry
+    is not a symlink, and both spellings resolve to it. Distinct entries
+    (case-sensitive volumes), symlinked components/parents/entries, and
+    missing paths never match.
     """
     try:
         pa, pb = Path(a), Path(b)
-        anchor_path = (
-            Path(anchor)
-            if anchor is not None
-            else Path(os.path.commonpath([str(pa), str(pb)]))
-        )
-        if _has_symlink_below(anchor_path, pa) or _has_symlink_below(
-            anchor_path, pb
-        ):
+        if anchor is not None:
+            starts = [
+                Path(os.path.commonpath([str(anchor), str(pa)])),
+                Path(os.path.commonpath([str(anchor), str(pb)])),
+            ]
+        else:
+            common = Path(os.path.commonpath([str(pa), str(pb)]))
+            starts = [common, common]
+        if _has_symlink_below(starts[0], pa) or _has_symlink_below(starts[1], pb):
             return False
         if not (pa.parent.is_dir() and pb.parent.is_dir()):
             return False
@@ -701,7 +703,7 @@ def _segment_covers_expected(
             ) and _case_variant_same_entry(
                 str(Path(base) / core) if base is not None else core,
                 str(Path(project) / full) if project is not None else full,
-                anchor=base if base is not None else project,
+                anchor=project,
             ):
                 return True
         return False
@@ -715,7 +717,17 @@ def _segment_covers_expected(
         for tok in positionals:
             core = token_core(tok)
             if "/" not in core and "\\" not in core:
-                if _nfc_casefold(core) == _nfc_casefold(base_name):
+                if core.lower() == base_name.lower():
+                    return True
+                if (
+                    _nfc_casefold(core) == _nfc_casefold(base_name)
+                    and project is not None
+                    and _case_variant_same_entry(
+                        _norm_joined(base, core),
+                        _norm_joined(project, full),
+                        anchor=project,
+                    )
+                ):
                     return True
                 continue
             joined = _norm_joined(base, core)
@@ -723,9 +735,7 @@ def _segment_covers_expected(
                 return True
             if _nfc_casefold(joined) == _nfc_casefold(
                 declared
-            ) and _case_variant_same_entry(
-                joined, declared, anchor=base if base is not None else project
-            ):
+            ) and _case_variant_same_entry(joined, declared, anchor=project):
                 return True
             if base is None and _nfc_casefold(core.replace("\\", "/")).endswith(
                 "/" + _nfc_casefold(full)

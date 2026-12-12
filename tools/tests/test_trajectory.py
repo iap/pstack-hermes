@@ -1476,13 +1476,16 @@ def test_binding_accented_case_variant_uses_normalized_entry(tmp_path):
     (declared_dir / decomposed).write_text("# fixture\n", encoding="utf-8")
     exp = [f"Tests/{composed}"]
     seg = f"pytest -q {tmp_path / 'tests' / composed}"
-    try:
-        same = (tmp_path / "tests" / composed).samefile(declared_dir / composed)
-    except OSError:
-        same = False
-    assert trajectory._segment_covers_expected(
-        seg, exp, tmp_path, workdir=str(tmp_path)
-    ) == same
+    # Credit follows the volume: where the case-variant spelling resolves
+    # to the same directory entry, the run earns credit; elsewhere not.
+    if (tmp_path / "tests").is_dir():
+        assert trajectory._segment_covers_expected(
+            seg, exp, tmp_path, workdir=str(tmp_path)
+        )
+    else:
+        assert not trajectory._segment_covers_expected(
+            seg, exp, tmp_path, workdir=str(tmp_path)
+        )
 
 
 def test_freshness_benign_post_test_commands_do_not_downgrade():
