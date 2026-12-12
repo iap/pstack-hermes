@@ -45,47 +45,61 @@ contributor-facing short form and must stay consistent with this file.
    a wait.
    At most two re-review cycles per head SHA; a further re-review request on that
    head escalates to the maintainer. Triage whatever Qodo raises the same way
-   (same resolve-all gate) **before** any CodeRabbit review - a review, when the
-   CODEOWNER asks for one, follows the Qodo triage, never precedes it. Qodo's
-   head coverage is a machine-gate leg; CodeRabbit is approval-only below (step 2).
-2. **CodeRabbit** is approval-only (`.coderabbit.yaml` sets
-   `auto_review.enabled: false` and `auto_approvals.enabled: true`). Agents
-   never post review commands routinely; the only exception is an
-   owner-requested `@coderabbitai review`
-   ([below](#owner-requested-reviews-exception)). `@coderabbitai review`
-   (incremental only - never `full review`) runs solely when the CODEOWNER
-   explicitly asks for a review; drain Bot 1 on the current head first (or
-   ledger the bounded-wait timeout). When a review does run, its findings drain in the closure round
+   (same resolve-all gate) **before** any CodeRabbit review (step 2). Bot-1
+   states are exact: a busy placeholder, billing/trial notice, or a comment
+   without a certifying same-repo SHA for the current head is WAIT, never
+   clean; findings posted only in the summary comment count even with zero
+   review threads; a review recorded at any other commit is stale for this
+   head. Bot 1 is clean for step 2 only when a substantive current-head
+   review has no open findings (each fixed or answered with evidence and
+   re-read in full) or the bounded wait expired into the ledger waiver.
+   Qodo's head coverage is a machine-gate leg.
+2. **CodeRabbit** (Bot 2) gets exactly one review trigger per PR, and only
+   after Bot 1 is clean on the current head (step 1). `.coderabbit.yaml` keeps
+   `auto_review.enabled: false` and `auto_approvals.enabled: true`, so a push
+   never starts Bot 2 by itself; the trigger is the standing owner-authorized
+   rule in [Standing trigger](#standing-trigger-one-review-after-bot-1).
+   Probe `@coderabbitai rate limit` first (free, not a review trigger), then
+   post exactly one whole-comment command: `@coderabbitai review` normally,
+   or `@coderabbitai full review` on a release PR instead (definition there)
+   - never both, and never a second trigger after fixes or on new heads. A
+   rate-limited attempt consumes no review slot, so the one recovery retry
+   after its ETA is still the single trigger; a second skip on the same head
+   escalates. When the review runs, its findings drain in the closure round
    (step 4 of the Round loop) like Bot 1's. A clean review approves itself
    automatically once threads are resolved and pre-merge checks pass; an
-   approval never replaces the merge gate. Trigger rights are not
-   configurable in `.coderabbit.yaml` (no such V2 key exists; verified
-   against the schema) - do not add invented keys. Owner-requested reviews:
-   [below](#owner-requested-reviews-exception).
+   approval never replaces the merge gate. The machine gate cannot
+   distinguish full from incremental runs, so the ledger row must attest the
+   type and run id. Trigger rights are not configurable in
+   `.coderabbit.yaml` (no such V2 key exists; verified against the schema) -
+   do not add invented keys. Standing trigger:
+   [below](#standing-trigger-one-review-after-bot-1).
 
 ## Bot-authored PRs (dependabot)
 
-CodeRabbit reviews are owner-optional, so a bot-authored PR needs no
-CodeRabbit review seat to merge: Bot 1 (Qodo) + CI + the unresolved-threads
-check carry it, exactly like a human PR with no requested review. Do not
-spend review cycles on unseated bot authors; assign a seat only if the
-CODEOWNER wants a CodeRabbit review on bot PRs.
+Bot-authored PRs are exempt from the standing Bot-2 trigger (no seat
+reserved), so Bot 1 (Qodo) + CI + the unresolved-threads check carry it,
+exactly like a human PR before its trigger fires. Do not spend review cycles
+on unseated bot authors; assign a seat only if the CODEOWNER wants a
+CodeRabbit review on bot PRs.
 
 Observed on #210/#211 (Nov 2026), superseded by #235.
 
 ## Gate (merge requires ALL)
 
-- Every finding from either bot fixed or answered (with evidence). When an
-  owner-requested CodeRabbit review ran, its findings drain like Qodo's;
-  automatic approval is recorded separately and never substitutes for this.
+- Every finding from either bot fixed or answered (with evidence). The
+  single standing Bot-2 review's findings drain like Qodo's (its ledger row
+  attests incremental vs full and the run id; the gate cannot distinguish
+  them); automatic approval is recorded separately and never substitutes
+  for this.
 - Every review thread resolved.
 - CI green + local gates pass. No check pending or failed.
 
 Green CI alone is insufficient. A `skipping` CodeRabbit check is never a
-clean verdict: when no review was requested it does not block by itself, but a
-requested review that skipped follows the recovery path in ["No verdict"
-states](#no-verdict-states-coderabbit); `pending` and `failed` checks always
-block.
+clean verdict: before the standing trigger fires it is simply not yet
+triggered; after triggering, a skipped result follows the recovery path in
+["No verdict" states](#no-verdict-states-coderabbit); `pending` and `failed`
+checks always block.
 
 Stale changes-requested verdicts: the machine gate does not read review
 decisions, so a superseded `CHANGES_REQUESTED` from an earlier round does not
@@ -93,11 +107,11 @@ block `pr_merge_gate.py` — but GitHub branch rules and watch-pr still see it.
 When findings are fixed and threads resolved, ask the CODEOWNER to dismiss
 *that specific review* (an approval from someone else does not supersede
 another reviewer's blocking verdict) rather than re-requesting a routine
-review; record the dismissal in the ledger. Under approval-only, fixes are
-not re-reviewed unless the owner asks again.
+review; record the dismissal in the ledger. Bot 2's one trigger is spent,
+so fixes are not re-reviewed by Bot 2.
 
 One merge gate: ALL findings from both bots resolved - Bot 1 threads closed
-via their own triggers, Bot 2 threads (when an owner-requested review ran)
+via their own triggers, Bot 2 threads (from the single standing review)
 closed via theirs, Qodo coverage of the current head (reviewed, or ledgered
 timeout / fork override), CI green, local gates pass. A Qodo
 cross-repo-conflict dismissal is *answered* but stays open by Qodo's design;
@@ -160,19 +174,35 @@ re-send because a verdict is slow - that is noise, not pressure. Automatic
 approvals are enabled (`.coderabbit.yaml`): a clean review approves itself
 once threads are resolved and pre-merge checks pass.
 
-## Owner-requested reviews (exception)
+## Standing trigger: one review after Bot-1
 
-Reviews are owner-optional: agents never trigger them routinely. When the
-CODEOWNER asks for one:
+This section is the CODEOWNER's standing request: exactly one Bot-2 review
+trigger per PR, posted only after Bot 1 is clean (resolved or ledger-waived)
+on the current head. A **release PR** is defined mechanically by its diff:
+a `plugin.json` version bump plus a matching new `## [X.Y.Z]` section in
+`CHANGELOG.md`. On a release PR the single trigger is
+`@coderabbitai full review`; no incremental trigger is also posted. On every
+other PR the single trigger is `@coderabbitai review`. Bot-authored PRs keep
+the no-seat rule above unless the CODEOWNER assigns one.
 
-1. Batch fixes first; drain Bot 1 on the current head (or ledger the timeout).
-2. Probe `@coderabbitai rate limit` (free); wait out any ETA (one retry after).
-3. Post exactly `@coderabbitai review` - incremental only, never `full review`.
+1. Batch fixes first; drain Bot 1 on the current head (or ledger the
+   timeout). Never trigger Bot 2 while Bot 1 is in WAIT or has open
+   findings.
+2. Probe `@coderabbitai rate limit` (free; not a review trigger); wait out
+   any ETA (one retry after - a rate-limited attempt consumed no slot).
+3. Post exactly one whole-comment command: `@coderabbitai review`, or
+   `@coderabbitai full review` instead iff this is a release PR. Never post
+   both, and never re-trigger after fixes, on new heads, or in closure -
+   later Bot-1 re-reviews drain without restarting the sequence, and Bot-2
+   findings from the single run drain by fix or evidence reply plus the
+   bot's resolve trigger.
 4. Wait for the verdict; never re-send while pending/in_progress. `resume`
    once only on an observed pause (stuck `in_progress` + pause note). Verify
    the result per [SHA check](#sha-check), including check-only results.
 5. Drain findings in-thread, resolve via the bot triggers, and let automatic
-   approval land when clean. An approval never replaces the merge gate.
+   approval land when clean. Record the review type (`review` vs
+   `full review`), run id, and conclusion in the ledger row - the machine
+   gate cannot distinguish them. An approval never replaces the merge gate.
 
 Known limits of the machine check (the rest stays human):
 
@@ -180,6 +210,9 @@ Known limits of the machine check (the rest stays human):
   edits one comment in place, so its resolution state is not machine-readable.
 - Edited or deleted comments change the audit trail; the gate reads current
   bodies only.
+- Full vs incremental Bot-2 runs are indistinguishable to the machine gate
+  (conclusion and provenance only); the ledger row's attested type + run id
+  is the evidence, checked by a human.
 
 ## Round loop
 
@@ -189,22 +222,28 @@ Known limits of the machine check (the rest stays human):
    coverage otherwise blocks at the gate. Never wait indefinitely, and never
    trigger Qodo to force a review.
 2. Triage every Qodo finding (matrix below). Fix valid ones; reply on the rest.
-   Any re-review on the new head - automatic or explicitly requested - opens
+   A busy placeholder, billing/trial notice, or no-SHA comment is WAIT,
+   never clean; summary-only findings count even with zero threads; re-read
+   the full edited comment body each poll, never `updated_at` alone. Any
+   re-review on the new head - automatic or explicitly requested - opens
    the same bounded wait; dismissal replies never do. Triage whatever it raises
    before step 3. At most two re-review
    cycles per head SHA; a further re-review request on that head escalates.
-3. Bot 2 is approval-only: no review runs unless the CODEOWNER asked for one
-   (incremental `@coderabbitai review`). If one ran, confirm its verdict is
-   current for the head ([SHA check](#sha-check)); otherwise this step is a
-   no-op and Bot 1 + CI carry the head.
+3. Bot 2 (single standing trigger): only after step 2 is clean (or
+   ledger-waived) on this head, trigger exactly one review per
+   [Standing trigger](#standing-trigger-one-review-after-bot-1) -
+   incremental normally, `full review` instead on a release PR. Confirm its
+   verdict is current for the head ([SHA check](#sha-check)). Fixes after
+   Bot 2 never re-trigger it.
 4. Closure: drain both bots' remaining findings on the current head. Qodo
    re-reviews automatically on every new head, so a late Qodo review usually
    lands after CodeRabbit is already resolved - triage it here, in the same
    closure round, instead of restarting the sequence. Fixes are not
-   re-reviewed by Bot 2 unless the CODEOWNER asks again; Bot 1 auto-reviews
-   every head, so no head is unreviewed. A
-   new head starts the bounded Qodo wait again before step 3 (step 2); a
-   late finding on the same head never re-opens it.
+   re-reviewed by Bot 2 (its one trigger is spent), so drain them by fix or
+   evidence reply plus resolve triggers; Bot 1 auto-reviews every head, so
+   no head is unreviewed. A
+   new head starts the bounded Qodo wait again (step 2) but never a second
+   Bot-2 trigger; a late finding on the same head never re-opens step 3.
 5. Merge only when all gate conditions hold.
 
 Use the same [Qodo polling procedure](#qodo-polling) for initial reviews and
@@ -217,8 +256,8 @@ Wait for Qodo's initial review - poll with backoff. Do not assume clean because
 no comment arrived within an arbitrary minute, and do not treat a pre-push
 "clean" comment as current. The Qodo wait is bounded: after several backoff
 polls (~15–20 min) with no verdict, ledger `Qodo: no review on <head-SHA>` and
-proceed. CodeRabbit is approval-only (step 2): no routine verdict is waited
-for; if the CODEOWNER requested one, its currency follows the SHA check below.
+proceed. CodeRabbit's single triggered verdict is waited for (step 2); its
+currency follows the SHA check below.
 
 ## Triage matrix (adjudication)
 
@@ -426,12 +465,13 @@ treats its success as a verdict, so a failed or pending run still blocks.
 
 A CodeRabbit review thread is current only when its
 `commit.oid` equals `headRefOid`; any other `commit.oid` (or an
-`originalCommit.oid` behind the head) is stale. Reviews are owner-optional:
-when one ran, confirm its verdict is current for the head before trusting
-it, and never re-request one on a new head unless the CODEOWNER asks again.
+`originalCommit.oid` behind the head) is stale. The single standing review
+is not re-requested on a new head: when it ran, confirm its verdict is
+current for the head before trusting it; threads from its run on an older
+commit are stale (drain by reply, not by re-triggering).
 Qodo's open-PR review is recorded at its own commit and is not a
 current-head verdict. Never post a Qodo trigger in the automatic setup.
-To verify an owner-requested review that posted only a check run (no new
+To verify the standing review that posted only a check run (no new
 review object): confirm the `coderabbit` check from the `coderabbitai` app
 on this PR and head concluded `success`, is not a no-op or rate-limit
 response (Tooling check-runs query below), is tied to this PR by its
