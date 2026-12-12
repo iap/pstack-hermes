@@ -9,6 +9,12 @@ All notable changes to the pstack-hermes port tooling will be documented in this
   (`hermes config get plugins.scan_on_install`; unset means enabled by
   default), with a CLI set/unset temporary trusted-source workaround and
   immediate restore. No package behavior change.
+- README names the current `pstack:<skill>` namespace (the digest form
+  remains the older-release alternative).
+
+### Fixed
+- Trajectory test-segment parsing preserves path case, fixing the macOS-local
+  `test_binding_respects_foreign_workdir` failure (CI was green throughout).
 
 ## [0.20.0] - 2026-12-12
 

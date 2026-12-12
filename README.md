@@ -136,9 +136,10 @@ allows it and the executable performing admission sync is long-path-aware
 Load `poteto-mode` and give it a real task: it classifies the work and routes to
 the right playbook. You do not pick playbooks yourself.
 
-Skills are opt-in on the portable path. Load one by id
+Skills are opt-in on the portable path. Load one by its registered id:
+`pstack:<skill-name>` on current Hermes (older releases use
 `agent-plugin-pstack-<digest>:<skill-name>`, where digest is the first 8 hex of
-the sha256 of the plugin key (normally the install directory name; the `pstack`
+the sha256 of the plugin key - normally the install directory name; the `pstack`
 slug and digest both follow that key, so use the registered namespace if the
 directory is renamed). For `/<name>` slash commands instead, add this package's
 `skills` directory to `skills.external_dirs` in the hermes `config.yaml` -
