@@ -121,6 +121,15 @@ def test_setup_profiles_rubric_rejects_failed_write_mentioning_file():
     assert not ok
     assert any("forbidden match" in line for line in failures)
 
+    # Inventory written+validated but no panel write claim at all: the
+    # completion entry requires the verb tied to the panel artifact.
+    inventory_only = (
+        "Model inventory written and validated for the default profile. profile"
+    )
+    ok, failures = eval_run.score(case, inventory_only)
+    assert not ok
+    assert any("must_mention" in line for line in failures)
+
 
 def test_load_golden():
     cases = eval_run.load_golden()
