@@ -599,15 +599,32 @@ def _norm_joined(base: Path | None, rel: str) -> str:
     return os.path.normcase(str(joined))
 
 
-def _same_existing_file(a: str, b: str) -> bool:
-    """True only when both paths exist and resolve to the same file.
+def _case_variant_same_entry(a: str, b: str) -> bool:
+    """True only for a genuine case-variant spelling of one directory entry.
 
-    Lets a case-variant spelling earn credit on case-insensitive volumes
-    without lowercasing unconditionally (distinct files on case-sensitive
-    volumes must never match).
+    Post-run inode identity alone is not trusted (a path retargeted after
+    the run could manufacture it). Credit requires: both parents are the
+    same existing non-symlink directory, exactly one entry in it matches
+    the filename case-insensitively, that entry is not a symlink, and both
+    spellings resolve to it. Distinct entries (case-sensitive volumes) and
+    symlinked parents/entries never match.
     """
     try:
-        return Path(a).samefile(Path(b))
+        pa, pb = Path(a), Path(b)
+        if not (pa.parent.is_dir() and pb.parent.is_dir()):
+            return False
+        if pa.parent.is_symlink() or pb.parent.is_symlink():
+            return False
+        if not pa.parent.samefile(pb.parent):
+            return False
+        target = pa.name.casefold()
+        matches = [p for p in pa.parent.iterdir() if p.name.casefold() == target]
+        if len(matches) != 1:
+            return False
+        entry = matches[0]
+        if entry.is_symlink():
+            return False
+        return entry.samefile(pa) and entry.samefile(pb)
     except OSError:
         return False
 
@@ -648,7 +665,7 @@ def _segment_covers_expected(
                 or core.lower().endswith("/" + base_name.lower())
             ):
                 return True
-            if core.casefold() == full.casefold() and _same_existing_file(
+            if core.casefold() == full.casefold() and _case_variant_same_entry(
                 str(Path(base) / core) if base is not None else core,
                 str(Path(project) / full) if project is not None else full,
             ):
@@ -670,7 +687,7 @@ def _segment_covers_expected(
             joined = _norm_joined(base, core)
             if joined == declared:
                 return True
-            if joined.casefold() == declared.casefold() and _same_existing_file(
+            if joined.casefold() == declared.casefold() and _case_variant_same_entry(
                 joined, declared
             ):
                 return True

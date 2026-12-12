@@ -1436,6 +1436,21 @@ def test_binding_case_variant_same_file_credit(tmp_path):
     ) == same
 
 
+def test_binding_case_variant_alias_gets_no_credit(tmp_path):
+    declared_dir = tmp_path / "Tests"
+    declared_dir.mkdir()
+    (declared_dir / "test_payments.py").write_text("# fixture\n", encoding="utf-8")
+    try:
+        (tmp_path / "tests").symlink_to(declared_dir, target_is_directory=True)
+    except OSError:
+        pytest.skip("case-insensitive volume cannot hold both spellings")
+    exp = ["Tests/test_payments.py"]
+    # A post-run-retargetable alias is not execution-time evidence: no credit.
+    assert not trajectory._segment_covers_expected(
+        "pytest -q tests/test_payments.py", exp, tmp_path, workdir=str(tmp_path)
+    )
+
+
 def test_freshness_benign_post_test_commands_do_not_downgrade():
     for command in (
         "pip install -e .",
