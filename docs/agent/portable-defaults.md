@@ -8,44 +8,36 @@ source. `AGENTS.md` product policy remains the owner of contractual values;
 
 A literal value is allowed only when it is a product-policy or repository-contract
 entry: `master` for this repository's CI and release gates, GitHub (`gh`) as the
-default stack with Graphite (`gt`) as an explicit deprecated opt-in, LF-only
-encoding, the `pstack` identity, the hermes
+default stack, LF-only encoding, the `pstack` identity, the hermes
 vocabulary, and the model panel in `config/models.json`. Everything else is
 environment-dependent and must be resolved at runtime.
 
 ## Stack provider (canonical)
 
-The panel's `stack` field (`github` | `graphite` | `local`, chosen in
-`setup-pstack`, absent = `github`) resolves the forge once per program.
-`github` is the default: `gh` chains and PR operations only, and `gt` is
-never invoked. `graphite` is an explicit opt-in: `gt` owns
-topology/restacks only when the resolved stack is `graphite` and `gt` is
-available (never merges or retargets); PR operations use `gh` on
-forge-backed stacks. Missing `gt` under `graphite` degrades to github
-behavior with restacks incomplete, never a hard failure and never a
-substitute invented on the spot. `local`: git-native frontier,
-branch-only - no push or forge command; gateway/tailnet access is manual
-user setup, never auto-installed. Playbooks carry this short form verbatim
-(they ship in the release archive without `docs/`); keep it identical here
-when the policy changes:
+The panel's `stack` field (`github` | `local`, chosen in `setup-pstack`,
+absent = `github`) resolves the forge once per program. `github` is the
+default: `gh` chains and PR operations only, and `gt` is never invoked.
+PR operations use `gh` on forge-backed stacks. A saved `graphite` value
+is retired: it resolves as `github` with restacks incomplete, never a
+hard failure and never a substitute invented on the spot. `local`:
+git-native frontier, branch-only - no push or forge command;
+gateway/tailnet access is manual user setup, never auto-installed.
+Playbooks carry this short form verbatim (they ship in the release
+archive without `docs/`); keep it identical here when the policy changes:
 
 > Resolve the stack from the panel `stack` field when present
-> (`github`/`graphite`/`local`); absent means `github`. `github` uses only
-> `gh` and never invokes `gt`. `gt` owns topology/restacks only when the
-> resolved stack is `graphite` and `gt` is available (never merges or
-> retargets); missing `gt` under `graphite` degrades to github behavior
-> (restacks incomplete), never a hard failure. PR operations use `gh` on
-> forge-backed stacks. Under `local`, stay branch-only: no push or forge
-> command; when a request has no local equivalent, stop and explain which
-> action is unavailable.
+> (`github`/`graphite`/`local`); absent means `github`, and a saved
+> `graphite` value resolves as `github`; restacks are incomplete on
+> `github`/`local`. `github` uses only `gh` and never invokes `gt`. PR operations use `gh`
+> on forge-backed stacks. Under `local`, stay branch-only: no push or
+> forge command; when a request has no local equivalent, stop and explain
+> which action is unavailable.
 
-Deprecation plan: `graphite`/`gt` are deprecated as the default path. A
-future major release removes them: `setup-pstack` stops offering
-`graphite`, the orch CLI drops its `auto`/`graphite` providers (a saved
-`graphite` preset then resolves as `github` with restacks incomplete),
-the playbook short form loses its `gt` sentences, and the README `gt`
-dependency row drops. Until then
-`graphite` remains a working explicit choice wherever `gt` is detected.
+Removal (0.21.0): `graphite`/`gt` are removed - `setup-pstack` no longer
+offers `graphite`, the orch CLI dropped its `auto`/`graphite` providers
+(stage 1), and the playbook short form keeps only the saved-value
+migration sentence above. Saved `graphite` panels keep working as
+`github` with restacks incomplete; no panel migration is required.
 
 ## Shipped surfaces
 
