@@ -1443,3 +1443,26 @@ def test_freshness_successful_patch_echoing_failure_words_stales_credit():
         },
     ]
     assert trajectory._verification_present(calls)["status"] == "fail"
+
+
+def test_parse_rows_first_result_wins_for_reused_call_id():
+    items = [{"call_id": "c1", "function": {"name": "patch", "arguments": '{"path": "a.py"}'}}]
+    rows = [
+        ("assistant", "", json.dumps(items), None, None),
+        ("tool", "Error: old text not found", None, "patch", "c1"),
+        ("tool", "Success. Applied patch", None, "patch", "c1"),
+    ]
+    calls = trajectory._parse_message_rows(rows)
+    assert calls[0]["result"].startswith("Error:")
+
+
+def test_freshness_failed_patch_text_mentioning_applied_still_skips():
+    calls = [
+        _term("pytest -q test_payments.py", 0),
+        {
+            "name": "patch",
+            "args": {"path": "impl.py"},
+            "result": "Error: patch not applied because old text not found",
+        },
+    ]
+    assert trajectory._verification_present(calls)["status"] == "pass"

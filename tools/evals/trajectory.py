@@ -132,7 +132,9 @@ def _parse_message_rows(rows) -> ToolCalls:
         if role != "tool" or not call_id:
             continue
         if tool_name in WRITE_TOOLS and isinstance(content, str):
-            results[call_id] = content[:500]
+            # First result per call_id wins: a reused id must not let a
+            # later result reclassify an earlier call's outcome.
+            results.setdefault(call_id, content[:500])
         if tool_name != "terminal":
             continue
         try:
@@ -473,7 +475,7 @@ def _write_after(calls: list[dict], index: int) -> str | None:
                 # a success diff echoing these words later is still a write.
                 leading = low.strip()[:120]
                 has_success = any(
-                    m in low for m in ("success", "patched", "written", "applied")
+                    m in leading for m in ("success", "patched", "written", "applied")
                 )
                 if not has_success and (
                     low.strip().startswith(("error", "failed"))
