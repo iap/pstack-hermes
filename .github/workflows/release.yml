@@ -28,10 +28,16 @@ on:
 
 permissions:
   contents: write
+  # The release gate lists workflow runs for the tagged commit; the Actions
+  # runs API needs this read scope (not implied by contents: write).
+  actions: read
 
 # Two dispatches for the same tag would race on the same `gh release create`
 # name and one would fail after packaging. Serialize per tag instead; a
-# different tag may still run in parallel.
+# different tag may still run in parallel. GitHub keeps only one pending run
+# per group, so a third dispatch for the same tag replaces the second queued
+# one - acceptable, since every dispatch for one tag produces the same release
+# and only the first to finish can create it.
 concurrency:
   group: release-${{ inputs.tag }}
   cancel-in-progress: false
@@ -134,11 +140,14 @@ jobs:
             echo "::error::could not list workflow runs for $PEELED_SHA; refusing to release" >&2
             exit 1
           }
-          # Workflow names are the contract: `ci` and `validate-gold` are the
-          # workflows whose jobs the Master ruleset requires. The latest run
+          # Only push runs on master prove the exact commit was tested: a
+          # pull-request run records the PR head SHA while checking out the
+          # synthetic merge commit, so it must never satisfy this gate. The
+          # workflow names are the contract (`ci` and `validate-gold` are the
+          # workflows whose jobs the Master ruleset requires); the latest run
           # per name wins so a successful re-run supersedes a failed attempt.
           for wf in ci validate-gold; do
-            conclusion="$(jq -r --arg wf "$wf" '[.[] | .workflow_runs[] | select(.name == $wf)] | sort_by(.id) | last | .conclusion // "missing"' <<<"$runs")"
+            conclusion="$(jq -r --arg wf "$wf" --arg repo "$GITHUB_REPOSITORY" '[.[] | .workflow_runs[] | select(.name == $wf and .event == "push" and .head_branch == "master" and .head_repository.full_name == $repo)] | sort_by(.id) | last | .conclusion // "missing"' <<<"$runs")"
             if [ "$conclusion" != "success" ]; then
               echo "::error::tagged commit $PEELED_SHA: workflow '$wf' is '$conclusion', not success; refusing to release" >&2
               exit 1
