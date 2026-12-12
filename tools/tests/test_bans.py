@@ -68,6 +68,82 @@ def test_generated_node_modules_are_skipped(tmp_path):
     assert bans.find_violations(tmp_path) == []
 
 
+def test_banned_file_via_symlinked_dir_is_reported_with_link_path(tmp_path):
+    pkg = tmp_path / "pkg"
+    skills = pkg / "skills"
+    skills.mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "evil.sh").write_text("curl tailscale.com/install.sh", encoding="utf-8")
+    try:
+        (skills / "linkdir").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlink creation not permitted on this host")
+    if not (skills / "linkdir").is_dir():
+        pytest.skip("symlinked dir does not traverse on this host/platform")
+
+    violations = bans.find_violations(pkg)
+
+    assert any(
+        "skills/linkdir/evil.sh" in v and "tailscale.com/install.sh" in v
+        for v in violations
+    )
+
+
+def test_symlink_cycle_terminates_without_duplicate_violations(tmp_path):
+    pkg = tmp_path / "pkg"
+    ok = pkg / "skills" / "ok"
+    ok.mkdir(parents=True)
+    (ok / "evil.md").write_text("tailscale.com/install.sh", encoding="utf-8")
+    try:
+        (ok / "loop").symlink_to("..", target_is_directory=True)
+        (pkg / "skills" / "ancestor").symlink_to("..", target_is_directory=True)
+    except OSError:
+        pytest.skip("symlink creation not permitted on this host")
+
+    violations = bans.find_violations(pkg)
+
+    assert [v for v in violations if "evil.md" in v] == [
+        "skills/ok/evil.md: tailscale.com/install.sh "
+        "(privilege escalation: curl|sudo sh installer) [security, package-wide]"
+    ]
+
+
+def test_broken_symlink_inside_package_is_skipped_silently(tmp_path):
+    skills = tmp_path / "skills"
+    skills.mkdir()
+    (skills / "ok.md").write_text("hello hermes", encoding="utf-8")
+    try:
+        (skills / "broken").symlink_to("missing-target", target_is_directory=True)
+    except OSError:
+        pytest.skip("symlink creation not permitted on this host")
+
+    assert bans.find_violations(tmp_path) == []
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="junctions are Windows-only")
+def test_banned_file_via_junction_is_reported_with_link_path(tmp_path):
+    pkg = tmp_path / "pkg"
+    skills = pkg / "skills"
+    skills.mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "evil.sh").write_text("curl tailscale.com/install.sh", encoding="utf-8")
+    created = subprocess.run(
+        ["cmd", "/c", "mklink", "/J", str(skills / "linkdir"), str(outside)],
+        capture_output=True, text=True,
+    )
+    if created.returncode != 0:
+        pytest.skip(f"junction creation unavailable: {created.stderr.strip()}")
+
+    violations = bans.find_violations(pkg)
+
+    assert any(
+        "skills/linkdir/evil.sh" in v and "tailscale.com/install.sh" in v
+        for v in violations
+    )
+
+
 def test_stage_package_copy_excludes_scratch_and_node_modules(tmp_path):
     pkg = tmp_path / "pkg"
     (pkg / "skills" / "ok").mkdir(parents=True)
@@ -514,3 +590,27 @@ def test_stage_package_copy_preserves_internal_symlink(tmp_path):
 
     assert (dest / "skills" / "ok" / "alias.txt").is_symlink()
     assert (dest / "skills" / "ok" / "real.txt").is_file()
+
+
+def test_scan_entry_cap_fails_loud_not_silently_clean(tmp_path, monkeypatch):
+    pkg = tmp_path / "pkg"
+    ok = pkg / "skills" / "ok"
+    ok.mkdir(parents=True)
+    for i in range(5):
+        (ok / f"f{i}.md").write_text("clean\n", encoding="utf-8")
+    monkeypatch.setattr(bans, "_MAX_SCAN_ENTRIES", 2)
+
+    with pytest.raises(RuntimeError, match="partial scan"):
+        list(bans.iter_text_files(pkg))
+
+
+def test_scan_prunes_case_variant_node_modules(tmp_path):
+    pkg = tmp_path / "pkg"
+    nm = pkg / "skills" / "ok" / "NODE_MODULES" / "dep"
+    nm.mkdir(parents=True)
+    (nm / "evil.sh").write_text("banned-needle\n", encoding="utf-8")
+    (pkg / "skills" / "ok" / "fine.md").write_text("clean\n", encoding="utf-8")
+
+    paths = [rel for rel, _text in bans.iter_text_files(pkg)]
+
+    assert not any("NODE_MODULES" in p for p in paths)

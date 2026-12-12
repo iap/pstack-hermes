@@ -516,11 +516,121 @@ def is_generated_dependency_path(path: Path) -> bool:
     return any(part == "node_modules" for part in path.parts)
 
 
+# Backstop for the scanner walk below: the visited-directory guard makes
+# link cycles terminate, and this cap bounds pathological fan-out the same
+# way the staging walks cap link expansions (see _walk_stack).
+_MAX_SCAN_ENTRIES = 1_000_000
+
+
+def _scanned_directory_identity(path: Path) -> tuple[int, int, str] | None:
+    """Identity of the directory *path* resolves to, following links.
+
+    `os.stat` follows symlinks and junctions, so a link and its target
+    share an identity. Filesystems that report no inode fall back to the
+    realpath, which likewise names the same target for a link and the
+    directory it points at.
+    """
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    if st.st_ino:
+        return (st.st_dev, st.st_ino, "")
+    return (st.st_dev, 0, os.path.realpath(path))
+
+
+def _iter_package_files(pkg: Path) -> list[Path]:
+    """Every file reachable under pkg's package entries, by link path.
+
+    `Path.rglob` does not descend into symlinked directories, so banned
+    content reachable only through a directory link (e.g. ``skills/linkdir``
+    pointing outside the tree) passed the scanner silently. This walk
+    follows symlinked directories and Windows junctions, including targets
+    outside *pkg*, but reports the lexical link path so users can find the
+    entry. Visited directory identities are never revisited, so a link back
+    to an ancestor terminates instead of looping or duplicating reports.
+    Link directories are deferred until every real directory reachable
+    without crossing a link has been claimed, so an internal alias never
+    shadows the real path of the same directory. Non-package top-level
+    entries and ``node_modules`` are pruned exactly as the filters in
+    `iter_text_files` drop them; every other name is scanned as before.
+    """
+    visited: set[tuple[int, int, str]] = set()
+    files: list[Path] = []
+    entries_seen = 0
+
+    def claim(path: Path) -> bool:
+        identity = _scanned_directory_identity(path)
+        if identity is None or identity in visited:
+            return False
+        visited.add(identity)
+        return True
+
+    def walk(
+        start: Path,
+        start_rel: tuple[str, ...],
+        links_out: list[tuple[Path, tuple[str, ...]]],
+    ) -> None:
+        nonlocal entries_seen
+        stack: list[tuple[Path, tuple[str, ...]]] = [(start, start_rel)]
+        while stack:
+            current, rel = stack.pop()
+            try:
+                entries = sorted(os.scandir(current), key=lambda entry: entry.name)
+            except OSError:
+                continue
+            subdirs: list[tuple[Path, tuple[str, ...]]] = []
+            for entry in entries:
+                entries_seen += 1
+                if entries_seen > _MAX_SCAN_ENTRIES:
+                    raise RuntimeError(
+                        f"package scan exceeded {_MAX_SCAN_ENTRIES} entries; "
+                        "refusing to report a partial scan as clean"
+                    )
+                name = entry.name
+                if rel == () and name not in PACKAGE_TOP_LEVEL:
+                    continue
+                if name.lower() == "node_modules":
+                    continue
+                child = current / name
+                child_rel = rel + (name,)
+                try:
+                    is_dir = entry.is_dir()
+                except OSError:
+                    continue
+                if not is_dir:
+                    try:
+                        if entry.is_file():
+                            files.append(child)
+                    except OSError:
+                        continue
+                    continue
+                if entry.is_symlink() or _is_junction(child):
+                    links_out.append((child, child_rel))
+                elif claim(child):
+                    subdirs.append((child, child_rel))
+            stack.extend(reversed(subdirs))
+
+    claim(pkg)
+    links: list[tuple[Path, tuple[str, ...]]] = []
+    walk(pkg, (), links)
+    while links:
+        next_links: list[tuple[Path, tuple[str, ...]]] = []
+        for link, link_rel in sorted(links, key=lambda item: item[0]):
+            if entries_seen > _MAX_SCAN_ENTRIES:
+                raise RuntimeError(
+                    f"package scan exceeded {_MAX_SCAN_ENTRIES} entries; "
+                    "refusing to report a partial scan as clean"
+                )
+            if claim(link):
+                walk(link, link_rel, next_links)
+        links = next_links
+    return sorted(files)
+
+
 def iter_text_files(pkg: Path) -> Iterator[tuple[str, str]]:
     """Yield (posix-rel-path, text) for every UTF-8-decodable file in pkg."""
-    for p in sorted(pkg.rglob("*")):
-        if not p.is_file():
-            continue
+    for p in _iter_package_files(pkg):
         rel = p.relative_to(pkg)
         if not is_package_path(rel):
             continue
