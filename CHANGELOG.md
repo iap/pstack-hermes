@@ -2,6 +2,14 @@
 
 All notable changes to the pstack-hermes port tooling will be documented in this file.
 
+## [0.20.1] - 2026-12-12
+
+### Changed
+- Install instructions now start with a scan-setting check
+  (`hermes config get plugins.scan_on_install`; unset means enabled by
+  default), with a CLI set/unset temporary trusted-source workaround and
+  immediate restore. No package behavior change.
+
 ## [0.20.0] - 2026-12-12
 
 ### Changed
