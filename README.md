@@ -48,6 +48,33 @@ dependencies (pytest, ruff, pyyaml, actionlint-py, shellcheck-py) are locked in
 
 ## Install
 
+Before installing, check install-time scanning in the target hermes home (add
+`-p <profile>` for a named profile):
+
+```sh
+hermes config get plugins.scan_on_install
+```
+
+- `false` — scanning is disabled; install normally.
+- `true`, or `Config key not set` (unset means enabled by default) — scanning
+  is on. Current hermes blocks bare-home community-source installs under
+  default settings with a dangerous verdict (tracked in #399); the released
+  package is affected identically. For a trusted-source install only, there is
+  a temporary workaround pending an upstream fix - it does not make
+  fresh-default installs work. Set the override with the config CLI (it writes
+  the nested `plugins` mapping), retry the install or update, then restore
+  immediately:
+
+```sh
+hermes config set plugins.scan_on_install false
+# ... retry the install/update ...
+hermes config unset plugins.scan_on_install  # if the key was unset; use `config set ... true` if it was true
+```
+
+The override disables install scanning for every plugin install and update in
+that hermes home, so restore your previous setting whether the retry succeeds
+or fails.
+
 ```sh
 hermes plugins install iap/pstack-hermes --enable
 ```
@@ -60,23 +87,6 @@ hermes plugins install iap/pstack-hermes --ref <40-char-commit-sha> --force --en
 ```
 
 GitHub Releases record the package SHA for each immutable root install.
-
-Install-time scanning: current hermes blocks bare-home community-source installs
-under default settings with a dangerous verdict (tracked in #399); the released
-package is affected identically. For a trusted-source install only, there is a
-temporary workaround pending an upstream fix - it does not make fresh-default
-installs work. Add the nested override to the existing `plugins` mapping in
-your hermes `config.yaml` (do not create a second top-level `plugins` key):
-
-```yaml
-plugins:
-  scan_on_install: false
-```
-
-The override disables install scanning for every plugin install and update in
-that hermes home, so restore your previous setting immediately after the retry,
-whether it succeeds or fails; if the key was absent originally, remove the
-override to restore the default.
 
 ## Setup
 
