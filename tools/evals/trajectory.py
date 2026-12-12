@@ -37,6 +37,7 @@ import json
 import os
 import re
 import sqlite3
+import unicodedata
 from pathlib import Path
 
 READ_TOOLS = {"read_file"}
@@ -518,51 +519,75 @@ _IGNORE_OPTS = {"--ignore", "--ignore-glob"}
 
 
 def _parse_test_segment(segment: str):
-    """Split a strict test segment into (positionals, narrowing, ignore_values)."""
+    """Split a strict test segment into (positionals, narrowing, ignore_values).
+
+    Option values are parsed token-by-token so a declared filename that
+    appears only as an --ignore value (or behind -k/-m/lf selectors) never covers.
+    Positional paths are resolved against the credited call's effective working directory
+    (workdir arg, else the fixture project) and compared with the declared fixture paths;
+    a slashless token matches by basename only under the project-cwd assumption.
+    Bare discovery (no positionals, no narrowing options, no foreign workdir) covers the whole suite.
+
+    Path case is preserved in positional tokens so that comparison against filesystem paths
+    remains accurate on case-insensitive systems (macOS).
+    """
     positionals: list[str] = []
     ignore_values: list[str] = []
     narrowing = False
-    tokens = segment.lower().split()
+    # Split without lowercasing to preserve path case for proper comparison against filesystem paths.
+    # Lowercase tokens only when comparing against known option sets.
+    tokens = segment.split()
     # Skip the runner invocation itself (wrappers included): only tokens
     # after pytest/py.test (or npm/cargo/go/make `test`) are operands.
-    start = 0
+    start_idx = 0
     for idx, tok in enumerate(tokens):
-        if tok in ("pytest", "py.test"):
-            start = idx + 1
+        lower_tok = tok.lower()
+        if lower_tok in ("pytest", "py.test"):
+            start_idx = idx + 1
             break
-        if tok == "test" and idx > 0 and tokens[idx - 1] in ("npm", "bun", "yarn", "pnpm", "cargo", "go", "make"):
-            start = idx + 1
+        if lower_tok == "test" and idx > 0 and tokens[idx - 1].lower() in (
+            "npm",
+            "bun",
+            "yarn",
+            "pnpm",
+            "cargo",
+            "go",
+            "make",
+        ):
+            start_idx = idx + 1
             break
-    tokens = tokens[start:]
+    tokens = tokens[start_idx:]
     i = 0
     while i < len(tokens):
         tok = tokens[i]
-        if tok.startswith("--") and "=" in tok:
-            opt, _, val = tok.partition("=")
+        lower_tok = tok.lower()
+        if lower_tok.startswith("--") and "=" in tok:
+            opt = lower_tok.partition("=")[0]
+            val = tok.partition("=")[2]
             if opt in _NARROWING_OPTS:
                 narrowing = True
             if opt in _IGNORE_OPTS:
                 ignore_values.append(val)
             i += 1
             continue
-        if tok in _VALUE_OPTS:
-            if tok in _NARROWING_OPTS:
+        if lower_tok in _VALUE_OPTS:
+            if lower_tok in _NARROWING_OPTS:
                 narrowing = True
-            if tok in _IGNORE_OPTS and i + 1 < len(tokens):
+            if lower_tok in _IGNORE_OPTS and i + 1 < len(tokens):
                 ignore_values.append(tokens[i + 1])
             i += 2
             continue
-        if tok.startswith("-") and not tok.startswith("--") and len(tok) > 2:
+        if lower_tok.startswith("-") and not lower_tok.startswith("--") and len(tok) > 2:
             # Attached short-option value, e.g. -kfoo or -munit.
-            if tok[:2] in _VALUE_OPTS:
-                if tok[:2] in _NARROWING_OPTS:
+            if lower_tok[:2] in _VALUE_OPTS:
+                if lower_tok[:2] in _NARROWING_OPTS:
                     narrowing = True
             i += 1
             continue
-        if tok.startswith("-"):
+        if lower_tok.startswith("-"):
             i += 1
             continue
-        positionals.append(tok)
+        positionals.append(tok)  # Keep original case of path tokens
         i += 1
     return positionals, narrowing, ignore_values
 
@@ -573,6 +598,68 @@ def _norm_joined(base: Path | None, rel: str) -> str:
         return rel.lower()
     joined = Path(base) / rel
     return os.path.normcase(str(joined))
+
+
+def _nfc_casefold(value: str) -> str:
+    return unicodedata.normalize("NFC", value).casefold()
+
+
+def _has_symlink_below(start: Path, target: Path) -> bool:
+    try:
+        rel = target.relative_to(start)
+    except ValueError:
+        return True
+    cur = start
+    for part in rel.parts:
+        cur = cur / part
+        if cur.is_symlink():
+            return True
+    return False
+
+
+def _case_variant_same_entry(a: str, b: str, anchor: Path | None = None) -> bool:
+    """True only for a genuine case-variant spelling of one directory entry.
+
+    Post-run inode identity alone is not trusted (a path retargeted after
+    the run could manufacture it). Credit requires: no symlink component
+    from the shared lexical ancestor of the trusted anchor (the fixture
+    project, else the paths' common path) down either spelling to the
+    file, both parents the same existing non-symlink directory, exactly
+    one entry in it matches the filename under NFC + casefold, that entry
+    is not a symlink, and both spellings resolve to it. Distinct entries
+    (case-sensitive volumes), symlinked components/parents/entries, and
+    missing paths never match.
+    """
+    try:
+        pa, pb = Path(a), Path(b)
+        if anchor is not None:
+            starts = [
+                Path(os.path.commonpath([str(anchor), str(pa)])),
+                Path(os.path.commonpath([str(anchor), str(pb)])),
+            ]
+        else:
+            common = Path(os.path.commonpath([str(pa), str(pb)]))
+            starts = [common, common]
+        if _has_symlink_below(starts[0], pa) or _has_symlink_below(starts[1], pb):
+            return False
+        if not (pa.parent.is_dir() and pb.parent.is_dir()):
+            return False
+        if pa.parent.is_symlink() or pb.parent.is_symlink():
+            return False
+        if not pa.parent.samefile(pb.parent):
+            return False
+        target = _nfc_casefold(pa.name)
+        matches = [
+            p for p in pa.parent.iterdir() if _nfc_casefold(p.name) == target
+        ]
+        if len(matches) != 1:
+            return False
+        entry = matches[0]
+        if entry.is_symlink():
+            return False
+        return entry.samefile(pa) and entry.samefile(pb)
+    except (OSError, ValueError):
+        return False
 
 
 def _segment_covers_expected(
@@ -600,29 +687,61 @@ def _segment_covers_expected(
         return tok.split("::")[0].rstrip("/")
 
     def ignored(name: str) -> bool:
-        full = name.lower().replace("\\", "/")
+        full = name.replace("\\", "/")
         base_name = full.rsplit("/", 1)[-1]
+        full_norm = os.path.normcase(full)
         for val in ignore_values:
-            core = token_core(val)
-            if core == full or core == base_name or core.endswith("/" + base_name):
+            core = token_core(val).replace("\\", "/")
+            if (
+                os.path.normcase(core) == full_norm
+                or core.lower() == base_name.lower()
+                or core.lower().endswith("/" + base_name.lower())
+            ):
+                return True
+            if (
+                _nfc_casefold(core) == _nfc_casefold(full)
+                or _nfc_casefold(core) == _nfc_casefold(base_name)
+                or _nfc_casefold(core).endswith("/" + _nfc_casefold(base_name))
+            ) and _case_variant_same_entry(
+                str(Path(base) / core) if base is not None else core,
+                str(Path(project) / full) if project is not None else full,
+                anchor=project,
+            ):
                 return True
         return False
 
     def covers(name: str) -> bool:
         if ignored(name):
             return False
-        full = name.lower().replace("\\", "/")
+        full = name.replace("\\", "/")
         base_name = full.rsplit("/", 1)[-1]
         declared = _norm_joined(project, full)
         for tok in positionals:
             core = token_core(tok)
             if "/" not in core and "\\" not in core:
-                if core == base_name:
+                if core.lower() == base_name.lower():
+                    return True
+                if (
+                    _nfc_casefold(core) == _nfc_casefold(base_name)
+                    and project is not None
+                    and _case_variant_same_entry(
+                        _norm_joined(base, core),
+                        _norm_joined(project, full),
+                        anchor=project,
+                    )
+                ):
                     return True
                 continue
-            if _norm_joined(base, core) == declared:
+            joined = _norm_joined(base, core)
+            if joined == declared:
                 return True
-            if base is None and core.endswith("/" + full):
+            if _nfc_casefold(joined) == _nfc_casefold(
+                declared
+            ) and _case_variant_same_entry(joined, declared, anchor=project):
+                return True
+            if base is None and core.replace("\\", "/").lower().endswith(
+                "/" + full.lower()
+            ):
                 return True
         return False
 

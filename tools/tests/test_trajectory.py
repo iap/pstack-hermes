@@ -9,6 +9,8 @@ import sqlite3
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "evals"))
 
 import trajectory  # noqa: E402
@@ -1395,6 +1397,123 @@ def test_binding_respects_foreign_workdir(tmp_path):
         f"pytest -q {tmp_path}/test_payments.py", exp, tmp_path,
         workdir=str(tmp_path),
     )
+
+
+def test_binding_mixed_case_declared_path(tmp_path):
+    exp = ["Tests/test_payments.py"]
+    # Exact mixed-case positional paths cover (absolute and project-relative).
+    assert trajectory._segment_covers_expected(
+        f"pytest -q {tmp_path}/Tests/test_payments.py", exp, tmp_path,
+        workdir=str(tmp_path),
+    )
+    assert trajectory._segment_covers_expected(
+        "pytest -q Tests/test_payments.py", exp, tmp_path
+    )
+    # Both --ignore spellings exclude a mixed-case declared path.
+    assert not trajectory._segment_covers_expected(
+        "pytest -q --ignore Tests/test_payments.py Tests/test_payments.py", exp, tmp_path
+    )
+    assert not trajectory._segment_covers_expected(
+        "pytest -q --ignore=Tests/test_payments.py Tests/test_payments.py", exp, tmp_path
+    )
+    # Slashless basename matching stays case-insensitive (no-project assumption).
+    assert trajectory._segment_covers_expected("pytest -q TEST_PAYMENTS.PY", exp)
+
+
+def test_binding_case_variant_same_file_credit(tmp_path):
+    declared_dir = tmp_path / "Tests"
+    declared_dir.mkdir()
+    (declared_dir / "test_payments.py").write_text("# fixture\n", encoding="utf-8")
+    exp = ["Tests/test_payments.py"]
+    try:
+        same = (tmp_path / "tests/test_payments.py").samefile(
+            declared_dir / "test_payments.py"
+        )
+    except OSError:
+        same = False
+    # Credit follows filesystem identity: same file via a case-variant
+    # spelling counts only where the volume resolves it to the same file.
+    assert trajectory._segment_covers_expected(
+        "pytest -q tests/test_payments.py", exp, tmp_path, workdir=str(tmp_path)
+    ) == same
+
+
+def test_binding_case_variant_alias_gets_no_credit(tmp_path):
+    declared_dir = tmp_path / "Tests"
+    declared_dir.mkdir()
+    (declared_dir / "test_payments.py").write_text("# fixture\n", encoding="utf-8")
+    try:
+        (tmp_path / "tests").symlink_to(declared_dir, target_is_directory=True)
+    except OSError:
+        pytest.skip("case-insensitive volume cannot hold both spellings")
+    exp = ["Tests/test_payments.py"]
+    # A post-run-retargetable alias is not execution-time evidence: no credit.
+    assert not trajectory._segment_covers_expected(
+        "pytest -q tests/test_payments.py", exp, tmp_path, workdir=str(tmp_path)
+    )
+
+
+def test_binding_ignore_casefold_collision_distinct_files(tmp_path):
+    # ß casefolds to ss: distinct files must not be conflated by ignore matching.
+    exp = ["test_straße.py"]
+    assert trajectory._segment_covers_expected(
+        "pytest -q --ignore=test_strasse.py ./test_straße.py",
+        exp,
+        tmp_path,
+        workdir=str(tmp_path),
+    )
+
+
+def test_binding_ignore_normalized_distinct_files(tmp_path):
+    composed = "test_caf\u00e9.py"
+    decomposed = "test_cafe\u0301.py"
+    (tmp_path / composed).write_text("# composed\n", encoding="utf-8")
+    (tmp_path / decomposed).write_text("# decomposed\n", encoding="utf-8")
+    names = {p.name for p in tmp_path.iterdir()}
+    if composed not in names or decomposed not in names:
+        pytest.skip("volume does not store both spellings as distinct entries")
+    # Ignoring the decomposed twin must not deny credit for the composed file.
+    assert trajectory._segment_covers_expected(
+        f"pytest -q --ignore={decomposed} ./{composed}",
+        [composed],
+        tmp_path,
+        workdir=str(tmp_path),
+    )
+
+
+def test_binding_nested_case_variant_alias_gets_no_credit(tmp_path):
+    real_sub = tmp_path / "Real" / "Sub"
+    real_sub.mkdir(parents=True)
+    (real_sub / "test_payments.py").write_text("# fixture\n", encoding="utf-8")
+    try:
+        (tmp_path / "real").symlink_to(tmp_path / "Real", target_is_directory=True)
+    except OSError:
+        pytest.skip("case-insensitive volume cannot hold both spellings")
+    exp = ["Real/Sub/test_payments.py"]
+    seg = f"pytest -q {tmp_path / 'real' / 'Sub' / 'test_payments.py'}"
+    assert not trajectory._segment_covers_expected(
+        seg, exp, tmp_path, workdir=str(tmp_path)
+    )
+
+
+def test_binding_accented_case_variant_uses_normalized_entry(tmp_path):
+    composed = "test_caf\u00e9.py"
+    decomposed = "test_cafe\u0301.py"
+    declared_dir = tmp_path / "Tests"
+    declared_dir.mkdir()
+    (declared_dir / decomposed).write_text("# fixture\n", encoding="utf-8")
+    exp = [f"Tests/{composed}"]
+    seg = f"pytest -q {tmp_path / 'tests' / composed}"
+    # Credit follows the volume: where the case-variant spelling resolves
+    # to the same directory entry, the run earns credit; elsewhere not.
+    if (tmp_path / "tests").is_dir():
+        assert trajectory._segment_covers_expected(
+            seg, exp, tmp_path, workdir=str(tmp_path)
+        )
+    else:
+        assert not trajectory._segment_covers_expected(
+            seg, exp, tmp_path, workdir=str(tmp_path)
+        )
 
 
 def test_freshness_benign_post_test_commands_do_not_downgrade():
