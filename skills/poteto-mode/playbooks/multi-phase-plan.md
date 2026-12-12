@@ -56,7 +56,7 @@ Tests alone are not sufficient verification. A PR is verified only when its unit
 
 ### PR mechanics, for every PR
 
-- [ ] Resolve the stack from the panel `stack` field when present (`github`/`graphite`/`local`); absent means `github`, and a saved `graphite` value resolves as `github` with restacks incomplete. `github` uses only `gh` and never invokes `gt`. PR operations use `gh` on forge-backed stacks. Under `local`, stay branch-only: no push or forge command; when a request has no local equivalent, stop and explain which action is unavailable. Origin opt-in uses `origin pr`. Record the fallback.
+- [ ] Resolve the stack from the panel `stack` field when present (`github`/`graphite`/`local`); absent means `github`, and a saved `graphite` value resolves as `github`; restacks are incomplete on `github`/`local`. `github` uses only `gh` and never invokes `gt`. PR operations use `gh` on forge-backed stacks. Under `local`, stay branch-only: no push or forge command; when a request has no local equivalent, stop and explain which action is unavailable. Origin opt-in uses `origin pr`. Record the fallback.
 - [ ] Open the PR ready, never draft, with `gh pr create --base <base-branch>`. On the operator's Origin opt-in, use `origin pr create --status open --base <base-branch>` only when `command -v origin` succeeds and Origin resolves the repository; otherwise fall back to `gh`. A stack child targets its parent branch.
 - [ ] Run the repo's lint and typecheck once before the PR-facing push. Push with hooks on.
 - [ ] Run the external slop-strip pass before each commit (`/deslop` when installed); record it as incomplete when absent. Run `/no-comments` before review.

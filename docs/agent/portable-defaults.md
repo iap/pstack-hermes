@@ -27,8 +27,8 @@ archive without `docs/`); keep it identical here when the policy changes:
 
 > Resolve the stack from the panel `stack` field when present
 > (`github`/`graphite`/`local`); absent means `github`, and a saved
-> `graphite` value resolves as `github` with restacks incomplete.
-> `github` uses only `gh` and never invokes `gt`. PR operations use `gh`
+> `graphite` value resolves as `github`; restacks are incomplete on
+> `github`/`local`. `github` uses only `gh` and never invokes `gt`. PR operations use `gh`
 > on forge-backed stacks. Under `local`, stay branch-only: no push or
 > forge command; when a request has no local equivalent, stop and explain
 > which action is unavailable.
