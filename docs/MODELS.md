@@ -82,15 +82,12 @@ Only stacks whose tools were detected in the target profile are offered
 
 - **`github`** (default) — `gh` chains and PR operations only; `gt` is
   never invoked.
-- **`graphite`** (explicit opt-in, deprecated; removal planned) — `gt`
-  owns topology/restacks when available, `gh` does PR operations, never
-  `gt` for merges/retargets. Missing `gt` degrades to github behavior
-  (restacks reported incomplete), never a hard failure.
 - **`local`** — git-native frontier (local branches), no forge PR
   operations. Gateway/tailnet access is manual user setup, never
   auto-installed.
 
-Absent `stack` field means `github`.
+Absent `stack` field means `github`. A saved `graphite` value is retired
+and resolves as `github` with restacks incomplete.
 The canonical policy text lives in `docs/agent/portable-defaults.md`;
 playbooks carry the short form.
 

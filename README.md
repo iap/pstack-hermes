@@ -40,7 +40,6 @@ The scripts some skills instruct the agent to run need extra tools:
 | `node` | `skills/poteto-mode/scripts/check-plan.mjs` | no minimum pinned |
 | `bash` | `skills/show-me-your-work/scripts/log.sh`, `skills/poteto-mode/scripts/worktree-audit.sh` | standard on macOS/Linux |
 | `gh` | PR create/edit/view/watch/merge in the workflow skills | GitHub CLI |
-| `gt` | Graphite stack topology and restacks (explicit `graphite` stack only; deprecated, removal planned) | optional - the default `github` stack never invokes `gt` |
 
 Developing this repository additionally needs Python >= 3.11 and `uv`; the dev
 dependencies (pytest, ruff, pyyaml, actionlint-py, shellcheck-py) are locked in
@@ -88,7 +87,9 @@ non-Boolean JSON value as unconfirmed until the config is corrected.
    `hermes config unset plugins.scan_on_install` if the check reported
    the key unset, or `hermes config set plugins.scan_on_install true` if
    it reported true. The override disables install scanning for every
-   plugin install and update in that hermes home.
+   plugin install and update in that hermes home. **Do not leave it off
+   permanently** - restore it immediately as above; permanent disable is
+   an administrator decision, not this workaround.
 
 ```sh
 hermes plugins install iap/pstack-hermes --enable
