@@ -130,6 +130,9 @@ REQUIRED_TEXT_PATHS = {
 # are outside this guarantee (short-home workaround in README). Current
 # longest tracked package path is 83 chars; raise only deliberately.
 MAX_PACKAGE_PATH = 88
+# Legacy directory-creation limit (~248 units) is lower than the file limit:
+# ancestor dirs get 248 - 170 (prefix) - 1 (separator) = 77 relative units.
+MAX_DIR_PATH = 77
 # Release ZIP roots (.github/workflows/release.yml packages these
 # recursively from disk): on-disk entries here are gated even when untracked.
 ZIP_PACKAGE_ROOTS = frozenset({
@@ -465,8 +468,12 @@ def check_path_lengths(pkg: Path, rep: Report, tracked: set[str] | None = None) 
     Windows filesystems: every tracked path (Git-installed plugin trees
     copy the checkout) and every on-disk entry under the release-ZIP roots
     (the ZIP archives recursively, untracked files included). Generated
-    dependency installs are excluded from both. Directory ancestors need
-    no separate check: each is shorter than the files beneath it.
+    dependency installs are excluded from both — the release workflow
+    zips from a fresh tag checkout whose prologue never installs them
+    (`.github/actions/build-package`: validate/scanner/dual-lock only),
+    so `node_modules` cannot be present at zip time. Ancestor directories
+    are checked against the lower legacy directory-creation limit
+    (MAX_DIR_PATH), not just the files beneath them.
     """
     candidates: set[str] = set()
     if tracked is not None:
@@ -487,6 +494,11 @@ def check_path_lengths(pkg: Path, rep: Report, tracked: set[str] | None = None) 
         longest = max(longest, size)
         if size > MAX_PACKAGE_PATH:
             overlong.append(rel_posix)
+        parts = rel_posix.split("/")
+        for i in range(1, len(parts)):
+            ancestor = "/".join(parts[:i])
+            if _utf16_len(ancestor) > MAX_DIR_PATH:
+                overlong.append(ancestor + "/")
     if overlong:
         rep.fail(
             f"paths over {MAX_PACKAGE_PATH} UTF-16 units (Windows MAX_PATH): {overlong}"

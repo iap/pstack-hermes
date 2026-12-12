@@ -251,10 +251,11 @@ def test_path_length_gate_passes_short_paths_and_ignores_generated_deps(tmp_path
 
 
 def test_path_length_gate_tracked_branch_and_boundary():
-    # Tracked branch (the CI shape): exactly at the limit passes, one over fails.
+    # Tracked branch (the CI shape): shallow path, exactly at the limit
+    # passes, one over fails (deep fixtures belong to the ancestor test).
     def rel_of_len(n):
-        filler = n - len("skills/x/") - len("/SKILL.md")
-        return f"skills/x/{'a' * filler}/SKILL.md"
+        filler = n - len("skills/") - len(".txt")
+        return f"skills/{'a' * filler}.txt"
 
     at = rel_of_len(validate.MAX_PACKAGE_PATH)
     assert len(at) == validate.MAX_PACKAGE_PATH
@@ -297,3 +298,20 @@ def test_path_length_gate_covers_tracked_docs_paths():
     validate.check_path_lengths(Path("."), rep, tracked={rel})
     assert rep.failed
     assert any(rel in m for m in rep.failed)
+
+
+def test_path_length_gate_checks_directory_ancestors():
+    # File within the 88 budget, but its ancestor dir exceeds the
+    # lower legacy directory-creation budget.
+    over_dir = "skills/" + ("a" * 71)  # 78 units > MAX_DIR_PATH
+    rel = over_dir + "/f.txt"
+    assert len(rel) <= validate.MAX_PACKAGE_PATH
+    rep = validate.Report()
+    validate.check_path_lengths(Path("."), rep, tracked={rel})
+    assert rep.failed
+    assert any(over_dir + "/" in m for m in rep.failed)
+
+    at_dir = "skills/" + ("a" * 70)  # exactly MAX_DIR_PATH
+    rep = validate.Report()
+    validate.check_path_lengths(Path("."), rep, tracked={at_dir + "/f.txt"})
+    assert not rep.failed
