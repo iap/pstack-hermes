@@ -22,6 +22,11 @@ All notable changes to the pstack-hermes port tooling will be documented in this
 - watch-pr CodeRabbit provenance/NOOP/latest-run handling and the scanner
   symlink-directory walk (#408).
 
+Known installation issue: on affected Hermes builds, default install-time
+scanning blocks fresh community-source installs (#399) - see the README
+Install section for the temporary trusted-source workaround before running
+the install command below.
+
 ## [0.20.1] - 2026-12-12
 
 ### Changed
