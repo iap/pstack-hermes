@@ -371,11 +371,18 @@ def _retain_trace(td: Path, dest: Path) -> str | None:
             skipped += 1
         else:
             staging_db = dest / "state.db-staging"
-            src = sqlite3.connect(f"file:{src_db}?mode=ro", uri=True)
+            src = sqlite3.connect(f"file:{src_db}?mode=ro", uri=True, timeout=10)
             try:
                 dst_conn = sqlite3.connect(staging_db)
                 try:
-                    src.backup(dst_conn)
+                    import time as _time
+
+                    deadline = _time.monotonic() + 30
+
+                    def _progress(_remaining, _total, _done):  # noqa: ANN001
+                        return 1 if _time.monotonic() > deadline else 0
+
+                    src.backup(dst_conn, progress=_progress)
                 finally:
                     dst_conn.close()
             except sqlite3.Error:

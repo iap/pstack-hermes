@@ -470,6 +470,15 @@ def _write_after(calls: list[dict], index: int) -> str | None:
         if name in WRITE_TOOLS:
             result = later.get("result")
             if isinstance(result, str) and result:
+                # Hermes returns structured JSON results: trust the flag.
+                try:
+                    payload = json.loads(result)
+                except (TypeError, ValueError):
+                    payload = None
+                if isinstance(payload, dict) and isinstance(payload.get("success"), bool):
+                    if payload["success"]:
+                        return "definite"
+                    continue
                 low = result.lower()
                 # Only a leading failure report counts as pre-write failure;
                 # a success diff echoing these words later is still a write.

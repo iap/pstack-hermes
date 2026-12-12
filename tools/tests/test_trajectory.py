@@ -1466,3 +1466,18 @@ def test_freshness_failed_patch_text_mentioning_applied_still_skips():
         },
     ]
     assert trajectory._verification_present(calls)["status"] == "pass"
+
+
+def test_freshness_json_failed_patch_result_skips_and_success_stales():
+    failed = [
+        _term("pytest -q test_payments.py", 0),
+        {"name": "patch", "args": {"path": "impl.py"},
+         "result": '{"success": false, "error": "old text not found"}'},
+    ]
+    assert trajectory._verification_present(failed)["status"] == "pass"
+    succeeded = [
+        _term("pytest -q test_payments.py", 0),
+        {"name": "patch", "args": {"path": "impl.py"},
+         "result": '{"success": true, "error": "not found guard removed"}'},
+    ]
+    assert trajectory._verification_present(succeeded)["status"] == "fail"
