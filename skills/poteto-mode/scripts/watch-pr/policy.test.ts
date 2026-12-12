@@ -1,5 +1,9 @@
 import { describe, expect, it } from "bun:test";
-import { WatcherQueryError } from "./github.ts";
+import {
+  WatcherQueryError,
+  mapRollupNode,
+  parseFastCheck,
+} from "./github.ts";
 import {
   applyQueueSnapshot,
   assessGitHubMerge,
@@ -21,6 +25,7 @@ import {
   skippedCheck,
 } from "./fakes.test-helper.ts";
 import type {
+  Check,
   GitHubReader,
   NonEmpty,
   PollingOptions,
@@ -391,6 +396,422 @@ it("ignores a superseded skipped review-bot run when another run passed", async 
   });
 
   expect(classifyPr(snapshot).kind).toBe("ready");
+});
+
+describe("CodeRabbit provenance, NOOP discount, and latest-run", () => {
+  async function snapshotWith(checks: readonly Check[]) {
+    return readSnapshot({
+      reader: fakeReader({
+        fastPath: { kind: "checks", checks: [...checks] },
+      }),
+      context: context(17),
+      pendingHistory: "include",
+      allowDraft: false,
+    });
+  }
+  const skippedBlocker = {
+    kind: "blocker",
+    blocker: { kind: "merge-gate", reason: "review-automation-skipped" },
+  } as const;
+
+  it("blocks a forged exact CodeRabbit pass from another app", async () => {
+    const forgedPass = await snapshotWith([
+      passingCheck("ci"),
+      { ...passingCheck("CodeRabbit"), appSlug: "github-actions" },
+    ]);
+    expect(classifyPr(forgedPass)).toMatchObject(skippedBlocker);
+    // A forged pass must not clear an earlier real skipped run either.
+    const forgedAfterSkipped = await snapshotWith([
+      { ...skippedCheck("CodeRabbit"), appSlug: "coderabbitai" },
+      { ...passingCheck("CodeRabbit"), appSlug: "github-actions" },
+    ]);
+    expect(classifyPr(forgedAfterSkipped)).toMatchObject(skippedBlocker);
+  });
+
+  it("blocks a forged skipped CodeRabbit despite --coderabbit-optional", async () => {
+    const snapshot = await snapshotWith([
+      passingCheck("ci"),
+      { ...skippedCheck("CodeRabbit"), appSlug: "github-actions" },
+    ]);
+    expect(classifyPr(snapshot, false, true)).toMatchObject(skippedBlocker);
+  });
+
+  it("passes with the correct coderabbitai appSlug", async () => {
+    const passed = await snapshotWith([
+      passingCheck("ci"),
+      { ...passingCheck("CodeRabbit"), appSlug: "coderabbitai" },
+    ]);
+    expect(classifyPr(passed).kind).toBe("ready");
+    const skippedOptional = await snapshotWith([
+      passingCheck("ci"),
+      { ...skippedCheck("CodeRabbit"), appSlug: "coderabbitai" },
+    ]);
+    expect(classifyPr(skippedOptional, false, true)).toMatchObject({
+      kind: "ready",
+    });
+  });
+
+  it("exempts an exact CodeRabbit check with no appSlug when optional (back-compat)", async () => {
+    const snapshot = await snapshotWith([
+      passingCheck("ci"),
+      skippedCheck("CodeRabbit"),
+    ]);
+    expect(classifyPr(snapshot, false, true)).toMatchObject({ kind: "ready" });
+    expect(classifyPr(snapshot)).toMatchObject(skippedBlocker);
+  });
+
+  it("treats a NOOP passed CodeRabbit check as skipped unless optional", async () => {
+    for (const description of [
+      "Review was skipped: no reviewable files changed",
+      "CodeRabbit rate limited the review",
+      "Publication error: summary could not be published",
+    ]) {
+      const snapshot = await snapshotWith([
+        passingCheck("ci"),
+        { ...passingCheck("CodeRabbit"), description },
+      ]);
+      expect(classifyPr(snapshot)).toMatchObject(skippedBlocker);
+      expect(classifyPr(snapshot, false, true)).toMatchObject({
+        kind: "ready",
+      });
+    }
+  });
+
+  it("blocks when a newer skipped run supersedes an older passed run", async () => {
+    const snapshot = await snapshotWith([
+      passingCheck("CodeRabbit"),
+      skippedCheck("CodeRabbit"),
+      passingCheck("ci"),
+    ]);
+    expect(classifyPr(snapshot)).toMatchObject(skippedBlocker);
+  });
+
+  it("clears when a newer passed run supersedes an older skipped run", async () => {
+    const snapshot = await snapshotWith([
+      skippedCheck("CodeRabbit"),
+      passingCheck("CodeRabbit"),
+      passingCheck("ci"),
+    ]);
+    expect(classifyPr(snapshot).kind).toBe("ready");
+  });
+});
+
+describe("CodeRabbit forgery scope, ordering, and other-bot regression", () => {
+  async function snapshotWith(checks: readonly Check[]) {
+    return readSnapshot({
+      reader: fakeReader({
+        fastPath: { kind: "checks", checks: [...checks] },
+      }),
+      context: context(17),
+      pendingHistory: "include",
+      allowDraft: false,
+    });
+  }
+  const skippedBlocker = {
+    kind: "blocker",
+    blocker: { kind: "merge-gate", reason: "review-automation-skipped" },
+  } as const;
+
+  it("blocks lookalike names carrying a wrong app slug", async () => {
+    for (const name of ["CodeRabbitAI", "coderabbit-fake"]) {
+      const snapshot = await snapshotWith([
+        passingCheck("ci"),
+        passingCheck(name, { appSlug: "github-actions" }),
+      ]);
+      expect(classifyPr(snapshot)).toMatchObject(skippedBlocker);
+      expect(classifyPr(snapshot, false, true)).toMatchObject(
+        skippedBlocker
+      );
+    }
+    // The same lookalike name from the real app is not a forgery.
+    const genuine = await snapshotWith([
+      passingCheck("ci"),
+      passingCheck("CodeRabbitAI", { appSlug: "coderabbitai" }),
+    ]);
+    expect(classifyPr(genuine).kind).toBe("ready");
+    // An empty-string slug is present-and-wrong, not absent.
+    const emptySlug = await snapshotWith([
+      passingCheck("ci"),
+      passingCheck("CodeRabbit", { appSlug: "" }),
+    ]);
+    expect(classifyPr(emptySlug)).toMatchObject(skippedBlocker);
+  });
+
+  it("decides the coderabbit group by startedAt, not array order", async () => {
+    // Array-last is the older pass, but the skipped run started later.
+    const blocked = await snapshotWith([
+      skippedCheck("CodeRabbit", {
+        startedAt: "2026-01-01T00:02:00Z",
+        appSlug: "coderabbitai",
+      }),
+      passingCheck("CodeRabbit", {
+        startedAt: "2026-01-01T00:01:00Z",
+        appSlug: "coderabbitai",
+      }),
+      passingCheck("ci"),
+    ]);
+    expect(classifyPr(blocked)).toMatchObject(skippedBlocker);
+    // Array-last is the older skipped run; the pass started later.
+    const cleared = await snapshotWith([
+      passingCheck("CodeRabbit", {
+        startedAt: "2026-01-01T00:02:00Z",
+        appSlug: "coderabbitai",
+      }),
+      skippedCheck("CodeRabbit", {
+        startedAt: "2026-01-01T00:01:00Z",
+        appSlug: "coderabbitai",
+      }),
+      passingCheck("ci"),
+    ]);
+    expect(classifyPr(cleared).kind).toBe("ready");
+  });
+
+  it("keeps any-pass/any-pending semantics for other bots", async () => {
+    // [pending, skipped] for Qodo must wait on pending CI, not
+    // terminal-block as review-automation-skipped.
+    const pendingFirst = await snapshotWith([
+      pendingCheck("Qodo"),
+      skippedCheck("Qodo"),
+      passingCheck("ci"),
+    ]);
+    expect(classifyPr(pendingFirst).kind).toBe("waiting");
+    // A pass anywhere in the group suppresses the skip under the old
+    // logic, even when the skipped run is listed last.
+    const passSuppresses = await snapshotWith([
+      passingCheck("Qodo"),
+      skippedCheck("Qodo"),
+      passingCheck("ci"),
+    ]);
+    expect(classifyPr(passSuppresses).kind).toBe("ready");
+    // ...but a group with only skipped runs still blocks.
+    const onlySkipped = await snapshotWith([
+      skippedCheck("Qodo"),
+      passingCheck("ci"),
+    ]);
+    expect(classifyPr(onlySkipped)).toMatchObject(skippedBlocker);
+  });
+});
+
+describe("CodeRabbit through the real parsers", () => {
+  const skippedBlocker = {
+    kind: "blocker",
+    blocker: { kind: "merge-gate", reason: "review-automation-skipped" },
+  } as const;
+  const fastCi = {
+    name: "ci",
+    state: "SUCCESS",
+    bucket: "pass",
+    description: "",
+    link: "",
+    workflow: "",
+  };
+  async function snapshotFromRaw(
+    fastRaw: readonly unknown[],
+    rollupRaw: readonly unknown[]
+  ) {
+    const rollupChecks = rollupRaw
+      .map(mapRollupNode)
+      .filter((check): check is Check => check !== null);
+    return readSnapshot({
+      reader: fakeReader({
+        fastPath: {
+          kind: "checks",
+          checks: fastRaw.map(parseFastCheck),
+        },
+        rollupPages: [{ checks: rollupChecks, endCursor: null }],
+      }),
+      context: context(18),
+      pendingHistory: "include",
+      allowDraft: false,
+    });
+  }
+  const rollupCoderabbit = (extra: Record<string, unknown>) => ({
+    __typename: "CheckRun",
+    name: "CodeRabbit",
+    status: "COMPLETED",
+    conclusion: "SUCCESS",
+    startedAt: "2026-01-01T00:00:00Z",
+    databaseId: 7,
+    ...extra,
+  });
+
+  it("blocks a GraphQL-forged pass the fast path alone would trust", async () => {
+    const snapshot = await snapshotFromRaw(
+      [
+        fastCi,
+        {
+          name: "CodeRabbit",
+          state: "SUCCESS",
+          bucket: "pass",
+          description: "",
+          link: "",
+          workflow: "",
+          startedAt: "2026-01-01T00:00:00Z",
+        },
+      ],
+      [
+        rollupCoderabbit({
+          checkSuite: { app: { slug: "github-actions" } },
+        }),
+      ]
+    );
+    expect(classifyPr(snapshot)).toMatchObject(skippedBlocker);
+  });
+
+  it("blocks a NOOP pass via the GraphQL title/summary", async () => {
+    const snapshot = await snapshotFromRaw(
+      [
+        fastCi,
+        {
+          name: "CodeRabbit",
+          state: "SUCCESS",
+          bucket: "pass",
+          description: "",
+          link: "",
+          workflow: "",
+          startedAt: "2026-01-01T00:00:00Z",
+        },
+      ],
+      [
+        rollupCoderabbit({
+          title: "Review was skipped",
+          summary: "Result: skipped - no reviewable files changed",
+          checkSuite: { app: { slug: "coderabbitai" } },
+        }),
+      ]
+    );
+    expect(classifyPr(snapshot)).toMatchObject(skippedBlocker);
+    expect(classifyPr(snapshot, false, true)).toMatchObject({
+      kind: "ready",
+    });
+  });
+
+  it("blocks a NOOP pass via the synthetic GraphQL output summary", async () => {
+    const snapshot = await snapshotFromRaw(
+      [
+        fastCi,
+        {
+          name: "CodeRabbit",
+          state: "SUCCESS",
+          bucket: "pass",
+          description: "",
+          link: "",
+          workflow: "",
+          startedAt: "2026-01-01T00:00:00Z",
+        },
+      ],
+      [
+        rollupCoderabbit({
+          output: {
+            title: "Review skipped",
+            summary: "automatic reviews are disabled",
+          },
+          checkSuite: { app: { slug: "coderabbitai" } },
+        }),
+      ]
+    );
+    expect(classifyPr(snapshot)).toMatchObject(skippedBlocker);
+  });
+
+  it("blocks a lookalike name carrying the wrong GraphQL slug", async () => {
+    const snapshot = await snapshotFromRaw(
+      [
+        fastCi,
+        {
+          name: "coderabbit-fake",
+          state: "SUCCESS",
+          bucket: "pass",
+          description: "",
+          link: "",
+          workflow: "",
+          startedAt: "2026-01-01T00:00:00Z",
+        },
+      ],
+      [
+        rollupCoderabbit({
+          name: "coderabbit-fake",
+          checkSuite: { app: { slug: "github-actions" } },
+        }),
+      ]
+    );
+    expect(classifyPr(snapshot)).toMatchObject(skippedBlocker);
+  });
+
+  it("still exempts a fast-path-only exact CodeRabbit when optional", async () => {
+    // No rollup evidence at all: augmentation finds nothing, the entry
+    // keeps its back-compat absent appSlug, and the exact-name optional
+    // exemption still applies.
+    const snapshot = await snapshotFromRaw(
+      [
+        fastCi,
+        {
+          name: "CodeRabbit",
+          state: "SKIPPED",
+          bucket: "skipping",
+          description: "",
+          link: "",
+          workflow: "",
+          startedAt: "2026-01-01T00:00:00Z",
+        },
+      ],
+      []
+    );
+    expect(classifyPr(snapshot)).toMatchObject(skippedBlocker);
+    expect(classifyPr(snapshot, false, true)).toMatchObject({
+      kind: "ready",
+    });
+  });
+
+  it("passes when GraphQL proves the real coderabbitai app", async () => {
+    const snapshot = await snapshotFromRaw(
+      [
+        fastCi,
+        {
+          name: "CodeRabbit",
+          state: "SUCCESS",
+          bucket: "pass",
+          description: "",
+          link: "",
+          workflow: "",
+          startedAt: "2026-01-01T00:00:00Z",
+        },
+      ],
+      [
+        rollupCoderabbit({
+          title: "Review completed",
+          summary: "2 files reviewed, no issues found",
+          checkSuite: { app: { slug: "coderabbitai" } },
+        }),
+      ]
+    );
+    expect(classifyPr(snapshot).kind).toBe("ready");
+  });
+
+  it("does not terminal-block another bot with [pending, skipped]", async () => {
+    const snapshot = await snapshotFromRaw(
+      [
+        fastCi,
+        {
+          name: "Qodo",
+          state: "PENDING",
+          bucket: "pending",
+          description: "",
+          link: "",
+          workflow: "",
+        },
+        {
+          name: "Qodo",
+          state: "SKIPPED",
+          bucket: "skipping",
+          description: "",
+          link: "",
+          workflow: "",
+        },
+      ],
+      []
+    );
+    expect(classifyPr(snapshot).kind).toBe("waiting");
+  });
 });
 
 it("reports skipped review automation on a draft PR while CI is pending", async () => {

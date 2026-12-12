@@ -1,10 +1,12 @@
 import { describe, expect, it } from "bun:test";
 import {
   ChecksUnavailable,
+  PR_CHECK_ROLLUP_QUERY,
   WatcherQueryError,
   mapRollupNode,
   orderStack,
   paginateReviewThreads,
+  parseFastCheck,
   parsePullRequest,
   parseReviewThreads,
   resolveChecks,
@@ -79,6 +81,139 @@ describe("checks fallback chain", () => {
   });
 });
 
+describe("fast-path CodeRabbit augmentation from the GraphQL rollup", () => {
+  const rollupNode = (extra: Record<string, unknown>) => {
+    const node = mapRollupNode({
+      __typename: "CheckRun",
+      name: "CodeRabbit",
+      status: "COMPLETED",
+      conclusion: "SUCCESS",
+      startedAt: "2026-01-01T00:00:00Z",
+      databaseId: 7,
+      ...extra,
+    });
+    if (node === null) throw new Error("expected a rollup check");
+    return node;
+  };
+  const fastCoderabbit = () =>
+    parseFastCheck({
+      name: "CodeRabbit",
+      state: "SUCCESS",
+      bucket: "pass",
+      description: "",
+      link: "https://example.invalid/cr",
+      workflow: "",
+      startedAt: "2026-01-01T00:00:00Z",
+    });
+
+  it("borrows appSlug, description, startedAt, and databaseId from GraphQL", async () => {
+    const reader = fakeReader({
+      fastPath: {
+        kind: "checks",
+        checks: [passingCheck("ci"), fastCoderabbit()],
+      },
+      rollupPages: [
+        {
+          checks: [
+            rollupNode({
+              title: "Review was skipped",
+              summary: "no reviewable files changed",
+              checkSuite: { app: { slug: "github-actions" } },
+            }),
+          ],
+          endCursor: null,
+        },
+      ],
+    });
+    const read = await resolveChecks(reader, context);
+    expect(read.source).toBe("gh-pr-checks");
+    expect(reader.calls).toEqual(["checksFastPath", "checkRollupPage:null"]);
+    const coderabbit = read.checks.find(
+      (check) => check.name === "CodeRabbit"
+    );
+    expect(coderabbit).toMatchObject({
+      appSlug: "github-actions",
+      startedAt: "2026-01-01T00:00:00Z",
+      databaseId: 7,
+    });
+    expect(coderabbit?.description).toContain("Review was skipped");
+    expect(coderabbit?.description).toContain(
+      "no reviewable files changed"
+    );
+    // Non-CodeRabbit fast entries are untouched.
+    expect(
+      read.checks.find((check) => check.name === "ci")?.appSlug
+    ).toBeUndefined();
+  });
+
+  it("matches a rollup run by name when the fast path has no startedAt", async () => {
+    const fast = parseFastCheck({
+      name: "coderabbit-fake",
+      state: "SUCCESS",
+      bucket: "pass",
+      description: "",
+      link: "",
+      workflow: "",
+    });
+    const node = mapRollupNode({
+      __typename: "CheckRun",
+      name: "coderabbit-fake",
+      status: "COMPLETED",
+      conclusion: "SUCCESS",
+      checkSuite: { app: { slug: "github-actions" } },
+    });
+    if (node === null) throw new Error("expected a rollup check");
+    const reader = fakeReader({
+      fastPath: { kind: "checks", checks: [fast] },
+      rollupPages: [{ checks: [node], endCursor: null }],
+    });
+    const read = await resolveChecks(reader, context);
+    expect(read.checks[0]).toMatchObject({ appSlug: "github-actions" });
+  });
+
+  it("keeps fast-path entries unchanged when augmentation fails", async () => {
+    const base = fakeReader({
+      fastPath: { kind: "checks", checks: [fastCoderabbit()] },
+    });
+    const reader = {
+      ...base,
+      async checkRollupPage() {
+        throw new Error("graphql unavailable");
+      },
+    };
+    const read = await resolveChecks(reader, context);
+    expect(read.source).toBe("gh-pr-checks");
+    expect(read.checks[0]).toMatchObject({
+      name: "CodeRabbit",
+      startedAt: "2026-01-01T00:00:00Z",
+    });
+    expect(read.checks[0].appSlug).toBeUndefined();
+    expect(read.checks[0].description).toBe("");
+  });
+
+  it("keeps fast-path entries unchanged when the rollup is empty", async () => {
+    const reader = fakeReader({
+      fastPath: { kind: "checks", checks: [fastCoderabbit()] },
+      rollupPages: [{ checks: [], endCursor: null }],
+    });
+    const read = await resolveChecks(reader, context);
+    expect(read.checks[0].appSlug).toBeUndefined();
+    expect(read.checks[0].startedAt).toBe("2026-01-01T00:00:00Z");
+  });
+
+  it("requests only schema-real fields in the rollup query", () => {
+    // Live schema: CheckRun has no output{} object and StatusContext has
+    // no startedAt; both would fail the whole query. title/summary and
+    // createdAt are the real equivalents.
+    expect(PR_CHECK_ROLLUP_QUERY).toContain("startedAt");
+    expect(PR_CHECK_ROLLUP_QUERY).toContain("databaseId");
+    expect(PR_CHECK_ROLLUP_QUERY).toContain("title");
+    expect(PR_CHECK_ROLLUP_QUERY).toContain("summary");
+    expect(PR_CHECK_ROLLUP_QUERY).toContain("createdAt");
+    expect(PR_CHECK_ROLLUP_QUERY).not.toContain("output");
+  });
+});
+
 describe("rollup node mapping", () => {
   it("maps terminal and non-terminal CheckRun states fail closed", () => {
     const cases = [
@@ -118,6 +253,183 @@ describe("rollup node mapping", () => {
         state: "PENDING",
       })
     ).toMatchObject({ kind: "code-review-gate" });
+  });
+
+  it("populates appSlug from the GraphQL checkSuite app slug", () => {
+    expect(PR_CHECK_ROLLUP_QUERY).toContain("checkSuite");
+    expect(PR_CHECK_ROLLUP_QUERY).toContain("slug");
+    expect(
+      mapRollupNode({
+        __typename: "CheckRun",
+        name: "CodeRabbit",
+        status: "COMPLETED",
+        conclusion: "SUCCESS",
+        checkSuite: { app: { slug: "coderabbitai" } },
+      })
+    ).toMatchObject({ kind: "passed", appSlug: "coderabbitai" });
+    expect(
+      mapRollupNode({
+        __typename: "CheckRun",
+        name: "CodeRabbit",
+        status: "COMPLETED",
+        conclusion: "SKIPPED",
+        checkSuite: { app: { slug: "github-actions" } },
+      })
+    ).toMatchObject({ kind: "skipped", appSlug: "github-actions" });
+    // No suite/app in the payload: appSlug stays absent, not invented.
+    expect(
+      mapRollupNode({
+        __typename: "CheckRun",
+        name: "ci",
+        status: "COMPLETED",
+        conclusion: "SUCCESS",
+      })?.appSlug
+    ).toBeUndefined();
+  });
+
+  it("trusts only checkSuite.app.slug, never invented REST shapes", () => {
+    const base = {
+      __typename: "CheckRun",
+      name: "CodeRabbit",
+      status: "COMPLETED",
+      conclusion: "SUCCESS",
+    };
+    // Malformed/absent provenance stays undefined (back-compat).
+    for (const node of [
+      { ...base, checkSuite: null },
+      { ...base, checkSuite: { app: null } },
+      { ...base, checkSuite: { app: { slug: 123 } } },
+      { ...base, checkSuite: { app: {} } },
+      { ...base, checkSuite: "coderabbitai" },
+      // REST-shaped fallbacks GraphQL never sends must be ignored.
+      { ...base, app: { slug: "coderabbitai" } },
+      { ...base, appSlug: "coderabbitai" },
+    ]) {
+      expect(mapRollupNode(node)?.appSlug).toBeUndefined();
+    }
+    // An empty-string slug is present-and-wrong, not absent: downstream
+    // forgery detection must see it.
+    expect(
+      mapRollupNode({ ...base, checkSuite: { app: { slug: "" } } })?.appSlug
+    ).toBe("");
+    // Direct shapes must not override or resurrect a missing suite slug.
+    expect(
+      mapRollupNode({
+        ...base,
+        appSlug: "coderabbitai",
+        checkSuite: { app: { slug: "github-actions" } },
+      })?.appSlug
+    ).toBe("github-actions");
+  });
+
+  it("populates startedAt, databaseId, and title+summary description", () => {
+    const node = mapRollupNode({
+      __typename: "CheckRun",
+      name: "CodeRabbit",
+      status: "COMPLETED",
+      conclusion: "SUCCESS",
+      startedAt: "2026-01-01T00:00:00Z",
+      databaseId: 42,
+      title: "Review skipped",
+      summary: "no reviewable files changed",
+      checkSuite: { app: { slug: "coderabbitai" } },
+    });
+    expect(node).toMatchObject({
+      kind: "passed",
+      startedAt: "2026-01-01T00:00:00Z",
+      databaseId: 42,
+      appSlug: "coderabbitai",
+    });
+    expect(node?.description).toContain("Review skipped");
+    expect(node?.description).toContain("no reviewable files changed");
+    // Defensive synthetic output{} shape (not the live GraphQL schema).
+    const outputNode = mapRollupNode({
+      ...{
+        __typename: "CheckRun",
+        name: "CodeRabbit",
+        status: "COMPLETED",
+        conclusion: "SUCCESS",
+      },
+      output: { title: "Publication error", summary: "could not publish" },
+    });
+    expect(outputNode?.description).toContain("Publication error");
+    expect(outputNode?.description).toContain("could not publish");
+    // StatusContext carries no startedAt in the schema; createdAt is its
+    // start stamp, and a synthetic startedAt wins when present.
+    expect(
+      mapRollupNode({
+        __typename: "StatusContext",
+        context: "ci",
+        state: "SUCCESS",
+        createdAt: "2026-01-02T00:00:00Z",
+      })
+    ).toMatchObject({ startedAt: "2026-01-02T00:00:00Z" });
+    expect(
+      mapRollupNode({
+        __typename: "StatusContext",
+        context: "ci",
+        state: "SUCCESS",
+        startedAt: "2026-01-03T00:00:00Z",
+        createdAt: "2026-01-02T00:00:00Z",
+      })
+    ).toMatchObject({ startedAt: "2026-01-03T00:00:00Z" });
+    // Absent stamps/ids stay absent; descriptions are not invented.
+    const bare = mapRollupNode({
+      __typename: "CheckRun",
+      name: "ci",
+      status: "COMPLETED",
+      conclusion: "SUCCESS",
+    });
+    expect(bare?.startedAt).toBeUndefined();
+    expect(bare?.databaseId).toBeUndefined();
+    expect(bare?.description).toBe("");
+  });
+
+  it("reads a defensive startedAt on the fast path only", () => {
+    const fast = {
+      name: "CodeRabbit",
+      state: "SUCCESS",
+      bucket: "pass",
+      description: "",
+      link: "",
+      workflow: "",
+    };
+    expect(
+      parseFastCheck({ ...fast, startedAt: "2026-01-01T00:00:00Z" })
+    ).toMatchObject({ startedAt: "2026-01-01T00:00:00Z" });
+    expect(parseFastCheck(fast).startedAt).toBeUndefined();
+    expect(
+      parseFastCheck({ ...fast, startedAt: null }).startedAt
+    ).toBeUndefined();
+    expect(
+      parseFastCheck({ ...fast, startedAt: 42 }).startedAt
+    ).toBeUndefined();
+    expect(
+      parseFastCheck({ ...fast, startedAt: "" }).startedAt
+    ).toBeUndefined();
+  });
+
+  it("leaves appSlug undefined on the fast path, which carries no app field", () => {
+    expect(
+      parseFastCheck({
+        name: "CodeRabbit",
+        state: "SUCCESS",
+        bucket: "pass",
+        description: "",
+        link: "",
+        workflow: "",
+      })
+    ).toMatchObject({ kind: "passed", name: "CodeRabbit" });
+    expect(
+      parseFastCheck({
+        name: "CodeRabbit",
+        state: "SUCCESS",
+        bucket: "pass",
+        description: "",
+        link: "",
+        workflow: "",
+      }).appSlug
+    ).toBeUndefined();
   });
 
   it("maps StatusContext states and drops unknown typenames", () => {

@@ -56,24 +56,101 @@ const AUTOMATION_TOKENS = [
 ] as const;
 const isReviewBotCheck = (check: T.Check): boolean =>
   AUTOMATION_TOKENS.some((token) => check.name.toLowerCase().includes(token));
+// GitHub's app slug for CodeRabbit, parity with CODERABBIT_APP in
+// tools/pr_merge_gate.py. A matching check name alone is not provenance.
+export const CODERABBIT_APP_SLUG = "coderabbitai";
+// Keep in sync with CODERABBIT_NOOP_RE in tools/pr_merge_gate.py: a
+// SUCCESS summary saying one of these reviewed nothing is a no-op.
+export const CODERABBIT_NOOP_RE =
+  /\breview (?:was )?skipped\b|\breview failed\b|\bpublication error\b|\bsummary could not be published\b|no (?:reviewable )?files|rate.?limit/i;
+const isExactCoderabbit = (check: T.Check): boolean =>
+  check.name.trim().toLowerCase() === "coderabbit";
+// CodeRabbit identity: the name claims it, or the app provenance proves
+// it. A lookalike name (CodeRabbitAI, coderabbit-fake) from the wrong
+// app is still claiming the identity - and is a forgery.
+const isCoderabbitIdentity = (check: T.Check): boolean =>
+  check.name.toLowerCase().includes("coderabbit") ||
+  check.appSlug === CODERABBIT_APP_SLUG;
+// Identity + a present app slug that is not CodeRabbit's: forged, so a
+// forged pass counts as skipped and can never use the optional
+// exemption. Absent appSlug (the fast path carries no app field, and no
+// augmentation landed) keeps the back-compat behaviour; an empty-string
+// slug is present-and-wrong, not absent.
+const isCoderabbitForgery = (check: T.Check): boolean =>
+  isCoderabbitIdentity(check) &&
+  check.appSlug !== undefined &&
+  check.appSlug !== CODERABBIT_APP_SLUG;
+// The kind a CodeRabbit check counts as in skippedReviewBot: a forged
+// CodeRabbit pass and a NOOP CodeRabbit pass count as skipped, not
+// passed. Pending/failed/skipped runs keep their own kind - a forged
+// pending run is unfinished (the watcher waits on pending CI), not a
+// conclusive skip. Other bots never go through here.
+const effectiveCoderabbitKind = (check: T.Check): T.Check["kind"] => {
+  const passedLike =
+    check.kind === "passed" || check.reportedState === "SUCCESS";
+  if (!passedLike) return check.kind;
+  if (isCoderabbitForgery(check)) return "skipped";
+  if (
+    isCoderabbitIdentity(check) &&
+    CODERABBIT_NOOP_RE.test(check.description ?? "")
+  )
+    return "skipped";
+  return "passed";
+};
+const CODERABBIT_GROUP = "\u0000coderabbit";
+const latestByStartedAt = (
+  group: readonly T.Check[]
+): { readonly check: T.Check; readonly index: number } | null => {
+  let latest: { readonly check: T.Check; readonly index: number } | null =
+    null;
+  group.forEach((check, index) => {
+    if (
+      latest === null ||
+      (check.startedAt ?? "") > (latest.check.startedAt ?? "") ||
+      ((check.startedAt ?? "") === (latest.check.startedAt ?? "") &&
+        index > latest.index)
+    )
+      latest = { check, index };
+  });
+  return latest;
+};
 const skippedReviewBot = (
   row: T.PrSnapshot,
   coderabbitOptional = false
 ): boolean => {
   if (row.kind !== "open") return false;
-  const byName = new Map<string, T.Check[]>();
+  const groups = new Map<string, T.Check[]>();
   for (const check of row.ci.all) {
-    byName.set(check.name, [...(byName.get(check.name) ?? []), check]);
+    // CodeRabbit-identity runs share one group regardless of the exact
+    // name casing/spelling; every other check groups by name as before.
+    const key = isCoderabbitIdentity(check) ? CODERABBIT_GROUP : check.name;
+    groups.set(key, [...(groups.get(key) ?? []), check]);
   }
-  return [...byName.values()].some((group) => {
+  return [...groups.entries()].some(([key, group]) => {
+    if (key === CODERABBIT_GROUP) {
+      // Latest-run semantics apply ONLY here: max by (startedAt ?? "",
+      // array index) decides, so a newer skipped supersedes an older
+      // pass, an older skipped never hides a newer pass, and a run
+      // listed out of order cannot win on position alone.
+      const latest = latestByStartedAt(group)?.check;
+      if (latest === undefined) return false;
+      if (effectiveCoderabbitKind(latest) !== "skipped") return false;
+      // Exact-name, provenance-ok exemption only: a lookalike check
+      // merely containing "coderabbit" in its name, or a forgery from
+      // another app, must not clear the watcher.
+      if (
+        coderabbitOptional &&
+        isExactCoderabbit(latest) &&
+        !isCoderabbitForgery(latest)
+      )
+        return false;
+      return true;
+    }
+    // Other review bots keep the previous any-pass/any-pending logic
+    // exactly: a skipped run blocks only when no run in the group
+    // passed, is pending, or reported SUCCESS.
     const bot = group.find(isReviewBotCheck);
-    if (
-      bot === undefined ||
-      // Exact-name exemption only: a lookalike check merely containing
-      // "coderabbit" in its name must not clear the watcher.
-      (coderabbitOptional && bot.name.trim().toLowerCase() === "coderabbit")
-    )
-      return false;
+    if (bot === undefined) return false;
     return (
       group.some((check) => check.kind === "skipped") &&
       !group.some(

@@ -75,6 +75,9 @@ interface CheckDetails {
   readonly description: string;
   readonly link: string;
   readonly workflow: string;
+  readonly appSlug?: string;
+  readonly startedAt?: string;
+  readonly databaseId?: number;
 }
 export type Check =
   | (CheckDetails & { readonly kind: "passed" })

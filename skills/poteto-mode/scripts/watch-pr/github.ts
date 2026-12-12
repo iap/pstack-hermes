@@ -5,8 +5,14 @@ export const REVIEW_THREADS_QUERY =
   "\nquery ReviewThreads($owner: String!, $repo: String!, $pr: Int!, $after: String) {\n  repository(owner: $owner, name: $repo) {\n    pullRequest(number: $pr) {\n      reviewThreads(first: 100, after: $after) {\n        nodes {\n          id\n          isResolved\n          comments(first: 10) {\n            nodes {\n              body\n              createdAt\n              path\n              line\n              author { login }\n            }\n          }\n        }\n        pageInfo {\n          hasNextPage\n          endCursor\n        }\n      }\n    }\n  }\n}\n";
 export const PR_COMMIT_STATUS_QUERY =
   "\nquery PrCommitStatuses($owner: String!, $repo: String!, $pr: Int!) {\n  repository(owner: $owner, name: $repo) {\n    pullRequest(number: $pr) {\n      commits(last: 50) {\n        nodes {\n          commit {\n            oid\n            statusCheckRollup {\n              state\n            }\n          }\n        }\n      }\n    }\n  }\n}\n";
+// Live-schema notes (verified against PR #407 introspection): CheckRun has
+// no `output` object - title/summary are top-level scalars - and
+// StatusContext has no `startedAt`, only `createdAt`. Requesting either
+// invented field would fail the whole rollup query, so the fragments below
+// use only fields the schema actually exposes. The parser additionally
+// accepts the synthetic output{} / startedAt shapes defensively.
 export const PR_CHECK_ROLLUP_QUERY =
-  "\nquery PrCheckRollup($owner: String!, $repo: String!, $pr: Int!, $after: String) {\n  repository(owner: $owner, name: $repo) {\n    pullRequest(number: $pr) {\n      commits(last: 1) {\n        nodes {\n          commit {\n            statusCheckRollup {\n              contexts(first: 100, after: $after) {\n                pageInfo {\n                  hasNextPage\n                  endCursor\n                }\n                nodes {\n                  __typename\n                  ... on CheckRun {\n                    name\n                    status\n                    conclusion\n                    detailsUrl\n                  }\n                  ... on StatusContext {\n                    context\n                    state\n                    targetUrl\n                  }\n                }\n              }\n            }\n          }\n        }\n      }\n    }\n  }\n}\n";
+  "\nquery PrCheckRollup($owner: String!, $repo: String!, $pr: Int!, $after: String) {\n  repository(owner: $owner, name: $repo) {\n    pullRequest(number: $pr) {\n      commits(last: 1) {\n        nodes {\n          commit {\n            statusCheckRollup {\n              contexts(first: 100, after: $after) {\n                pageInfo {\n                  hasNextPage\n                  endCursor\n                }\n                nodes {\n                  __typename\n                  ... on CheckRun {\n                    name\n                    status\n                    conclusion\n                    detailsUrl\n                    startedAt\n                    databaseId\n                    title\n                    summary\n                    checkSuite { app { slug } }\n                  }\n                  ... on StatusContext {\n                    context\n                    state\n                    targetUrl\n                    description\n                    createdAt\n                  }\n                }\n              }\n            }\n          }\n        }\n      }\n    }\n  }\n}\n";
 
 interface CommandResult {
   readonly code: number;
@@ -249,19 +255,30 @@ function checkDetails(value: Record<string, unknown>, nameKey: string) {
 export function parseFastCheck(value: unknown): T.Check {
   const object = record(value, "check");
   const details = checkDetails(object, "name");
+  // `gh pr checks --json startedAt` is accepted (verified live), but stay
+  // defensive: a missing/null/non-string stamp simply omits the field and
+  // latest-run ordering falls back to array index.
+  const startedAt =
+    typeof object.startedAt === "string" && object.startedAt !== ""
+      ? object.startedAt
+      : undefined;
+  const withStart = {
+    ...details,
+    ...(startedAt === undefined ? {} : { startedAt }),
+  };
   const state = string(object.state, "check.state").toUpperCase();
   const bucket = string(object.bucket, "check.bucket");
   if (
     bucket === "fail" ||
     ["FAILURE", "ERROR", "ACTION_REQUIRED"].includes(state)
   )
-    return { ...details, kind: "failed", reportedState: state };
-  if (bucket === "pending") return pendingOrGate(details, state);
+    return { ...withStart, kind: "failed", reportedState: state };
+  if (bucket === "pending") return pendingOrGate(withStart, state);
   if (bucket === "pass")
-    return { ...details, kind: "passed", reportedState: state };
+    return { ...withStart, kind: "passed", reportedState: state };
   if (bucket === "skipping")
-    return { ...details, kind: "skipped", reportedState: state };
-  return { ...details, kind: "failed", reportedState: state };
+    return { ...withStart, kind: "skipped", reportedState: state };
+  return { ...withStart, kind: "failed", reportedState: state };
 }
 // The owner-approval gate is excluded from pending everywhere, so the rule has
 // one home. Classifying it as pending on either read path makes the watcher
@@ -272,6 +289,9 @@ function pendingOrGate(
     readonly description: string;
     readonly link: string;
     readonly workflow: string;
+    readonly appSlug?: string;
+    readonly startedAt?: string;
+    readonly databaseId?: number;
   },
   reportedState: string
 ): T.Check {
@@ -284,6 +304,53 @@ function pendingOrGate(
       }
     : { ...details, kind: "pending", reportedState };
 }
+function rollupAppSlug(object: Record<string, unknown>): string | undefined {
+  // Trust surface: GraphQL never sends a direct app.slug / appSlug on a
+  // rollup node, so only checkSuite.app.slug counts as provenance. An
+  // empty-string slug is still a string - it counts as present-and-wrong
+  // (a forgery downstream). Null/absent/non-string shapes stay undefined
+  // (back-compat) rather than inventing or crashing.
+  const suite = isRecord(object.checkSuite) ? object.checkSuite : undefined;
+  const suiteApp =
+    suite !== undefined && isRecord(suite.app) ? suite.app : undefined;
+  if (suiteApp !== undefined && typeof suiteApp.slug === "string")
+    return suiteApp.slug;
+  return undefined;
+}
+const nonEmptyString = (value: unknown): string | undefined =>
+  typeof value === "string" && value !== "" ? value : undefined;
+// The real GraphQL CheckRun exposes title/summary as top-level scalars;
+// the synthetic/REST output{title,summary} shape is accepted defensively
+// too so tests feeding that shape still exercise the NOOP discount.
+function rollupDescription(
+  object: Record<string, unknown>,
+  fallback: string
+): string {
+  const output = isRecord(object.output) ? object.output : undefined;
+  const parts = [
+    nonEmptyString(object.title),
+    nonEmptyString(object.summary),
+    output === undefined ? undefined : nonEmptyString(output.title),
+    output === undefined ? undefined : nonEmptyString(output.summary),
+  ].filter((part): part is string => part !== undefined);
+  const joined = [...new Set(parts)].join("\n");
+  return joined !== "" ? joined : fallback;
+}
+function rollupStartedAt(
+  object: Record<string, unknown>
+): string | undefined {
+  // CheckRun.startedAt is real; StatusContext has no startedAt in the
+  // schema, only createdAt, so that is the fallback stamp there.
+  return nonEmptyString(object.startedAt) ?? nonEmptyString(object.createdAt);
+}
+function rollupDatabaseId(
+  object: Record<string, unknown>
+): number | undefined {
+  return typeof object.databaseId === "number" &&
+    Number.isFinite(object.databaseId)
+    ? object.databaseId
+    : undefined;
+}
 export function mapRollupNode(value: unknown): T.Check | null {
   const object = record(value, "rollup node");
   const typename = object.__typename;
@@ -294,6 +361,21 @@ export function mapRollupNode(value: unknown): T.Check | null {
   );
   const link =
     typeof object.targetUrl === "string" ? object.targetUrl : details.link;
+  const appSlug = rollupAppSlug(object);
+  const startedAt = rollupStartedAt(object);
+  const databaseId = rollupDatabaseId(object);
+  const description =
+    typename === "CheckRun"
+      ? rollupDescription(object, details.description)
+      : details.description;
+  const withApp = {
+    ...details,
+    description,
+    link,
+    ...(appSlug === undefined ? {} : { appSlug }),
+    ...(startedAt === undefined ? {} : { startedAt }),
+    ...(databaseId === undefined ? {} : { databaseId }),
+  };
   if (typename === "CheckRun") {
     const status =
       typeof object.status === "string" ? object.status.toUpperCase() : "";
@@ -301,15 +383,13 @@ export function mapRollupNode(value: unknown): T.Check | null {
       typeof object.conclusion === "string"
         ? object.conclusion.toUpperCase()
         : "";
-    if (status !== "COMPLETED")
-      return pendingOrGate({ ...details, link }, "PENDING");
+    if (status !== "COMPLETED") return pendingOrGate(withApp, "PENDING");
     if (conclusion === "SUCCESS")
-      return { ...details, link, kind: "passed", reportedState: "SUCCESS" };
+      return { ...withApp, kind: "passed", reportedState: "SUCCESS" };
     if (conclusion === "NEUTRAL" || conclusion === "SKIPPED")
-      return { ...details, link, kind: "skipped", reportedState: conclusion };
+      return { ...withApp, kind: "skipped", reportedState: conclusion };
     return {
-      ...details,
-      link,
+      ...withApp,
       kind: "failed",
       reportedState: conclusion === "ACTION_REQUIRED" ? conclusion : "FAILURE",
     };
@@ -317,10 +397,10 @@ export function mapRollupNode(value: unknown): T.Check | null {
   const state =
     typeof object.state === "string" ? object.state.toUpperCase() : "";
   if (state === "PENDING" || state === "EXPECTED")
-    return pendingOrGate({ ...details, link }, "PENDING");
+    return pendingOrGate(withApp, "PENDING");
   return state === "SUCCESS"
-    ? { ...details, link, kind: "passed", reportedState: state }
-    : { ...details, link, kind: "failed", reportedState: state || "FAILURE" };
+    ? { ...withApp, kind: "passed", reportedState: state }
+    : { ...withApp, kind: "failed", reportedState: state || "FAILURE" };
 }
 function parseComment(value: unknown): T.ReviewComment {
   const object = record(value, "review comment");
@@ -555,7 +635,7 @@ export class GhGitHubReader implements T.GitHubReader {
       "--repo",
       `${context.owner}/${context.repo}`,
       "--json",
-      "name,state,description,link,workflow,bucket",
+      "name,state,description,link,workflow,bucket,startedAt",
     ]);
     if ([0, 1, 8].includes(result.code) && result.stdout.trim()) {
       try {
@@ -681,13 +761,10 @@ export async function paginateReviewThreads(
   return nodes;
 }
 
-export async function resolveChecks(
+async function fetchRollupChecks(
   reader: T.GitHubReader,
   context: T.PrContext
-): Promise<T.CheckRead> {
-  const fast = await reader.checksFastPath(context);
-  const direct = fast.kind === "checks" ? nonEmpty(fast.checks) : null;
-  if (direct !== null) return { source: "gh-pr-checks", checks: direct };
+): Promise<readonly T.Check[]> {
   const checks: T.Check[] = [];
   const seen = new Set<string>();
   let after: string | null = null;
@@ -697,6 +774,80 @@ export async function resolveChecks(
     after = page.endCursor;
     trackCursor(after, seen, "contexts.pageInfo.endCursor");
   } while (after !== null);
+  return checks;
+}
+const isCoderabbitNamed = (check: T.Check): boolean =>
+  check.name.toLowerCase().includes("coderabbit");
+// The fast path (`gh pr checks`) carries no app field and an empty
+// description for CheckRuns, so a CodeRabbit fast-path entry alone can
+// prove neither provenance nor a NOOP summary. When the fast path names
+// a CodeRabbit check, borrow those fields from the GraphQL rollup entry
+// for the same run (matched by startedAt when both stamps are present,
+// else by name, else by coderabbit order). A failed or empty rollup
+// leaves the fast-path entries untouched (back-compat, appSlug absent).
+function augmentCoderabbitChecks(
+  fast: T.NonEmpty<T.Check>,
+  rollup: readonly T.Check[]
+): T.NonEmpty<T.Check> {
+  const pool = rollup.filter(isCoderabbitNamed);
+  if (pool.length === 0) return fast;
+  const used = new Set<number>();
+  const take = (predicate: (check: T.Check) => boolean): T.Check | null => {
+    const index = pool.findIndex(
+      (check, i) => !used.has(i) && predicate(check)
+    );
+    if (index === -1) return null;
+    used.add(index);
+    return pool[index] ?? null;
+  };
+  const augmented = fast.map((check) => {
+    if (!isCoderabbitNamed(check)) return check;
+    const match =
+      (check.startedAt === undefined
+        ? null
+        : take((candidate) => candidate.startedAt === check.startedAt)) ??
+      take(
+        (candidate) =>
+          candidate.name.toLowerCase() === check.name.toLowerCase()
+      ) ??
+      take(() => true);
+    if (match === null) return check;
+    return {
+      ...check,
+      ...(match.description !== ""
+        ? { description: match.description }
+        : {}),
+      ...(match.appSlug === undefined ? {} : { appSlug: match.appSlug }),
+      ...(match.startedAt === undefined
+        ? {}
+        : { startedAt: match.startedAt }),
+      ...(match.databaseId === undefined
+        ? {}
+        : { databaseId: match.databaseId }),
+    };
+  });
+  return nonEmpty(augmented) ?? fast;
+}
+export async function resolveChecks(
+  reader: T.GitHubReader,
+  context: T.PrContext
+): Promise<T.CheckRead> {
+  const fast = await reader.checksFastPath(context);
+  const direct = fast.kind === "checks" ? nonEmpty(fast.checks) : null;
+  if (direct !== null) {
+    if (!direct.some(isCoderabbitNamed))
+      return { source: "gh-pr-checks", checks: direct };
+    try {
+      const rollup = await fetchRollupChecks(reader, context);
+      return {
+        source: "gh-pr-checks",
+        checks: augmentCoderabbitChecks(direct, rollup),
+      };
+    } catch {
+      return { source: "gh-pr-checks", checks: direct };
+    }
+  }
+  const checks = await fetchRollupChecks(reader, context);
   const fallback = nonEmpty(checks);
   if (fallback !== null) return { source: "graphql-rollup", checks: fallback };
   const suffix =
