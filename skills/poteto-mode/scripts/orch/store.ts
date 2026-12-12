@@ -210,6 +210,7 @@ export interface Store {
   readonly frontier: {
     readonly set: (params: SetFrontierParams) => Promise<Frontier>;
     readonly show: () => Promise<Frontier>;
+    readonly clear: () => Promise<Frontier>;
   };
   readonly standing: {
     readonly show: () => Promise<readonly StandingLine[]>;
@@ -1649,6 +1650,20 @@ export function openStore(
       show: async () => {
         ensureOpen();
         return readFrontier(store);
+      },
+      clear: async () => {
+        await beginWrite();
+        const old = await readFrontier(store);
+        const value: Frontier = {
+          generation: old.generation + 1,
+          prs: [],
+          lowestUnmerged: null,
+        };
+        await atomicWrite(
+          join(store, "frontier.json"),
+          `${JSON.stringify(value, null, 2)}\n`
+        );
+        return value;
       },
     },
     standing: {

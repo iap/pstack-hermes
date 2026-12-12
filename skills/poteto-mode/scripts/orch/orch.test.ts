@@ -479,6 +479,28 @@ describe("Store", () => {
     });
   }, 120000);
 
+  it("clears a seeded frontier to no active PRs", async () => {
+    const { directory, store } = await initializedStore();
+    const stack = await makeGitStack(directory);
+    await withFakeGh({
+      directory,
+      pullRequests: [
+        { number: 10, headRefName: "stack/merged", headRefOid: stack.mergedSha, baseRefName: "main", state: "OPEN" },
+      ],
+      operation: async () => {
+        const seeded = await store.frontier.set({ repo: stack.repo, provider: "github" });
+        expect(seeded.generation).toBe(1);
+        expect(seeded.lowestUnmerged).toBe(10);
+        const cleared = await store.frontier.clear();
+        expect(cleared).toEqual({ generation: 2, prs: [], lowestUnmerged: null });
+        expect(await store.frontier.show()).toEqual(cleared);
+        const shown = runCli(["--store", directory, "frontier", "show"]);
+        expect(shown.stdout).toContain("prs=none");
+        expect(shown.stdout).toContain("lowest-unmerged=none");
+      },
+    });
+  }, 120000);
+
   it("resolves a GitHub-native branch-target stack without Graphite", async () => {
     const { directory, store } = await initializedStore();
     const stack = await makeGitStack(directory);

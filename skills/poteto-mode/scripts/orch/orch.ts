@@ -521,6 +521,9 @@ function createProgram(io: Io): Command {
   leaf(frontier, "show", "show the frontier").action(() =>
     runStore(program, io, (store) => store.frontier.show(), frontierLine)
   );
+  leaf(frontier, "clear", "clear the frontier (no active PRs remain)").action(
+    () => runStore(program, io, (store) => store.frontier.clear(), frontierLine)
+  );
 
   leaf(program, "status", "render status.md and print a summary").action(() =>
     runStore(program, io, (store) => store.status.render(), statusLines)
