@@ -522,6 +522,21 @@ def test_model_map_flags_duplicate_rows_that_could_hide_a_stale_slug(tmp_path):
     assert any("duplicate row" in p for p in problems)
 
 
+def test_model_map_reports_malformed_panel_json_without_raising(tmp_path):
+    _write(tmp_path / "tools" / "assets" / "model-panel.json", "{not json\n")
+    _write(tmp_path / "docs" / "MODELS.md", "## The shipped panel\n")
+
+    problems = check_docs.check_model_map(tmp_path)
+
+    assert any("model-panel.json" in p and "invalid JSON" in p for p in problems), problems
+    # Through check(), the malformed panel is a reported problem and later
+    # checks still run instead of the whole gate aborting.
+    code, lines = check_docs.check(tmp_path)
+    assert code == 1
+    assert any("invalid JSON" in line for line in lines), lines
+    assert any("README skill catalog matches skills on disk" in line for line in lines), lines
+
+
 def _skill_tree(tmp_path, skill_names, readme):
     for name in skill_names:
         _write(tmp_path / "skills" / name / "SKILL.md", "# skill\n")
@@ -1081,3 +1096,54 @@ def test_shipped_skills_flag_origin_range_but_not_suffixed_branch(tmp_path):
     flagged = [line for line in lines if "hardcoded trunk branch in shipped skill" in line]
     assert len(flagged) == 1
     assert "2:" not in flagged[0]
+
+
+def test_validate_stage_order_reports_missing_inputs_on_empty_root(tmp_path):
+    problems = check_docs.check_validate_stage_order(tmp_path)
+
+    assert any("docs/agent/convert-adapt.md" in p and "missing" in p for p in problems), problems
+    assert any("tools/validate.py" in p and "missing" in p for p in problems), problems
+
+
+def test_pr_template_claims_reports_missing_inputs_on_empty_root(tmp_path):
+    problems = check_docs.check_pr_template_claims(tmp_path)
+
+    assert any("CONTRIBUTING.md" in p and "missing" in p for p in problems), problems
+    assert any("PULL_REQUEST_TEMPLATE.md" in p and "missing" in p for p in problems), problems
+
+
+def test_default_branch_refs_reports_missing_skills_on_empty_root(tmp_path):
+    problems = check_docs.check_default_branch_refs(tmp_path)
+
+    assert any("skills/" in p and "missing" in p for p in problems), problems
+
+
+def test_one_raising_check_does_not_mask_later_checks(tmp_path, monkeypatch):
+    def boom(root):
+        raise ValueError("boom")
+
+    def later(root):
+        return ["later problem"]
+
+    monkeypatch.setattr(
+        check_docs, "CHECKS", (("boom check", boom), ("later check", later))
+    )
+    code, lines = check_docs.check(tmp_path)
+
+    assert code == 1
+    assert any("boom check" in line and "ValueError" in line for line in lines), lines
+    assert any("later problem" in line for line in lines), lines
+
+
+def test_none_returning_check_is_reported_not_passed(tmp_path, monkeypatch):
+    monkeypatch.setattr(check_docs, "CHECKS", (("none check", lambda root: None),))
+    code, lines = check_docs.check(tmp_path)
+    assert code == 1
+    assert any("none check" in line for line in lines), lines
+
+
+def test_model_map_reports_invalid_role_shape_without_raising(tmp_path):
+    _write(tmp_path / "tools/assets/model-panel.json", '{"roles": {"r": 123}}')
+    _write(tmp_path / "docs/MODELS.md", "## The shipped panel\n\n| Role | Model |\n|---|---|\n| r | `x` |\n")
+    problems = check_docs.check_model_map(tmp_path)
+    assert any("invalid shape" in p for p in problems), problems
