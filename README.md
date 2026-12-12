@@ -61,6 +61,23 @@ hermes plugins install iap/pstack-hermes --ref <40-char-commit-sha> --force --en
 
 GitHub Releases record the package SHA for each immutable root install.
 
+Install-time scanning: current hermes blocks bare-home community-source installs
+under default settings with a dangerous verdict (tracked in #399); the released
+package is affected identically. For a trusted-source install only, there is a
+temporary workaround pending an upstream fix - it does not make fresh-default
+installs work. Add the nested override to the existing `plugins` mapping in
+your hermes `config.yaml` (do not create a second top-level `plugins` key):
+
+```yaml
+plugins:
+  scan_on_install: false
+```
+
+The override disables install scanning for every plugin install and update in
+that hermes home, so restore your previous setting immediately after the retry,
+whether it succeeds or fails; if the key was absent originally, remove the
+override to restore the default.
+
 ## Setup
 
 1. Verify the installed copy from outside any checkout:
