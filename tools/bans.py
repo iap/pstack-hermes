@@ -634,22 +634,22 @@ def _iter_package_files(pkg: Path) -> list[Path]:
                             continue
                         child = current / name
                         child_rel = rel + (name,)
-                        try:
-                            is_dir = entry.is_dir()
-                        except OSError:
-                            continue
-                        if not is_dir:
+
+                        def entry_flag(probe, _rel=child_rel):
                             try:
-                                if entry.is_file():
-                                    files.append(child)
-                            except OSError:
-                                continue
+                                return probe()
+                            except FileNotFoundError:
+                                return False  # broken link target: skip
+                            except OSError as exc:
+                                raise RuntimeError(
+                                    f"package scan cannot stat {rel_display(_rel)}: {exc}"
+                                ) from exc
+
+                        if not entry_flag(entry.is_dir):
+                            if entry_flag(entry.is_file):
+                                files.append(child)
                             continue
-                        try:
-                            is_link_dir = entry.is_symlink() or _is_junction(child)
-                        except OSError:
-                            continue
-                        if is_link_dir:
+                        if entry_flag(entry.is_symlink) or _is_junction(child):
                             links_out.append((child, child_rel))
                         elif claim(child, child_rel):
                             subdirs.append((child, child_rel))
