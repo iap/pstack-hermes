@@ -301,6 +301,38 @@ describe("fast-path CodeRabbit augmentation from the GraphQL rollup", () => {
     expect(kept?.provenanceAttempted).toBe(true);
   });
 
+  it("replaces a fast pass when GraphQL returns reruns (no unverified duplicate)", async () => {
+    const reader = fakeReader({
+      fastPath: {
+        kind: "checks",
+        checks: [passingCheck("ci"), fastCoderabbit()],
+      },
+      rollupPages: [
+        {
+          checks: [
+            rollupNode({
+              conclusion: "SKIPPED",
+              startedAt: "2026-01-01T00:05:00Z",
+              databaseId: 99,
+              checkSuite: { app: { slug: "coderabbitai" } },
+            }),
+            rollupNode({
+              conclusion: "SUCCESS",
+              startedAt: "2026-01-01T00:06:00Z",
+              databaseId: 100,
+              checkSuite: { app: { slug: "coderabbitai" } },
+            }),
+          ],
+          endCursor: null,
+        },
+      ],
+    });
+    const read = await resolveChecks(reader, context);
+    const exact = read.checks.filter((c) => c.name === "CodeRabbit");
+    expect(exact).toHaveLength(1);
+    expect(exact[0]).toMatchObject({ kind: "passed", appSlug: "coderabbitai" });
+  });
+
   it("does not borrow slug or description across coderabbit runs with different apps, names, or timestamps", async () => {
     const fastFake = parseFastCheck({
       name: "coderabbit-fake",
