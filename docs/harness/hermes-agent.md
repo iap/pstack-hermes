@@ -116,7 +116,8 @@ skill teaches this redirect; load it before translating a request.
 
 ## setup-pstack adjustments
 
-- **Stack preset**: `graphite` / `github` / `local`, offered only when the
+- **Stack preset**: `github` (default) / `graphite` (explicit opt-in,
+  deprecated) / `local`, offered only when the
   stack's tools are detected in the target profile and stored as the
   panel's `stack` field (canonical rules in
   [`docs/agent/portable-defaults.md`](../agent/portable-defaults.md)).

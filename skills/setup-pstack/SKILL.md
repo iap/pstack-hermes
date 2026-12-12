@@ -37,13 +37,13 @@ The default role-to-model mapping is the shape shown in step 5 below. If `pstack
 
 ### 3. Stack, preset, budget, map, and confirm
 
-**(a) Ask for a stack.** Prefer clarify over free text. Offer only stacks whose eligible set (step 1) was fully detected, in this order (recommended first by detection: `graphite` when `gt` is present, else `github` when `gh` is present, else `local`), and name the stored stack when the rule records one.
+**(a) Ask for a stack.** Prefer clarify over free text. Offer only stacks whose eligible set (step 1) was fully detected, in this order (recommended first: `github` when `gh` is present, else `local`; `graphite` only as an explicit opt-in when `gt` is present - it is deprecated, with removal planned), and name the stored stack when the rule records one.
 
-- `graphite — gt topology/restacks, gh PR ops (github fallback when gt absent)`
-- `github — gh chains only, no gt required`
+- `github — gh chains only, no gt required (default)`
+- `graphite — gt topology/restacks, gh PR ops (explicit opt-in only; deprecated, removal planned)`
 - `local — git-native frontier, no forge PR ops`
 
-Semantics: `graphite` is today's policy - `gt` owns topology/restacks when available and never merges or retargets; PR create/edit/view/watch/merge use `gh`; missing `gt` degrades to github behavior with restacks reported incomplete, never a hard failure. `github` never invokes `gt`. `local` uses the git-native frontier (local branches only, no forge operations); gateway/tailnet access for `local` is the user's manual setup - never auto-install tools for it. The choice is stored as the panel's `stack` field (step 5); absent field means graphite-with-fallback.
+Semantics: `github` is the default policy - `gh` chains and PR operations only; `gt` is never invoked, and an absent `stack` field means `github`. `graphite` is an explicit, deprecated opt-in (removal planned): `gt` owns topology/restacks when available and never merges or retargets; PR create/edit/view/watch/merge use `gh`; missing `gt` degrades to github behavior with restacks reported incomplete, never a hard failure. `local` uses the git-native frontier (local branches only, no forge operations); gateway/tailnet access for `local` is the user's manual setup - never auto-install tools for it. The choice is stored as the panel's `stack` field (step 5); absent field means `github`.
 
 **(b) Ask for a preset.** Prefer clarify over free text. Offer these three options with these exact labels.
 
@@ -75,7 +75,7 @@ Write `pstack-models.json` in the target profile's home (step 0, next to that pr
 
 ```json
 {
-  "stack": "graphite",
+  "stack": "github",
   "budget": "large",
   "roles": {
     "feature, refactoring": "inherit-parent",

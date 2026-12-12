@@ -2,6 +2,16 @@
 
 All notable changes to the pstack-hermes port tooling will be documented in this file.
 
+## [0.20.0] - 2026-12-12
+
+### Changed
+- The default stack is now `github`: an absent panel `stack` field means
+  `github` (`gh` only, never `gt`), and `setup-pstack` offers `github`
+  first. `graphite`/`gt` remain available as an explicit opt-in but are
+  deprecated, with removal planned in a future major release (setup
+  offer, orch `auto`/`graphite` providers, and playbook `gt` sentences).
+  Existing `graphite` panels keep working until then.
+
 ## [0.19.0] - 2026-12-11
 
 ### Added

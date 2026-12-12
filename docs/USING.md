@@ -53,18 +53,21 @@ convenience route when you want `/poteto-mode` style commands.
 3. **Give it a real task** and load `poteto-mode`. It classifies the work and
    routes to the right playbook; you do not pick the playbook yourself.
 
-## Stack forge (Graphite / GitHub)
+## Stack forge (GitHub / Graphite)
 
 When playbooks talk about stacks and frontiers:
 
-- **Default:** Graphite (`gt`) when installed and working.
-- **Fallback:** GitHub (`gh`) PR base/head topology when Graphite is absent or
-  when the provider is set to `github` / auto-fallback.
+- **Default:** GitHub (`gh` chains and PR operations). An absent panel
+  `stack` field means `github`; `setup-pstack` offers `github` first.
+- **Explicit opt-in (deprecated):** Graphite (`gt`) topology/restacks, only
+  when the panel `stack` is `graphite`. Removal is planned in a future
+  major release; until then it works wherever `gt` is detected.
 - **GitLab (`glab`):** not supported in this port (future / halted).
 
-Missing Graphite is not a hard failure if GitHub can complete the task. Some
-operations (e.g. certain restacks) still need Graphite; treat those verdicts as
-incomplete when `gt` is unavailable rather than inventing a substitute.
+Missing `gt` is not a failure on the `github` or `local` stacks. Under an
+explicit `graphite` stack, missing `gt` degrades to GitHub behavior; some
+operations (e.g. certain restacks) still need Graphite - treat those
+verdicts as incomplete rather than inventing a substitute.
 
 ## What to expect
 

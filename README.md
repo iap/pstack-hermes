@@ -40,7 +40,7 @@ The scripts some skills instruct the agent to run need extra tools:
 | `node` | `skills/poteto-mode/scripts/check-plan.mjs` | no minimum pinned |
 | `bash` | `skills/show-me-your-work/scripts/log.sh`, `skills/poteto-mode/scripts/worktree-audit.sh` | standard on macOS/Linux |
 | `gh` | PR create/edit/view/watch/merge in the workflow skills | GitHub CLI |
-| `gt` | Graphite stack topology and restacks | optional - missing `gt` is an expected fallback |
+| `gt` | Graphite stack topology and restacks (explicit `graphite` stack only; deprecated, removal planned) | optional - the default `github` stack never invokes `gt` |
 
 Developing this repository additionally needs Python >= 3.11 and `uv`; the dev
 dependencies (pytest, ruff, pyyaml, actionlint-py, shellcheck-py) are locked in
@@ -196,9 +196,12 @@ Layout and packaging details:
 - `orch frontier set` providers: `auto` (Graphite first, then GitHub-native PR
   base/head topology), `graphite`, `github`, `local` (forge-free: discovers
   branches from the local repository), and `gitlab` (reserved, not implemented).
-- Stack topology needs Graphite (`gt`): restacks, stack surgery, and the
-  stack-aware merge queue have no hermes equivalent. GitHub-native stacked PRs
-  cover some stack operations; ordinary base changes go through the forge.
+- Stack topology needs Graphite (`gt`) under an explicit `graphite` stack:
+  restacks, stack surgery, and the stack-aware merge queue have no hermes
+  equivalent. GitHub-native stacked PRs cover some stack operations; ordinary
+  base changes go through the forge. The `graphite` stack and the orch
+  `auto`/`graphite` providers are deprecated, with removal planned in a
+  future major release.
 - No `mcp.json` shipped: research skills use whichever MCP servers the session
   configures; unreachable sources are recorded as null findings, never invented.
 
