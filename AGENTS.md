@@ -64,7 +64,7 @@ Everything below follows from that rule.
 - Point hermes `skill_manage`, `/learn`, or background learning at **stock**
   plugin skills. Personal procedure → local skills, skill tap, or a fork.
 - Implement GitLab (`glab`).
-- Require `gt` only under an explicit `graphite` stack. Missing Graphite
+- Require `gt` outside an explicit `graphite` stack. Missing Graphite
   must never fail a `github` or `local` task that GitHub/git can satisfy.
 - Reintroduce a compatibility branch: the repository root is the package and
   Releases are the only published artifacts.

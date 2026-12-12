@@ -43,7 +43,8 @@ Deprecation plan: `graphite`/`gt` are deprecated as the default path. A
 future major release removes them: `setup-pstack` stops offering
 `graphite`, the orch CLI drops its `auto`/`graphite` providers (a saved
 `graphite` preset then resolves as `github` with restacks incomplete),
-and the playbook short form loses its `gt` sentences. Until then
+the playbook short form loses its `gt` sentences, and the README `gt`
+dependency row drops. Until then
 `graphite` remains a working explicit choice wherever `gt` is detected.
 
 ## Shipped surfaces
