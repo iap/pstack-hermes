@@ -2,6 +2,26 @@
 
 All notable changes to the pstack-hermes port tooling will be documented in this file.
 
+## [0.21.0] - 2026-12-12
+
+### Removed
+- Graphite stack everywhere: the orch `auto`/`graphite` providers (#410),
+  the `setup-pstack` graphite offer, and the playbook `gt` sentences (#411).
+  A saved `graphite` panel value resolves as `github` with restacks
+  incomplete; no panel migration is required.
+
+### Added
+- `orch frontier clear` records an empty frontier (next generation, no
+  lowest-unmerged PR) for when the last active PR merges (#410).
+
+### Changed
+- GitHub frontier discovery qualifies head refs by repository, so fork
+  heads no longer chain to same-named upstream bases (#410).
+
+### Fixed
+- watch-pr CodeRabbit provenance/NOOP/latest-run handling and the scanner
+  symlink-directory walk (#408).
+
 ## [0.20.1] - 2026-12-12
 
 ### Changed
