@@ -971,6 +971,49 @@ def test_prepare_conflict_removes_paths_added_by_the_squash(capsys, tmp_path):
     assert "conflict applying #267" in capsys.readouterr().err
 
 
+def test_conflict_cleanup_removes_additions_before_restoring_head(tmp_path):
+    # The squash replaced a tracked symlink with a directory. If HEAD were
+    # restored first, removing the former child would follow the symlink.
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    sentinel = outside / "child"
+    sentinel.write_text("keep", encoding="utf-8")
+    link = tmp_path / "link"
+    link.mkdir()
+    (link / "child").write_text("added", encoding="utf-8")
+
+    seen_child_at_checkout = []
+
+    class RestoringRunner(FakeRunner):
+        def __call__(self, cmd, cwd=None):
+            if cmd[:4] == ["git", "checkout", "HEAD", "--"] and "link" in cmd:
+                seen_child_at_checkout.append((tmp_path / "link" / "child").exists())
+                if (tmp_path / "link").is_dir():
+                    (tmp_path / "link").rmdir()
+                if not (tmp_path / "link").is_symlink():
+                    (tmp_path / "link").symlink_to(outside)
+            return super().__call__(cmd, cwd)
+
+    runner = RestoringRunner([("git cat-file -e HEAD:link/child", _proc(1, "", ""))])
+    dependabot_batch._discard_squash_leftovers(tmp_path, ["link", "link/child"], runner)
+
+    assert seen_child_at_checkout == [False]
+    assert sentinel.exists()
+
+
+def test_conflict_cleanup_refuses_symlinked_ancestor(tmp_path, tmp_path_factory, capsys):
+    outside = tmp_path_factory.mktemp("outside")
+    sentinel = outside / "child"
+    sentinel.write_text("keep", encoding="utf-8")
+    (tmp_path / "link").symlink_to(outside)
+    runner = FakeRunner([("git cat-file -e HEAD:link/child", _proc(1, "", ""))])
+
+    dependabot_batch._discard_squash_leftovers(tmp_path, ["link/child"], runner)
+
+    assert sentinel.exists()
+    assert "refusing to clean link/child" in capsys.readouterr().err
+
+
 def test_close_rejects_unpinned_supersedes_entry():
     body = {"body": "<!-- supersedes: #267 -->", "state": "MERGED", "mergedAt": "2026-12-08"}
     runner = FakeRunner(

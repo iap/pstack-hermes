@@ -469,6 +469,42 @@ def _prepare_branch(branch: str, base: str, root: Path, runner) -> str:
     return _set_owned_tip(branch, root, runner)
 
 
+def _discard_squash_leftovers(root: Path, paths: list[str], runner) -> None:
+    """Undo a failed ``git merge --squash`` for exactly the touched paths.
+
+    Squash merges write no MERGE_HEAD, so --abort cannot undo one. Paths
+    present in HEAD are restored from it; paths the squash ADDED are absent
+    from HEAD, so ``git checkout`` rejects them and they would stay untracked
+    (blocking the next run's clean-tree check). Removals run BEFORE the
+    restore so a restored symlink can never redirect them outside the
+    checkout, and any path whose parent resolves outside is refused anyway.
+    """
+    runner(["git", "reset"], root)
+    in_head: list[str] = []
+    added: list[str] = []
+    for p in paths:
+        if runner(["git", "cat-file", "-e", f"HEAD:{p}"], root).returncode == 0:
+            in_head.append(p)
+        else:
+            added.append(p)
+    root_real = root.resolve()
+    for p in added:
+        target = root / p
+        parent_real = target.parent.resolve()
+        if parent_real != root_real and root_real not in parent_real.parents:
+            print(
+                f"dependabot-batch: refusing to clean {p}: it resolves outside {root_real}",
+                file=sys.stderr,
+            )
+            continue
+        if target.is_symlink() or target.is_file():
+            target.unlink()
+        elif target.is_dir():
+            shutil.rmtree(target)
+    if in_head:
+        runner(["git", "checkout", "HEAD", "--", *in_head], root)
+
+
 def cmd_prepare(args, runner=run) -> int:
     """Build and gate the batch branch; push/create only when asked."""
     if args.skip_gates and args.create_pr:
@@ -537,34 +573,11 @@ def cmd_prepare(args, runner=run) -> int:
                 return 1
             merged = runner(["git", "merge", "--squash", fetched], root)
             if merged.returncode != 0:
-                # Squash merges write no MERGE_HEAD, so --abort cannot undo
-                # one. Reset only the paths this squash touched (plus the
-                # index) back to HEAD, preserving unrelated tracked edits.
-                # Paths the squash ADDED are absent from HEAD: `git checkout
-                # HEAD --` rejects them, so they would stay untracked and the
-                # next run would refuse the dirty tree. Remove exactly those.
                 touched = runner(
                     ["git", "diff", "--name-only", "-z", "--no-renames", "HEAD"], root
                 )
                 paths = [p for p in touched.stdout.split("\0") if p]
-                runner(["git", "reset"], root)
-                in_head: list[str] = []
-                added: list[str] = []
-                for p in paths:
-                    if runner(["git", "cat-file", "-e", f"HEAD:{p}"], root).returncode == 0:
-                        in_head.append(p)
-                    else:
-                        added.append(p)
-                if in_head:
-                    runner(["git", "checkout", "HEAD", "--", *in_head], root)
-                # The tree was clean before the squash, so every added path
-                # came from it.
-                for p in added:
-                    target = root / p
-                    if target.is_symlink() or target.is_file():
-                        target.unlink()
-                    elif target.is_dir():
-                        shutil.rmtree(target)
+                _discard_squash_leftovers(root, paths, runner)
                 _set_owned_tip(branch, root, runner)
                 print(
                     f"dependabot-batch: conflict applying #{pr['number']} ({head}); "
