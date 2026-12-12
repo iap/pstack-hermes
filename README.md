@@ -251,15 +251,16 @@ Layout and packaging details:
 - `deslop`, `control-ui`, `control-cli` are named by playbooks but ship outside
   this package; a verdict without its demanded live lane is incomplete, not clean
   (`no-comments`, `unslop`, `technical-writing` ship).
-- `orch frontier set` providers: `auto` (Graphite first, then GitHub-native PR
-  base/head topology), `graphite`, `github`, `local` (forge-free: discovers
-  branches from the local repository), and `gitlab` (reserved, not implemented).
-- Stack topology needs Graphite (`gt`) under an explicit `graphite` stack:
-  restacks, stack surgery, and the stack-aware merge queue have no hermes
-  equivalent. GitHub-native stacked PRs cover some stack operations; ordinary
-  base changes go through the forge. The `graphite` stack and the orch
-  `auto`/`graphite` providers are deprecated, with removal planned in a
-  future major release.
+- `orch frontier set` providers: `github`, `local` (forge-free: discovers
+  branches from the local repository), and `gitlab` (reserved, not
+  implemented). The `auto`/`graphite` providers are removed; a saved
+  `graphite` preset resolves as `github` with restacks incomplete.
+- Restacks have no provider since gt removal: restacks, stack surgery, and
+  the stack-aware merge queue have no hermes equivalent - record restacks
+  incomplete under `github`/`local` in Orchestrate runs during the staged
+  transition (standalone playbooks still resolve the panel stack until the
+  graphite offer is removed). GitHub-native stacked PRs cover some
+  stack operations; ordinary base changes go through the forge.
 - No `mcp.json` shipped: research skills use whichever MCP servers the session
   configures; unreachable sources are recorded as null findings, never invented.
 

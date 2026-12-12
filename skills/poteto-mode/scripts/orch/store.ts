@@ -89,10 +89,9 @@ export interface Frontier {
   readonly generation: number;
   readonly prs: readonly FrontierPr[];
   readonly lowestUnmerged: number | null;
-  readonly fallback?: readonly string[];
 }
 
-export type StackProvider = "auto" | "graphite" | "github" | "gitlab" | "local";
+export type StackProvider = "github" | "gitlab" | "local";
 
 export interface StandingLine {
   readonly number: number;
@@ -211,6 +210,7 @@ export interface Store {
   readonly frontier: {
     readonly set: (params: SetFrontierParams) => Promise<Frontier>;
     readonly show: () => Promise<Frontier>;
+    readonly clear: () => Promise<Frontier>;
   };
   readonly standing: {
     readonly show: () => Promise<readonly StandingLine[]>;
@@ -720,21 +720,10 @@ function parseFrontier(raw: string): Frontier {
       state,
     });
   }
-  let fallback: readonly string[] | undefined;
-  if (value.fallback !== undefined) {
-    if (
-      !isUnknownArray(value.fallback) ||
-      !value.fallback.every((entry) => typeof entry === "string")
-    ) {
-      throw new UserError("frontier.json has an invalid shape");
-    }
-    fallback = value.fallback as readonly string[];
-  }
   return {
     generation: value.generation,
     prs,
     lowestUnmerged: value.lowestUnmerged,
-    ...(fallback !== undefined ? { fallback } : {}),
   };
 }
 
@@ -982,174 +971,9 @@ function countLine(value: Counts): string {
     : entries.map(([name, count]) => `${name}=${count}`).join(", ");
 }
 
-const OPEN_GT_PR_STATUSES = new Set([
-  "Trunk branch locked",
-  "Changes requested",
-  "Waiting on PRs in this stack to merge",
-  "Waiting on downstack merge state",
-  "Draft",
-  "Required checks failed",
-  "Undergoing failure detection",
-  "Merge queue failed on current head commit",
-  "Handed off to merge queue...",
-  "Waiting on downstack",
-  "Merge conflicts",
-  "Needs reviewers",
-  "Needs approvals",
-  "Needs restack",
-  "Queued to merge...",
-  "Ready to merge",
-  "Ready to merge as stack",
-  "Rebasing...",
-  "Waiting on CI...",
-  "Stale, needs rebase onto trunk",
-  "Unresolved comments",
-  "Waiting on required CI",
-  "Waiting to merge...",
-]);
-
-interface GtPullRequest {
-  readonly pr: number;
-  readonly state: FrontierPrState;
-}
-
-interface GtFrontierEntry extends GtPullRequest {
-  readonly branches: string;
-}
-
 interface StackFrontierResult {
-  readonly provider: Exclude<StackProvider, "auto">;
+  readonly provider: StackProvider;
   readonly prs: readonly FrontierPr[];
-  readonly fallback?: readonly string[];
-}
-
-function parseGtPullRequest({
-  branch,
-  detail,
-}: {
-  branch: string;
-  detail: string;
-}): GtPullRequest {
-  const match =
-    /^(?:\[origin\] )?PR #([1-9]\d*)(?: \(([^)\r\n]+)\))?(?: .+)?$/.exec(
-      detail
-    );
-  const pr = Number(match?.[1] ?? 0);
-  if (match === null || !Number.isSafeInteger(pr)) {
-    throw new UserError(
-      `gt info output has an invalid PR row for branch ${branch}: ${detail}`
-    );
-  }
-  const status = match[2];
-  if (status === "Merged") {
-    return { pr, state: "MERGED" };
-  }
-  if (status === "Closed") {
-    return { pr, state: "CLOSED" };
-  }
-  if (status === undefined || OPEN_GT_PR_STATUSES.has(status)) {
-    return { pr, state: "OPEN" };
-  }
-  throw new UserError(
-    `gt info output has an unknown PR state for branch ${branch}: ${status}`
-  );
-}
-
-function parseGtBranches(raw: string): readonly string[] {
-  const branches: string[] = [];
-  const lines = raw.replace(/\r/g, "").split("\n");
-  for (const [index, line] of lines.entries()) {
-    if (line.length === 0) {
-      continue;
-    }
-    const branchMatch =
-      /^(?:│ )*[◯◉] +([^\s]+)((?: \([^()\r\n]*\))*)$/.exec(line);
-    if (branchMatch === null) {
-      throw new UserError(
-        `gt log short output has an unparseable line ${index + 1}: ${JSON.stringify(line)}`
-      );
-    }
-    const branch = branchMatch[1] ?? "";
-    if (branches.includes(branch)) {
-      throw new UserError(
-        `gt log short output contains duplicate branch ${branch}`
-      );
-    }
-    branches.push(branch);
-  }
-  const trunk = branches[0];
-  if (trunk === undefined) {
-    throw new UserError("gt log short output did not contain a stack");
-  }
-  return branches.slice(1);
-}
-
-function graphitePullRequest({
-  branch,
-  repo,
-}: {
-  branch: string;
-  repo: string;
-}): GtPullRequest {
-  let raw: string;
-  try {
-    raw = execFileSync("gt", ["--no-interactive", "info", branch], {
-      cwd: repo,
-      encoding: "utf8",
-      env: { ...process.env, NO_COLOR: "1" },
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-  } catch (error) {
-    throw new UserError(
-      `gt info ${branch} failed: ${errorMessage(error)}`
-    );
-  }
-  const rows = raw
-    .replace(/\r/g, "")
-    .split("\n")
-    .filter(
-      (line) =>
-        line.startsWith("PR #") || line.startsWith("[origin] PR #")
-    );
-  if (rows.length === 0) {
-    throw new UserError(
-      `gt info output branch ${branch} has no pull request; this clone's gt metadata may predate the submit, so resolve the frontier from the stacker's clone or after gt sync`
-    );
-  }
-  if (rows.length > 1) {
-    throw new UserError(
-      `gt info output contains multiple PRs for branch ${branch}`
-    );
-  }
-  return parseGtPullRequest({ branch, detail: rows[0] ?? "" });
-}
-
-function graphiteFrontier(repo: string): readonly GtFrontierEntry[] {
-  let raw: string;
-  try {
-    raw = execFileSync(
-      "gt",
-      ["--no-interactive", "log", "short", "--stack", "--reverse"],
-      {
-        cwd: repo,
-        encoding: "utf8",
-        env: { ...process.env, NO_COLOR: "1" },
-        stdio: ["ignore", "pipe", "pipe"],
-      }
-    );
-  } catch (error) {
-    throw new UserError(
-      `gt log short --stack --reverse failed: ${errorMessage(error)}`
-    );
-  }
-  const result = parseGtBranches(raw).map((branch) => ({
-    branches: branch,
-    ...graphitePullRequest({ branch, repo }),
-  }));
-  if (new Set(result.map((row) => row.pr)).size !== result.length) {
-    throw new UserError("gt info output contains duplicate pull requests");
-  }
-  return result;
 }
 
 interface GithubPr {
@@ -1158,6 +982,9 @@ interface GithubPr {
   readonly headRefOid: string;
   readonly baseRefName: string;
   readonly state: FrontierPrState;
+  readonly isCrossRepository: boolean;
+  readonly headRepositoryOwnerLogin: string | null;
+  readonly headRepositoryName: string | null;
 }
 
 function parseGithubPr(value: unknown, index: number): GithubPr {
@@ -1169,6 +996,28 @@ function parseGithubPr(value: unknown, index: number): GithubPr {
   const headRefOid = value.headRefOid;
   const baseRefName = value.baseRefName;
   const state = frontierPrStateOrNull(value.state);
+  const isCrossRepository = value.isCrossRepository;
+  const ownerRaw = value.headRepositoryOwner;
+  const repoRaw = value.headRepository;
+  const ownerLogin =
+    isRecord(ownerRaw) && typeof ownerRaw.login === "string"
+      ? ownerRaw.login
+      : null;
+  const repoName =
+    isRecord(repoRaw) && typeof repoRaw.name === "string" ? repoRaw.name : null;
+  const repoShapeBad =
+    (ownerRaw !== null &&
+      ownerRaw !== undefined &&
+      !isRecord(ownerRaw)) ||
+    (repoRaw !== null && repoRaw !== undefined && !isRecord(repoRaw)) ||
+    (isRecord(ownerRaw) &&
+      ownerRaw.login !== undefined &&
+      ownerRaw.login !== null &&
+      typeof ownerRaw.login !== "string") ||
+    (isRecord(repoRaw) &&
+      repoRaw.name !== undefined &&
+      repoRaw.name !== null &&
+      typeof repoRaw.name !== "string");
   if (
     typeof number !== "number" ||
     !Number.isSafeInteger(number) ||
@@ -1179,7 +1028,9 @@ function parseGithubPr(value: unknown, index: number): GithubPr {
     !/^[0-9a-f]{40}$/i.test(headRefOid) ||
     typeof baseRefName !== "string" ||
     baseRefName.trim().length === 0 ||
-    state === null
+    state === null ||
+    typeof isCrossRepository !== "boolean" ||
+    repoShapeBad
   ) {
     throw new UserError(`gh pr list row ${index + 1} has an invalid shape`);
   }
@@ -1189,6 +1040,9 @@ function parseGithubPr(value: unknown, index: number): GithubPr {
     headRefOid: headRefOid.toLowerCase(),
     baseRefName,
     state,
+    isCrossRepository,
+    headRepositoryOwnerLogin: ownerLogin,
+    headRepositoryName: repoName,
   };
 }
 
@@ -1203,7 +1057,7 @@ function githubPullRequests(repo: string): readonly GithubPr[] {
         "--state",
         "all",
         "--json",
-        "number,headRefName,baseRefName,state,headRefOid",
+        "number,headRefName,baseRefName,state,headRefOid,isCrossRepository,headRepository,headRepositoryOwner",
         "--limit",
         "100",
       ],
@@ -1242,7 +1096,7 @@ function githubPullRequestByNumber(
         "view",
         String(number),
         "--json",
-        "number,headRefName,baseRefName,state,headRefOid",
+        "number,headRefName,baseRefName,state,headRefOid,isCrossRepository,headRepository,headRepositoryOwner",
       ],
       {
         cwd: repo,
@@ -1285,12 +1139,22 @@ function githubFrontier(
   if (rows.length === 0) {
     throw new UserError("gh pr list did not return any pull requests");
   }
+  // Branch names alone do not identify a ref: a fork head and a same-named
+  // upstream branch are different refs. Qualify heads by repository; bases
+  // always live in the queried repo (`same:`), so a fork head never matches
+  // an upstream base (and a fork child targeting upstream still chains).
+  const headKeyOf = (row: GithubPr): string =>
+    row.isCrossRepository
+      ? `${row.headRepositoryOwnerLogin ?? "unknown"}/${row.headRepositoryName ?? "unknown"}:${row.headRefName}`
+      : `same:${row.headRefName}`;
+  const baseKeyOf = (row: GithubPr): string => `same:${row.baseRefName}`;
   const byHead = new Map<string, GithubPr>();
   for (const row of rows) {
-    if (byHead.has(row.headRefName)) {
-      throw new UserError(`gh pr list contains duplicate head branch ${row.headRefName}`);
+    const key = headKeyOf(row);
+    if (byHead.has(key)) {
+      throw new UserError(`gh pr list contains duplicate head branch ${key}`);
     }
-    byHead.set(row.headRefName, row);
+    byHead.set(key, row);
   }
   const candidates = pin === undefined
     ? rows
@@ -1302,7 +1166,7 @@ function githubFrontier(
         : `github stack discovery found none of the pinned PRs: ${pin.join(",")}`
     );
   }
-  const roots = candidates.filter((row) => !byHead.has(row.baseRefName));
+  const roots = candidates.filter((row) => !byHead.has(baseKeyOf(row)));
   if (roots.length !== 1) {
     throw new UserError(
       roots.length === 0
@@ -1319,10 +1183,11 @@ function githubFrontier(
       sha: current.headRefOid,
       state: current.state,
     });
-    const children = candidates.filter((row) => row.baseRefName === current?.headRefName);
+    const currentKey = headKeyOf(current);
+    const children = candidates.filter((row) => baseKeyOf(row) === currentKey);
     if (children.length > 1) {
       throw new UserError(
-        `github stack discovery found multiple children for ${current.headRefName}: ${children.map((row) => row.number).join(",")}`
+        `github stack discovery found multiple children for ${currentKey}: ${children.map((row) => row.number).join(",")}`
       );
     }
     current = children[0];
@@ -1333,37 +1198,6 @@ function githubFrontier(
   return result;
 }
 
-function branchSha({
-  branch,
-  repo,
-}: {
-  branch: string;
-  repo: string;
-}): string {
-  let raw: string;
-  try {
-    raw = execFileSync("git", ["rev-parse", branch], {
-      cwd: repo,
-      encoding: "utf8",
-      env: process.env,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-  } catch (error) {
-    throw new UserError(
-      `git rev-parse ${branch} failed: ${errorMessage(error)}`
-    );
-  }
-  const sha = raw.trim();
-  if (!/^[0-9a-f]{40,64}$/i.test(sha)) {
-    throw new UserError(`git rev-parse ${branch} returned an invalid SHA`);
-  }
-  return sha;
-}
-
-/**
- * Build a forge-free frontier from local branches: the current branch, its
- * ancestors, and its descendants, ordered bottom-to-top with PR sentinel 0.
- */
 export function localFrontier(repo: string): readonly FrontierPr[] {
   let currentBranch: string;
   try {
@@ -1449,18 +1283,9 @@ export function localFrontier(repo: string): readonly FrontierPr[] {
 
 function resolveFrontier(
   repo: string,
-  provider: StackProvider = "auto",
+  provider: StackProvider = "github",
   pin?: readonly number[]
 ): StackFrontierResult {
-  if (provider === "graphite") {
-    return {
-      provider,
-      prs: graphiteFrontier(repo).map((row) => ({
-        ...row,
-        sha: branchSha({ branch: row.branches, repo }),
-      })),
-    };
-  }
   if (provider === "github") {
     return { provider, prs: githubFrontier(repo, pin) };
   }
@@ -1470,33 +1295,7 @@ function resolveFrontier(
   if (provider === "local") {
     return { provider, prs: localFrontier(repo) };
   }
-  const failures: string[] = [];
-  const attempted: string[] = [];
-  for (const candidate of ["graphite", "github"] as const) {
-    attempted.push(candidate);
-    try {
-      const result = resolveFrontier(repo, candidate, pin);
-      if (pin !== undefined) {
-        const actual = result.prs.map((row) => row.pr);
-        const matches =
-          actual.length === pin.length &&
-          actual.every((pr, index) => pr === pin[index]);
-        if (!matches) {
-          failures.push(
-            `${candidate}: frontier does not match pinned PRs ${pin.join(",")}`
-          );
-          continue;
-        }
-      }
-      if (attempted.length > 1) {
-        return { ...result, fallback: attempted.slice(0, -1) };
-      }
-      return result;
-    } catch (error) {
-      failures.push(`${candidate}: ${errorMessage(error)}`);
-    }
-  }
-  throw new UserError(`auto stack provider failed (${failures.join("; ")})`);
+  throw new UserError(`unsupported stack provider: ${String(provider)}`);
 }
 
 function validateFrontierPin({
@@ -1841,9 +1640,6 @@ export function openStore(
           generation: old.generation + 1,
           prs,
           lowestUnmerged: prs.find((row) => row.state === "OPEN")?.pr ?? null,
-          ...(frontier.fallback !== undefined
-            ? { fallback: frontier.fallback }
-            : {}),
         };
         await atomicWrite(
           join(store, "frontier.json"),
@@ -1854,6 +1650,20 @@ export function openStore(
       show: async () => {
         ensureOpen();
         return readFrontier(store);
+      },
+      clear: async () => {
+        await beginWrite();
+        const old = await readFrontier(store);
+        const value: Frontier = {
+          generation: old.generation + 1,
+          prs: [],
+          lowestUnmerged: null,
+        };
+        await atomicWrite(
+          join(store, "frontier.json"),
+          `${JSON.stringify(value, null, 2)}\n`
+        );
+        return value;
       },
     },
     standing: {

@@ -104,63 +104,6 @@ async function makeGitStack(directory: string): Promise<{
   };
 }
 
-async function withFakeGt<T>({
-  directory,
-  operation,
-  output,
-}: {
-  directory: string;
-  operation: (outputPath: string) => Promise<T>;
-  output: string;
-}): Promise<T> {
-  const bin = join(directory, "bin");
-  const outputPath = join(directory, "gt-output.txt");
-  await mkdir(bin);
-  await writeFile(outputPath, output);
-  const repoReal = realpathSync(join(directory, "repo"));
-  const fake = join(bin, "fake.mjs");
-  await writeFile(
-    fake,
-    `import { readFileSync } from "node:fs";
-const args = process.argv.slice(2).join(" ");
-const cwd = process.cwd();
-if (cwd !== ${JSON.stringify(repoReal)}) {
-  console.error(\`gt ran outside the fixture repo: \${cwd}\`);
-  process.exit(2);
-}
-if (args === "--no-interactive log short --stack --reverse") {
-  process.stdout.write(readFileSync(${JSON.stringify(outputPath)}, "utf8"));
-} else if (args === "--no-interactive info stack/merged") {
-  process.stdout.write("stack/merged\\nPR #10 (Merged) merged change\\n");
-} else if (args === "--no-interactive info stack/closed") {
-  process.stdout.write("stack/closed\\nPR #13 (Closed) closed change\\n");
-} else if (args === "--no-interactive info stack/open") {
-  process.stdout.write("stack/open\\nPR #11 (Needs approvals) open change\\n");
-} else {
-  console.error(\`unexpected gt arguments: \${args}\`);
-  process.exit(2);
-}
-`);
-  const runtime = JSON.stringify(process.execPath);
-  const runtimeCmd = runtime.replace(/%/g, "%%");
-  await writeFile(join(bin, "gt"), `#!/bin/sh\nexec ${runtime} "$(dirname "$0")/fake.mjs" "$@"\n`);
-  await writeFile(join(bin, "gt.cmd"), `@echo off\n${runtimeCmd} "%~dp0\\fake.mjs" %*\n`);
-  await chmod(join(bin, "gt"), 0o755);
-  await chmod(join(bin, "gt.cmd"), 0o755);
-
-  const originalPath = process.env.PATH;
-  process.env.PATH = `${bin}${delimiter}${originalPath ?? ""}`;
-  try {
-    return await operation(outputPath);
-  } finally {
-    if (originalPath === undefined) {
-      delete process.env.PATH;
-    } else {
-      process.env.PATH = originalPath;
-    }
-  }
-}
-
 async function withFakeGh<T>({
   directory,
   operation,
@@ -174,18 +117,31 @@ async function withFakeGh<T>({
     readonly headRefOid: string;
     readonly baseRefName: string;
     readonly state: string;
+    readonly isCrossRepository?: boolean;
+    readonly headRepositoryOwner?: { readonly login: string } | null;
+    readonly headRepository?: { readonly name: string } | null;
   }[];
 }): Promise<T> {
   const bin = join(directory, "bin-gh");
   const outputPath = join(directory, "gh-prs.json");
   await mkdir(bin);
-  await writeFile(outputPath, JSON.stringify(pullRequests));
+  await writeFile(
+    outputPath,
+    JSON.stringify(
+      pullRequests.map((row) => ({
+        isCrossRepository: false,
+        headRepositoryOwner: { login: "iap" },
+        headRepository: { name: "pstack-hermes" },
+        ...row,
+      }))
+    )
+  );
   const fake = join(bin, "fake.mjs");
   await writeFile(
     fake,
     `import { readFileSync } from "node:fs";
 const args = process.argv.slice(2).join(" ");
-if (args === "pr list --state all --json number,headRefName,baseRefName,state,headRefOid --limit 100") {
+if (args === "pr list --state all --json number,headRefName,baseRefName,state,headRefOid,isCrossRepository,headRepository,headRepositoryOwner --limit 100") {
   process.stdout.write(readFileSync(${JSON.stringify(outputPath)}, "utf8"));
 } else if (args.startsWith("pr view ")) {
   const n = Number(args.split(" ")[2]);
@@ -464,70 +420,83 @@ describe("Store", () => {
     ]);
   });
 
-  it("resolves the ordered Graphite frontier and validates an optional pin", async () => {
+  it("rejects removed auto/graphite providers", async () => {
+    const { directory } = await initializedStore();
+    const stack = await makeGitStack(directory);
+    for (const provider of ["auto", "graphite"]) {
+      const shown = runCli(["--store", directory, "frontier", "set", "--repo", stack.repo, "--provider", provider]);
+      expect(shown.code).not.toBe(0);
+      expect(shown.stderr + shown.stdout).toContain("must be github, gitlab, or local");
+    }
+  }, 120000);
+
+  it("defaults to the github provider when none is passed", async () => {
     const { directory, store } = await initializedStore();
     const stack = await makeGitStack(directory);
-    const output = `◯ main
-◯ stack/merged
-◯ stack/closed
-◉ stack/open (current)
-`;
-
-    await withFakeGt({
+    await withFakeGh({
       directory,
-      output,
+      pullRequests: [
+        { number: 10, headRefName: "stack/merged", headRefOid: stack.mergedSha, baseRefName: "main", state: "MERGED" },
+      ],
       operation: async () => {
-        expect(await store.frontier.set({ repo: stack.repo })).toEqual({
-          generation: 1,
-          prs: [
-            {
-              pr: 10,
-              branches: "stack/merged",
-              sha: stack.mergedSha,
-              state: "MERGED",
-            },
-            {
-              pr: 13,
-              branches: "stack/closed",
-              sha: stack.closedSha,
-              state: "CLOSED",
-            },
-            {
-              pr: 11,
-              branches: "stack/open",
-              sha: stack.openSha,
-              state: "OPEN",
-            },
-          ],
-          lowestUnmerged: 11,
-        });
-        expect(
-          (
-            await store.frontier.set({
-              repo: stack.repo,
-              prs: [10, 13, 11],
-            })
-          ).generation
-        ).toBe(2);
-        expect((await store.frontier.show()).generation).toBe(2);
+        const frontier = await store.frontier.set({ repo: stack.repo });
+        expect(frontier.prs.map((row) => row.pr)).toEqual([10]);
+        expect(frontier.prs[0]?.sha).toBe(stack.mergedSha);
+      },
+    });
+  }, 120000);
+
+  it("does not chain a fork head to a same-named upstream base", async () => {
+    const { directory, store } = await initializedStore();
+    const stack = await makeGitStack(directory);
+    await withFakeGh({
+      directory,
+      pullRequests: [
+        { number: 30, headRefName: "feature", headRefOid: stack.openSha, baseRefName: "main", state: "OPEN", isCrossRepository: true, headRepositoryOwner: { login: "forker" }, headRepository: { name: "pstack-hermes" } },
+        { number: 31, headRefName: "stack/open", headRefOid: stack.openSha, baseRefName: "feature", state: "OPEN" },
+      ],
+      operation: async () => {
         await expect(
-          store.frontier.set({
-            repo: stack.repo,
-            prs: [10, 11, 12],
-          })
-        ).rejects.toThrow("frontier does not match pinned PRs 10,11,12");
-        await expect(
-          store.frontier.set({
-            repo: stack.repo,
-            prs: [13, 10, 11],
-          })
-        ).rejects.toThrow("frontier does not match pinned PRs 13,10,11");
-        await expect(
-          store.frontier.set({
-            repo: stack.repo,
-            prs: [10, 10],
-          })
-        ).rejects.toThrow("--prs must not contain duplicates");
+          store.frontier.set({ repo: stack.repo, provider: "github" })
+        ).rejects.toThrow("multiple root PRs");
+      },
+    });
+  }, 120000);
+
+  it("chains a fork child onto its upstream parent branch", async () => {
+    const { directory, store } = await initializedStore();
+    const stack = await makeGitStack(directory);
+    await withFakeGh({
+      directory,
+      pullRequests: [
+        { number: 10, headRefName: "stack/merged", headRefOid: stack.mergedSha, baseRefName: "main", state: "MERGED" },
+        { number: 32, headRefName: "topic", headRefOid: stack.openSha, baseRefName: "stack/merged", state: "OPEN", isCrossRepository: true, headRepositoryOwner: { login: "forker" }, headRepository: { name: "pstack-hermes" } },
+      ],
+      operation: async () => {
+        const frontier = await store.frontier.set({ repo: stack.repo, provider: "github" });
+        expect(frontier.prs.map((row) => row.pr)).toEqual([10, 32]);
+      },
+    });
+  }, 120000);
+
+  it("clears a seeded frontier to no active PRs", async () => {
+    const { directory, store } = await initializedStore();
+    const stack = await makeGitStack(directory);
+    await withFakeGh({
+      directory,
+      pullRequests: [
+        { number: 10, headRefName: "stack/merged", headRefOid: stack.mergedSha, baseRefName: "main", state: "OPEN" },
+      ],
+      operation: async () => {
+        const seeded = await store.frontier.set({ repo: stack.repo, provider: "github" });
+        expect(seeded.generation).toBe(1);
+        expect(seeded.lowestUnmerged).toBe(10);
+        const cleared = await store.frontier.clear();
+        expect(cleared).toEqual({ generation: 2, prs: [], lowestUnmerged: null });
+        expect(await store.frontier.show()).toEqual(cleared);
+        const shown = runCli(["--store", directory, "frontier", "show"]);
+        expect(shown.stdout).toContain("prs=none");
+        expect(shown.stdout).toContain("lowest-unmerged=none");
       },
     });
   }, 120000);
@@ -630,54 +599,6 @@ describe("Store", () => {
     });
   }, 120000);
 
-  it("falls back from a mismatched Graphite pin to the pinned GitHub chain", async () => {
-    const { directory, store } = await initializedStore();
-    const stack = await makeGitStack(directory);
-    const output = `◯ main
-◯ stack/merged
-◯ stack/closed
-◉ stack/open (current)
-`;
-    await withFakeGt({
-      directory,
-      output,
-      operation: async () => {
-        await withFakeGh({
-          directory,
-          pullRequests: [
-            {
-              number: 10,
-              headRefName: "stack/merged",
-              headRefOid: stack.mergedSha,
-              baseRefName: "main",
-              state: "MERGED",
-            },
-            {
-              number: 11,
-              headRefName: "stack/open",
-              headRefOid: stack.openSha,
-              baseRefName: "stack/merged",
-              state: "OPEN",
-            },
-          ],
-          operation: async () => {
-            const frontier = await store.frontier.set({
-              repo: stack.repo,
-              prs: [10, 11],
-            });
-            expect(frontier.prs.map((row) => row.pr)).toEqual([10, 11]);
-            expect(frontier.fallback).toEqual(["graphite"]);
-            expect((await store.frontier.show()).fallback).toEqual([
-              "graphite",
-            ]);
-            const shown = runCli(["--store", directory, "frontier", "show"]);
-            expect(shown.stdout).toContain("fallback=graphite");
-          },
-        });
-      },
-    });
-  }, 120000);
-
   it("fetches pinned PRs by number, ignoring unrelated list rows", async () => {
     const { directory, store } = await initializedStore();
     const stack = await makeGitStack(directory);
@@ -746,23 +667,6 @@ describe("Store", () => {
           prs: [],
           lowestUnmerged: null,
         });
-      },
-    });
-  }, 120000);
-
-  it("rejects unparseable Graphite output loudly", async () => {
-    const { directory, store } = await initializedStore();
-    const stack = await makeGitStack(directory);
-
-    await withFakeGt({
-      directory,
-      output: "◯ main\nthis line is not Graphite output\n",
-      operation: async () => {
-        await expect(
-          store.frontier.set({ repo: stack.repo })
-        ).rejects.toThrow(
-          'gt log short output has an unparseable line 2: "this line is not Graphite output"'
-        );
       },
     });
   }, 120000);
