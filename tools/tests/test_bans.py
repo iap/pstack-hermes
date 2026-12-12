@@ -751,3 +751,21 @@ def test_scan_entry_cap_stops_iterating_lazily(tmp_path, monkeypatch):
     # skills/ entries come first) is the last one pulled; the remaining
     # files in the over-cap directory are never iterated.
     assert pulled[0] <= 11
+
+
+def test_scan_skips_link_whose_target_path_crosses_regular_file(tmp_path):
+    # A link pointing *through* a regular file raises NotADirectoryError
+    # on probe — same broken-link class, must skip not abort the scan.
+    pkg = tmp_path / "pkg"
+    ok = pkg / "skills" / "ok"
+    ok.mkdir(parents=True)
+    (ok / "real.txt").write_text("clean\n", encoding="utf-8")
+    (pkg / "plugin.json").write_text("{}", encoding="utf-8")
+    try:
+        (ok / "through").symlink_to(ok / "real.txt" / "child", target_is_directory=True)
+    except OSError:
+        pytest.skip("symlink creation not permitted on this host")
+
+    paths = [rel for rel, _text in bans.iter_text_files(pkg)]
+
+    assert "skills/ok/real.txt" in paths
