@@ -227,7 +227,14 @@ Edit `skills/hermesbot/SKILL.md` directly. Validate.
    against the merged commit: `python tools/evals/install_smoke.py --ref
    <merged-sha>`. It installs, enables, doctors, removes, re-pins and updates
    the tree users actually receive. A release that cannot be enabled is not
-   releasable (#205 shipped because this step did not exist).
+   releasable (#205 shipped because this step did not exist). Note: the smoke
+   fixture disables install scanning in its throwaway home (#399) and warns
+   loudly; a lifecycle PASS proves the lifecycle only, not fresh-default
+   installability. Before tagging, also run a separate install-and-enable
+   check of the same SHA in a fresh hermes home with scanning left at its
+   default - or record an explicit release exception referencing #399 when
+   blocked upstream. A lifecycle PASS does not satisfy the default-install
+   check.
 3. Create a **signed, annotated** `v*` tag on that source commit and push it. The release is then **dispatched
    from `master` (`release` workflow → `Run workflow` → tag `vX.Y.Z`)**, not
    fired from the tag-push itself: workflows triggered by a tag push run the
