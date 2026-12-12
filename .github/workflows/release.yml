@@ -29,6 +29,13 @@ on:
 permissions:
   contents: write
 
+# Two dispatches for the same tag would race on the same `gh release create`
+# name and one would fail after packaging. Serialize per tag instead; a
+# different tag may still run in parallel.
+concurrency:
+  group: release-${{ inputs.tag }}
+  cancel-in-progress: false
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -112,6 +119,33 @@ jobs:
           cat "$RUNNER_TEMP/tag-gpg.err" >&2
           exit 1
 
+      # Ancestry proves the tag's commit is on master; it does not prove the
+      # commit was ever validated. A tag can point at a commit pushed with
+      # bypassed checks, so require the same workflows that gate a merge
+      # (see the Master ruleset) to have completed successfully for it.
+      - name: "Release gate: tagged commit passed CI"
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # --slurp makes paginated pages one JSON array of page objects.
+          runs="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$PEELED_SHA&per_page=100")" || {
+            echo "::error::could not list workflow runs for $PEELED_SHA; refusing to release" >&2
+            exit 1
+          }
+          # Workflow names are the contract: `ci` and `validate-gold` are the
+          # workflows whose jobs the Master ruleset requires. The latest run
+          # per name wins so a successful re-run supersedes a failed attempt.
+          for wf in ci validate-gold; do
+            conclusion="$(jq -r --arg wf "$wf" '[.[] | .workflow_runs[] | select(.name == $wf)] | sort_by(.id) | last | .conclusion // "missing"' <<<"$runs")"
+            if [ "$conclusion" != "success" ]; then
+              echo "::error::tagged commit $PEELED_SHA: workflow '$wf' is '$conclusion', not success; refusing to release" >&2
+              exit 1
+            fi
+            echo "workflow '$wf' on $PEELED_SHA: success"
+          done
+
       # The master-side gate passed: the tag's object is pinned and its peeled
       # commit is on master. The workspace now switches to exactly that commit
       # for building and publishing; tag-controlled content only ever runs after
@@ -154,11 +188,22 @@ jobs:
 
       - name: Verify release source
         shell: bash
+        env:
+          TAG_NAME: ${{ inputs.tag }}
         run: |
           set -euo pipefail
           git fetch origin master
           source_sha="$(git rev-parse HEAD)"
           git merge-base --is-ancestor "$source_sha" origin/master
+          # The tag names the artifact: a tag that disagrees with plugin.json
+          # publishes a mislabeled zip, and tags are never moved to fix it.
+          pkg_version="$(python3 -c 'import json; print(json.load(open("plugin.json"))["version"])')"
+          tag_version="${TAG_NAME#v}"
+          if [ "$tag_version" != "$pkg_version" ]; then
+            echo "::error::tag $TAG_NAME does not match plugin.json version $pkg_version; refusing to package a mislabeled release" >&2
+            exit 1
+          fi
+          echo "tag $TAG_NAME matches plugin.json version $pkg_version"
           # The tagged commit IS the package: the repository root ships, and
           # there is no second publishing branch to compare against. A missing
           # path aborts here, before anything is packaged.
