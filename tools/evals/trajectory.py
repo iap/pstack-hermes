@@ -518,51 +518,74 @@ _IGNORE_OPTS = {"--ignore", "--ignore-glob"}
 
 
 def _parse_test_segment(segment: str):
-    """Split a strict test segment into (positionals, narrowing, ignore_values)."""
+    """Split a strict test segment into (positionals, narrowing, ignore_values).
+
+    Option values are parsed token-by-token so a declared filename that
+    appears only as an --ignore value (or behind -k/-m/lf selectors) never covers.
+    Positional paths are resolved against the credited call's effective working directory
+    (workdir arg, else the fixture project) and compared with the declared fixture paths;
+    a slashless token matches by basename only under the project-cwd assumption.
+    Bare discovery (no positionals, no narrowing options, no foreign workdir) covers the whole suite.
+
+    Path case is preserved in positional tokens so that comparison against filesystem paths
+    remains accurate on case-insensitive systems (macOS).
+    """
     positionals: list[str] = []
     ignore_values: list[str] = []
     narrowing = False
-    tokens = segment.lower().split()
+    # Split without lowercasing to preserve path case for proper comparison against filesystem paths.
+    # Lowercase tokens only when comparing against known option sets.
+    tokens = segment.split()
     # Skip the runner invocation itself (wrappers included): only tokens
     # after pytest/py.test (or npm/cargo/go/make `test`) are operands.
-    start = 0
+    start_idx = 0
     for idx, tok in enumerate(tokens):
-        if tok in ("pytest", "py.test"):
-            start = idx + 1
+        lower_tok = tok.lower()
+        if lower_tok in ("pytest", "py.test"):
+            start_idx = idx + 1
             break
-        if tok == "test" and idx > 0 and tokens[idx - 1] in ("npm", "bun", "yarn", "pnpm", "cargo", "go", "make"):
-            start = idx + 1
+        if lower_tok == "test" and idx > 0 and tokens[idx - 1].lower() in (
+            "npm",
+            "bun",
+            "yarn",
+            "pnpm",
+            "cargo",
+            "go",
+            "make",
+        ):
+            start_idx = idx + 1
             break
-    tokens = tokens[start:]
+    tokens = tokens[start_idx:]
     i = 0
     while i < len(tokens):
         tok = tokens[i]
-        if tok.startswith("--") and "=" in tok:
-            opt, _, val = tok.partition("=")
+        lower_tok = tok.lower()
+        if lower_tok.startswith("--") and "=" in tok:
+            opt, _, val = lower_tok.partition("=")
             if opt in _NARROWING_OPTS:
                 narrowing = True
             if opt in _IGNORE_OPTS:
                 ignore_values.append(val)
             i += 1
             continue
-        if tok in _VALUE_OPTS:
-            if tok in _NARROWING_OPTS:
+        if lower_tok in _VALUE_OPTS:
+            if lower_tok in _NARROWING_OPTS:
                 narrowing = True
-            if tok in _IGNORE_OPTS and i + 1 < len(tokens):
+            if lower_tok in _IGNORE_OPTS and i + 1 < len(tokens):
                 ignore_values.append(tokens[i + 1])
             i += 2
             continue
-        if tok.startswith("-") and not tok.startswith("--") and len(tok) > 2:
+        if lower_tok.startswith("-") and not lower_tok.startswith("--") and len(tok) > 2:
             # Attached short-option value, e.g. -kfoo or -munit.
-            if tok[:2] in _VALUE_OPTS:
-                if tok[:2] in _NARROWING_OPTS:
+            if lower_tok[:2] in _VALUE_OPTS:
+                if lower_tok[:2] in _NARROWING_OPTS:
                     narrowing = True
             i += 1
             continue
-        if tok.startswith("-"):
+        if lower_tok.startswith("-"):
             i += 1
             continue
-        positionals.append(tok)
+        positionals.append(tok)  # Keep original case of path tokens
         i += 1
     return positionals, narrowing, ignore_values
 
@@ -617,7 +640,7 @@ def _segment_covers_expected(
         for tok in positionals:
             core = token_core(tok)
             if "/" not in core and "\\" not in core:
-                if core == base_name:
+                if core.lower() == base_name.lower():
                     return True
                 continue
             if _norm_joined(base, core) == declared:
