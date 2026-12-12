@@ -128,10 +128,13 @@ skill teaches this redirect; load it before translating a request.
   `hermes profile create poteto --no-skills` skips nonessential bundled
   skills (essentials such as the host `hermes-agent` skill still seed) and
   leaves messaging channels behind. Credential mirroring is **on by
-  default**: the launch profile's `.env` keys and model are mirrored into
-  the new profile (auth stays shared unless the profile gets its own) -
-  pass `--no-credentials` for a no-copy profile, noting it also skips model
-  seeding while shared default-profile logins may remain reachable. Then
+  default but best-effort**: the launch profile's `.env` keys and model are
+  mirrored into the new profile (auth stays shared unless the profile gets
+  its own) - pass `--no-credentials` for a no-copy profile, noting it also
+  skips model seeding while shared default-profile logins may remain
+  reachable. Do not rely on the mirror without verifying the target `.env`
+  (a fresh profile was observed with an empty `.env` and a first-chat 401
+  on Hermes 2026.9.24, even though the model carried over). Then
   install only this package into it and verify the `poteto-mode` consumer
   before writing a panel; restart with `hermes -p poteto chat`.
 - **Readiness pits**: check `skills.disabled` and the target platform's

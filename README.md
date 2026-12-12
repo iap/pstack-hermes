@@ -103,6 +103,17 @@ hermes plugins install iap/pstack-hermes --ref <40-char-commit-sha> --force --en
 
 GitHub Releases record the package SHA for each immutable root install.
 
+**Windows long-path installs:** if `hermes plugins enable pstack` fails with
+`WinError 3` / "cannot find the path specified" during admission sync, your
+`HERMES_HOME` path is likely deep enough that Hermes's staging paths exceed
+the 260-char Windows path limit (the package's own longest tracked paths are
+~83 chars from the package root, under `skills/statechart/scripts/test/`).
+The install itself can succeed in this state while the plugin stays
+disabled. Workaround (verified): install into a profile under a short home
+path (e.g. `C:\huj`) — `plugins install` + `plugins enable` then succeed and
+`plugins doctor pstack --ci` passes. Enabling Windows long-path support
+(`LongPathsEnabled`) also avoids the limit where policy allows it.
+
 ## Setup
 
 1. Verify the installed copy from outside any checkout:
