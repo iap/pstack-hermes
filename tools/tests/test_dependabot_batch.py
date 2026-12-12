@@ -930,6 +930,47 @@ def test_prepare_aborts_squash_on_conflict(capsys):
     assert "conflict applying #267" in capsys.readouterr().err
 
 
+def test_prepare_conflict_removes_paths_added_by_the_squash(capsys, tmp_path):
+    # `git reset` leaves paths the squash ADDED untracked, and
+    # `git checkout HEAD --` rejects them; the next run would refuse the
+    # dirty tree. The cleanup must unlink exactly those added paths.
+    ndjson = "\n".join(json.dumps(row) for row in RAW)
+    base = "1" * 40
+    added = tmp_path / "newer.toml"
+    added.write_text("x", encoding="utf-8")
+    runner = FakeRunner(
+        [
+            ("gh api --paginate", _proc(0, ndjson, "")),
+            ("git status --porcelain", _proc(0, "", "")),
+            ("git fetch origin --prune", _proc(0, "", "")),
+            ("git fetch --no-prune --no-prune-tags origin dependabot/", _proc(0, "", "")),
+            ("git rev-parse --verify --quiet refs/heads/", _proc(1, "", "")),
+            ("git rev-parse --verify --quiet refs/remotes/origin/", _proc(1, "", "")),
+            ("git switch -c ", _proc(0, "", "")),
+            ("git rev-parse HEAD", [_proc(0, base + "\n"), _proc(0, base + "\n")]),
+            ("git rev-parse FETCH_HEAD", _proc(0, OID_267 + "\n")),
+            ("git merge --squash ", _proc(1, "", "conflict")),
+            (
+                "git diff --name-only -z --no-renames HEAD",
+                _proc(0, "uv.lock\0newer.toml\0", ""),
+            ),
+            ("git reset ", _proc(0, "", "")),
+            ("git cat-file -e HEAD:newer.toml", _proc(1, "", "")),
+            ("git checkout HEAD -- uv.lock", _proc(0, "", "")),
+        ]
+    )
+    args = SimpleNamespace(
+        repo=REPO, root=tmp_path, date="2026-12-08", base="master",
+        branch="", push=False, create_pr=False, skip_gates=False,
+    )
+    assert dependabot_batch.cmd_prepare(args, runner) == 1
+    assert not added.exists()
+    joined = [" ".join(call) for call in runner.calls]
+    assert "git checkout HEAD -- uv.lock" in joined
+    assert not any(line.startswith("git checkout") and "newer.toml" in line for line in joined)
+    assert "conflict applying #267" in capsys.readouterr().err
+
+
 def test_close_rejects_unpinned_supersedes_entry():
     body = {"body": "<!-- supersedes: #267 -->", "state": "MERGED", "mergedAt": "2026-12-08"}
     runner = FakeRunner(

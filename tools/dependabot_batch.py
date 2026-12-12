@@ -33,6 +33,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -539,13 +540,31 @@ def cmd_prepare(args, runner=run) -> int:
                 # Squash merges write no MERGE_HEAD, so --abort cannot undo
                 # one. Reset only the paths this squash touched (plus the
                 # index) back to HEAD, preserving unrelated tracked edits.
+                # Paths the squash ADDED are absent from HEAD: `git checkout
+                # HEAD --` rejects them, so they would stay untracked and the
+                # next run would refuse the dirty tree. Remove exactly those.
                 touched = runner(
                     ["git", "diff", "--name-only", "-z", "--no-renames", "HEAD"], root
                 )
                 paths = [p for p in touched.stdout.split("\0") if p]
                 runner(["git", "reset"], root)
-                if paths:
-                    runner(["git", "checkout", "HEAD", "--", *paths], root)
+                in_head: list[str] = []
+                added: list[str] = []
+                for p in paths:
+                    if runner(["git", "cat-file", "-e", f"HEAD:{p}"], root).returncode == 0:
+                        in_head.append(p)
+                    else:
+                        added.append(p)
+                if in_head:
+                    runner(["git", "checkout", "HEAD", "--", *in_head], root)
+                # The tree was clean before the squash, so every added path
+                # came from it.
+                for p in added:
+                    target = root / p
+                    if target.is_symlink() or target.is_file():
+                        target.unlink()
+                    elif target.is_dir():
+                        shutil.rmtree(target)
                 _set_owned_tip(branch, root, runner)
                 print(
                     f"dependabot-batch: conflict applying #{pr['number']} ({head}); "
