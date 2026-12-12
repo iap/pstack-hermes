@@ -1464,6 +1464,23 @@ def test_binding_ignore_casefold_collision_distinct_files(tmp_path):
     )
 
 
+def test_binding_ignore_normalized_distinct_files(tmp_path):
+    composed = "test_caf\u00e9.py"
+    decomposed = "test_cafe\u0301.py"
+    (tmp_path / composed).write_text("# composed\n", encoding="utf-8")
+    (tmp_path / decomposed).write_text("# decomposed\n", encoding="utf-8")
+    names = {p.name for p in tmp_path.iterdir()}
+    if composed not in names or decomposed not in names:
+        pytest.skip("volume does not store both spellings as distinct entries")
+    # Ignoring the decomposed twin must not deny credit for the composed file.
+    assert trajectory._segment_covers_expected(
+        f"pytest -q --ignore={decomposed} ./{composed}",
+        [composed],
+        tmp_path,
+        workdir=str(tmp_path),
+    )
+
+
 def test_binding_nested_case_variant_alias_gets_no_credit(tmp_path):
     real_sub = tmp_path / "Real" / "Sub"
     real_sub.mkdir(parents=True)
