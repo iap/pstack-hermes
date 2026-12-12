@@ -142,13 +142,20 @@ commit and is never treated as a current-head verdict.
   and release classification on the current head, then retry the same
   command once - rate limiting: check capacity and wait for the reported
   ETA first; seat/installation: retry only after the cause is fixed; no
-  reviewable files: do not retry (see the tree guard below). Ambiguous
+  reviewable files: do not retry (see the tree guard below). If release
+  classification changed since the attempt (ordinary vs release), stop and
+  escalate without posting another command. A confirmed
+  no-reviewable-files result takes no retry: record the maintainer
+  disposition (Gate exemption) and proceed only with it. Ambiguous
   consumption or a second skip escalates to the maintainer.
 - `neutral` - rate-limited or reviewed nothing. Run `@coderabbitai rate limit`
   (free, does not consume a review) and use the ETA it reports; there is no
-  fixed cooldown to assume. Record the ETA, wait, then use the single
-  PR-wide recovery retry (only after confirming the rate-limited attempt
-  consumed no review). Do not re-trigger without that confirmation, on any
+  fixed cooldown to assume. Branch on the confirmed cause first: a response confirming no reviewable
+  files (not rate limiting) skips the ETA path entirely and goes straight
+  to the maintainer disposition above, with no retry. For confirmed rate
+  limiting, record the ETA, wait, then use the single PR-wide recovery
+  retry (only after confirming the rate-limited attempt consumed no
+  review). Do not re-trigger without that confirmation, on any
   head. A second `NEUTRAL` escalates to the maintainer. The `gh` check bucket may still
   read `skipping`/`pending` while CodeRabbit is rate-limited; trust the request
   response over the bucket.
@@ -202,8 +209,10 @@ at most one requested review is in flight repo-wide across devices.
    retry, only after confirming the failed attempt consumed no review
    (rate-limit/skip response and no review comment or thread from it) and
    rechecking Bot-1 clean and release classification on the current head.
-   Ambiguous consumption or a second skip escalates; a push never earns a
-   fresh retry.
+   If release classification changed since the attempt, stop and escalate
+   without posting another command (neither repeating incremental nor
+   switching to full). Ambiguous consumption or a second skip escalates; a
+   push never earns a fresh retry.
 3. Post exactly one whole-comment command: `@coderabbitai review`, or
    `@coderabbitai full review` instead iff this is a release PR. Never post
    both, and never re-trigger after fixes, on new heads, or in closure -
@@ -504,12 +513,15 @@ Qodo's open-PR review is recorded at its own commit and is not a
 current-head verdict. Never post a Qodo trigger in the automatic setup.
 To verify the standing review that posted only a check run (no new
 review object): confirm the `coderabbit` check from the `coderabbitai` app
-on this PR and head concluded `success`, is not a no-op or rate-limit
-response (Tooling check-runs query below), is tied to this PR by its
-details/output link or by CodeRabbit's completion comment on this PR, and
-that no review threads remain unresolved. Neither an old review object nor a standalone pre-merge
-check proves current coverage, and when no review was requested no
-fallback verdict is needed.
+concluded `success` on the SHA it actually reviewed, is not a no-op or
+rate-limit response (Tooling check-runs query below, with `filter=all`),
+and is tied to this PR under the association rule in Tooling (explicit
+`pull_requests` mismatch rejects; absent metadata needs a run-specific
+link or a genuine completion comment binding that exact run), and that no
+review threads remain unresolved. Compare the reviewed SHA to the live
+head separately: equal is current, older is stale (drain, never clean -
+see Standing trigger head-change rule). Neither an old review object nor a standalone pre-merge
+check proves current coverage.
 
 Reply in the same thread:
 
@@ -543,17 +555,27 @@ gh pr view "$PR" --json headRefOid,mergeStateStatus,statusCheckRollup
 gh pr checks "$PR"
 ```
 
-CodeRabbit check state for the head (paginated, so a run on a later page is not
-missed):
+CodeRabbit check state (paginated `filter=all`, so superseded runs stay
+visible — the API default `filter=latest` hides an earlier failed attempt
+behind a newer skipped retry; query the trigger-time SHA when the live
+head has moved):
 
 ```sh
-gh api --paginate "repos/$OWNER/$REPO/commits/$(gh pr view "$PR" --json headRefOid -q .headRefOid)/check-runs?per_page=100" \
+SHA=$(gh pr view "$PR" --json headRefOid -q .headRefOid)  # or the trigger-time/reviewed SHA from the ledger
+gh api --paginate "repos/$OWNER/$REPO/commits/$SHA/check-runs?per_page=100&filter=all" \
   --jq '.check_runs[] | select((.name|test("CodeRabbit";"i")) or .app.slug == "coderabbitai") | {id, name, head_sha, html_url, details_url, pull_requests: [.pull_requests[]? | {number, url, html_url}], started_at, app: .app.slug, status, conclusion, title: .output.title, summary: .output.summary}'
 ```
 
-Match before attesting: `head_sha` equals `headRefOid`, and
-`pull_requests` contains this PR (or `html_url`/`details_url`/output links
-this PR). If none of those fields ties the run to this PR and head, leave
+Association rule (manual attestation; the gate parses only
+`pull_requests` plus the `details_url` PR number, so link/comment evidence
+attests for a human checker but does not change what the gate counts):
+reject a run when nonempty `pull_requests` metadata names only other PRs -
+a link elsewhere never overrides an explicit mismatch. When metadata is
+absent, accept only a run-specific link (`html_url`/`details_url`/output
+naming this PR) or a genuine CodeRabbit completion comment binding that
+exact run to this PR; a bare mention is not proof. Match `head_sha` to the
+reviewed SHA returned by the query, then compare that SHA to the live head
+separately (current vs stale). If no field ties the run to this PR, leave
 the verdict unverified (see SHA check).
 
 A retry can leave several runs on one head: the newest run per app is the one
