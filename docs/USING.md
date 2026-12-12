@@ -123,7 +123,7 @@ welcome as PRs there.
 > [!WARNING]
 > **Anti-pattern:** using Hermes learning / `skill_manage` to "fix" or evolve
 > **stock** pstack skills inside the plugin install (including namespaced
-> `agent-plugin-pstack-…` skills). Plugin updates collide with those edits. Put improvements on a tap, a fork, or local skills instead.
+> `pstack:…` skills). Plugin updates collide with those edits. Put improvements on a tap, a fork, or local skills instead.
 
 > [!WARNING]
 > Keep the hermes vocabulary when editing skills — `delegate_task`,

@@ -221,3 +221,97 @@ def test_encoding_flags_utf16_at_required_launcher_path(tmp_path):
 
     assert rep.failed
     assert any("watch-pr" in m for m in rep.failed)
+
+
+def test_path_length_gate_flags_overlong_package_path(tmp_path):
+    deep = tmp_path / "skills" / "demo" / ("a" * 95)
+    deep.mkdir(parents=True)
+    (deep / "SKILL.md").write_text("---\nname: demo\ndescription: demo\n---\n")
+
+    rep = validate.Report()
+    validate.check_path_lengths(tmp_path, rep)
+
+    assert rep.failed
+    assert any("MAX_PATH" in m for m in rep.failed)
+
+
+def test_path_length_gate_passes_short_paths_and_ignores_generated_deps(tmp_path):
+    skill = tmp_path / "skills" / "demo" / "SKILL.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_text("---\nname: demo\ndescription: demo\n---\n")
+    generated = tmp_path / "skills" / "poteto-mode" / "scripts" / "node_modules" / ("b" * 100)
+    generated.mkdir(parents=True)
+    (generated / "x.md").write_text("generated\n")
+
+    rep = validate.Report()
+    validate.check_path_lengths(tmp_path, rep)
+
+    assert not rep.failed
+    assert any("longest path" in m for m in rep.passed)
+
+
+def test_path_length_gate_tracked_branch_and_boundary():
+    # Tracked branch (the CI shape): shallow path, exactly at the limit
+    # passes, one over fails (deep fixtures belong to the ancestor test).
+    def rel_of_len(n):
+        filler = n - len("skills/") - len(".txt")
+        return f"skills/{'a' * filler}.txt"
+
+    at = rel_of_len(validate.MAX_PACKAGE_PATH)
+    assert len(at) == validate.MAX_PACKAGE_PATH
+    rep = validate.Report()
+    validate.check_path_lengths(Path("."), rep, tracked={at})
+    assert not rep.failed
+
+    over = rel_of_len(validate.MAX_PACKAGE_PATH + 1)
+    rep = validate.Report()
+    validate.check_path_lengths(Path("."), rep, tracked={over})
+    assert rep.failed
+    assert any(over in m for m in rep.failed)
+
+
+def test_path_length_gate_counts_utf16_units_not_code_points():
+    # 59 supplementary-plane chars: 72 code points but 131 UTF-16 units.
+    rel = "assets/" + ("\U0001f600" * 59) + ".txt"
+    assert len(rel) <= validate.MAX_PACKAGE_PATH
+    rep = validate.Report()
+    validate.check_path_lengths(Path("."), rep, tracked={rel})
+    assert rep.failed
+    assert any("assets/" in m for m in rep.failed)
+
+
+def test_path_length_gate_flags_untracked_zip_root_file(tmp_path):
+    deep = tmp_path / "assets" / ("c" * 95)
+    deep.mkdir(parents=True)
+    (deep / "f.txt").write_text("x\n")
+
+    rep = validate.Report()
+    validate.check_path_lengths(tmp_path, rep, tracked=set())
+
+    assert rep.failed
+    assert any("assets/" in m for m in rep.failed)
+
+
+def test_path_length_gate_covers_tracked_docs_paths():
+    rel = "docs/" + ("d" * 90) + ".md"
+    rep = validate.Report()
+    validate.check_path_lengths(Path("."), rep, tracked={rel})
+    assert rep.failed
+    assert any(rel in m for m in rep.failed)
+
+
+def test_path_length_gate_checks_directory_ancestors():
+    # File within the 88 budget, but its ancestor dir exceeds the
+    # lower legacy directory-creation budget.
+    over_dir = "skills/" + ("a" * 71)  # 78 units > MAX_DIR_PATH
+    rel = over_dir + "/f.txt"
+    assert len(rel) <= validate.MAX_PACKAGE_PATH
+    rep = validate.Report()
+    validate.check_path_lengths(Path("."), rep, tracked={rel})
+    assert rep.failed
+    assert any(over_dir + "/" in m for m in rep.failed)
+
+    at_dir = "skills/" + ("a" * 70)  # exactly MAX_DIR_PATH
+    rep = validate.Report()
+    validate.check_path_lengths(Path("."), rep, tracked={at_dir + "/f.txt"})
+    assert not rep.failed
