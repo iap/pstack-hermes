@@ -37,6 +37,7 @@ import json
 import os
 import re
 import sqlite3
+import unicodedata
 from pathlib import Path
 
 READ_TOOLS = {"read_file"}
@@ -599,33 +600,63 @@ def _norm_joined(base: Path | None, rel: str) -> str:
     return os.path.normcase(str(joined))
 
 
-def _case_variant_same_entry(a: str, b: str) -> bool:
+def _nfc_casefold(value: str) -> str:
+    return unicodedata.normalize("NFC", value).casefold()
+
+
+def _has_symlink_below(anchor: Path, target: Path) -> bool:
+    try:
+        rel = target.relative_to(anchor)
+    except ValueError:
+        return True
+    cur = anchor
+    for part in rel.parts:
+        cur = cur / part
+        if cur.is_symlink():
+            return True
+    return False
+
+
+def _case_variant_same_entry(a: str, b: str, anchor: Path | None = None) -> bool:
     """True only for a genuine case-variant spelling of one directory entry.
 
     Post-run inode identity alone is not trusted (a path retargeted after
-    the run could manufacture it). Credit requires: both parents are the
-    same existing non-symlink directory, exactly one entry in it matches
-    the filename case-insensitively, that entry is not a symlink, and both
-    spellings resolve to it. Distinct entries (case-sensitive volumes) and
-    symlinked parents/entries never match.
+    the run could manufacture it). Credit requires: no symlink component
+    below the trusted anchor (the credited base/project, else the paths'
+    common path) on either spelling, both parents the same existing
+    non-symlink directory, exactly one entry in it matches the filename
+    under NFC + casefold, that entry is not a symlink, and both spellings
+    resolve to it. Distinct entries (case-sensitive volumes), symlinked
+    components/parents/entries, and missing paths never match.
     """
     try:
         pa, pb = Path(a), Path(b)
+        anchor_path = (
+            Path(anchor)
+            if anchor is not None
+            else Path(os.path.commonpath([str(pa), str(pb)]))
+        )
+        if _has_symlink_below(anchor_path, pa) or _has_symlink_below(
+            anchor_path, pb
+        ):
+            return False
         if not (pa.parent.is_dir() and pb.parent.is_dir()):
             return False
         if pa.parent.is_symlink() or pb.parent.is_symlink():
             return False
         if not pa.parent.samefile(pb.parent):
             return False
-        target = pa.name.casefold()
-        matches = [p for p in pa.parent.iterdir() if p.name.casefold() == target]
+        target = _nfc_casefold(pa.name)
+        matches = [
+            p for p in pa.parent.iterdir() if _nfc_casefold(p.name) == target
+        ]
         if len(matches) != 1:
             return False
         entry = matches[0]
         if entry.is_symlink():
             return False
         return entry.samefile(pa) and entry.samefile(pb)
-    except OSError:
+    except (OSError, ValueError):
         return False
 
 
@@ -661,13 +692,16 @@ def _segment_covers_expected(
             core = token_core(val).replace("\\", "/")
             if (
                 os.path.normcase(core) == full_norm
-                or core.lower() == base_name.lower()
-                or core.lower().endswith("/" + base_name.lower())
+                or _nfc_casefold(core) == _nfc_casefold(base_name)
+                or _nfc_casefold(core).endswith("/" + _nfc_casefold(base_name))
             ):
                 return True
-            if core.casefold() == full.casefold() and _case_variant_same_entry(
+            if _nfc_casefold(core) == _nfc_casefold(
+                full
+            ) and _case_variant_same_entry(
                 str(Path(base) / core) if base is not None else core,
                 str(Path(project) / full) if project is not None else full,
+                anchor=base if base is not None else project,
             ):
                 return True
         return False
@@ -681,18 +715,20 @@ def _segment_covers_expected(
         for tok in positionals:
             core = token_core(tok)
             if "/" not in core and "\\" not in core:
-                if core.lower() == base_name.lower():
+                if _nfc_casefold(core) == _nfc_casefold(base_name):
                     return True
                 continue
             joined = _norm_joined(base, core)
             if joined == declared:
                 return True
-            if joined.casefold() == declared.casefold() and _case_variant_same_entry(
-                joined, declared
+            if _nfc_casefold(joined) == _nfc_casefold(
+                declared
+            ) and _case_variant_same_entry(
+                joined, declared, anchor=base if base is not None else project
             ):
                 return True
-            if base is None and core.replace("\\", "/").casefold().endswith(
-                "/" + full.casefold()
+            if base is None and _nfc_casefold(core.replace("\\", "/")).endswith(
+                "/" + _nfc_casefold(full)
             ):
                 return True
         return False

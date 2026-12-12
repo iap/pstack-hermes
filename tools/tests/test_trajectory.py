@@ -1453,6 +1453,38 @@ def test_binding_case_variant_alias_gets_no_credit(tmp_path):
     )
 
 
+def test_binding_nested_case_variant_alias_gets_no_credit(tmp_path):
+    real_sub = tmp_path / "Real" / "Sub"
+    real_sub.mkdir(parents=True)
+    (real_sub / "test_payments.py").write_text("# fixture\n", encoding="utf-8")
+    try:
+        (tmp_path / "real").symlink_to(tmp_path / "Real", target_is_directory=True)
+    except OSError:
+        pytest.skip("case-insensitive volume cannot hold both spellings")
+    exp = ["Real/Sub/test_payments.py"]
+    seg = f"pytest -q {tmp_path / 'real' / 'Sub' / 'test_payments.py'}"
+    assert not trajectory._segment_covers_expected(
+        seg, exp, tmp_path, workdir=str(tmp_path)
+    )
+
+
+def test_binding_accented_case_variant_uses_normalized_entry(tmp_path):
+    composed = "test_caf\u00e9.py"
+    decomposed = "test_cafe\u0301.py"
+    declared_dir = tmp_path / "Tests"
+    declared_dir.mkdir()
+    (declared_dir / decomposed).write_text("# fixture\n", encoding="utf-8")
+    exp = [f"Tests/{composed}"]
+    seg = f"pytest -q {tmp_path / 'tests' / composed}"
+    try:
+        same = (tmp_path / "tests" / composed).samefile(declared_dir / composed)
+    except OSError:
+        same = False
+    assert trajectory._segment_covers_expected(
+        seg, exp, tmp_path, workdir=str(tmp_path)
+    ) == same
+
+
 def test_freshness_benign_post_test_commands_do_not_downgrade():
     for command in (
         "pip install -e .",
