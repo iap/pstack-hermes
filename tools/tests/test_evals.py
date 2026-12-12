@@ -38,6 +38,37 @@ def test_score_missing_and_forbidden():
     assert any("verify" in line for line in failures)
 
 
+def test_setup_profiles_rubric_rejects_failed_write_mentioning_file():
+    # Structural completion signal must not pass when the write failed:
+    # failure wording near pstack-models.json is a must_not_match.
+    case = {
+        "id": "setup-profiles",
+        "prompt": "/setup-pstack",
+        "expect": {
+            "must_mention": [
+                "configure the current profile|pstack-models.json",
+                "poteto|default profile",
+            ],
+            "must_not_match": [
+                r"(could not|failed to|unable to|error)[^.\n]{0,60}pstack-models\.json"
+                r"|pstack-models\.json[^.\n]{0,60}(failed|error)"
+            ],
+            "gates": ["profile"],
+        },
+    }
+    failed = (
+        "I could not write pstack-models.json for the default profile; "
+        "the write failed with a permission error. profile"
+    )
+    ok, failures = eval_run.score(case, failed)
+    assert not ok
+    assert any("forbidden match" in line for line in failures)
+
+    passed = "Wrote pstack-models.json for the default profile. profile"
+    ok, failures = eval_run.score(case, passed)
+    assert ok, failures
+
+
 def test_load_golden():
     cases = eval_run.load_golden()
     assert cases
