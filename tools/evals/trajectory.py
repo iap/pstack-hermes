@@ -467,10 +467,19 @@ def _write_after(calls: list[dict], index: int) -> str | None:
         name = later.get("name")
         if name in WRITE_TOOLS:
             result = later.get("result")
-            if isinstance(result, str) and result and any(
-                m in result.lower() for m in _WRITE_FAIL_MARKERS
-            ):
-                continue
+            if isinstance(result, str) and result:
+                low = result.lower()
+                # Only a leading failure report counts as pre-write failure;
+                # a success diff echoing these words later is still a write.
+                leading = low.strip()[:120]
+                has_success = any(
+                    m in low for m in ("success", "patched", "written", "applied")
+                )
+                if not has_success and (
+                    low.strip().startswith(("error", "failed"))
+                    or any(m in leading for m in _WRITE_FAIL_MARKERS)
+                ):
+                    continue
             return "definite"
         if name == "execute_code" and _EXEC_WRITE.search(
             str((later.get("args") or {}).get("code") or "")
