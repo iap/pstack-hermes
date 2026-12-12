@@ -23,47 +23,95 @@ export interface FakeReaderOptions {
   readonly current?: PrContext;
 }
 
-export function passingCheck(name = "ci"): Check {
+export interface CheckOverrides {
+  readonly description?: string;
+  readonly appSlug?: string;
+  readonly startedAt?: string;
+  readonly databaseId?: number;
+  readonly provenanceAttempted?: boolean;
+}
+
+export function passingCheck(name = "ci", overrides: CheckOverrides = {}): Check {
   return {
     kind: "passed",
     name,
     reportedState: "SUCCESS",
-    description: "",
+    description: overrides.description ?? "",
     link: "",
     workflow: "",
+    ...(overrides.appSlug === undefined ? {} : { appSlug: overrides.appSlug }),
+    ...(overrides.startedAt === undefined
+      ? {}
+      : { startedAt: overrides.startedAt }),
+    ...(overrides.databaseId === undefined
+      ? {}
+      : { databaseId: overrides.databaseId }),
+    ...(overrides.provenanceAttempted === undefined
+      ? {}
+      : { provenanceAttempted: overrides.provenanceAttempted }),
   };
 }
 
-export function pendingCheck(name = "ci"): Check {
+export function pendingCheck(name = "ci", overrides: CheckOverrides = {}): Check {
   return {
     kind: "pending",
     name,
     reportedState: "PENDING",
-    description: "",
+    description: overrides.description ?? "",
     link: "",
     workflow: "",
+    ...(overrides.appSlug === undefined ? {} : { appSlug: overrides.appSlug }),
+    ...(overrides.startedAt === undefined
+      ? {}
+      : { startedAt: overrides.startedAt }),
+    ...(overrides.databaseId === undefined
+      ? {}
+      : { databaseId: overrides.databaseId }),
+    ...(overrides.provenanceAttempted === undefined
+      ? {}
+      : { provenanceAttempted: overrides.provenanceAttempted }),
   };
 }
 
-export function skippedCheck(name = "review-bot"): Check {
+export function skippedCheck(name = "review-bot", overrides: CheckOverrides = {}): Check {
   return {
     kind: "skipped",
     name,
     reportedState: "SKIPPED",
-    description: "",
+    description: overrides.description ?? "",
     link: "",
     workflow: "",
+    ...(overrides.appSlug === undefined ? {} : { appSlug: overrides.appSlug }),
+    ...(overrides.startedAt === undefined
+      ? {}
+      : { startedAt: overrides.startedAt }),
+    ...(overrides.databaseId === undefined
+      ? {}
+      : { databaseId: overrides.databaseId }),
+    ...(overrides.provenanceAttempted === undefined
+      ? {}
+      : { provenanceAttempted: overrides.provenanceAttempted }),
   };
 }
 
-export function failedCheck(name = "ci"): Check {
+export function failedCheck(name = "ci", overrides: CheckOverrides = {}): Check {
   return {
     kind: "failed",
     name,
     reportedState: "FAILURE",
-    description: "",
+    description: overrides.description ?? "",
     link: "",
     workflow: "",
+    ...(overrides.appSlug === undefined ? {} : { appSlug: overrides.appSlug }),
+    ...(overrides.startedAt === undefined
+      ? {}
+      : { startedAt: overrides.startedAt }),
+    ...(overrides.databaseId === undefined
+      ? {}
+      : { databaseId: overrides.databaseId }),
+    ...(overrides.provenanceAttempted === undefined
+      ? {}
+      : { provenanceAttempted: overrides.provenanceAttempted }),
   };
 }
 

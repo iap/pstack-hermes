@@ -516,11 +516,186 @@ def is_generated_dependency_path(path: Path) -> bool:
     return any(part == "node_modules" for part in path.parts)
 
 
+# Backstop for the scanner walk below: the visited-directory guard makes
+# link cycles terminate, and this cap bounds pathological fan-out the same
+# way the staging walks cap link expansions (see _walk_stack).
+_MAX_SCAN_ENTRIES = 1_000_000
+
+
+def _is_scanned_node_modules_name(name: str) -> bool:
+    """True when *name* is pruned as ``node_modules`` by the scanner walk.
+
+    Shares staging's platform case rule via `_is_ignored_name`: pruned
+    case-insensitively on win32 (where the filesystem folds case) and by
+    exact name elsewhere, so a ``NODE_MODULES`` directory is scanned on
+    case-sensitive filesystems.
+    """
+    return name.lower() == "node_modules" and _is_ignored_name(name)
+
+
+def _scanned_directory_identity(path: Path) -> tuple[int, int, str]:
+    """Identity of the directory *path* resolves to, following links.
+
+    `os.stat` follows symlinks and junctions, so a link and its target
+    share an identity. Filesystems that report no inode fall back to the
+    realpath, which likewise names the same target for a link and the
+    directory it points at. Raises OSError to the caller, which decides
+    whether the directory is a skippable broken link or a failure to
+    report loudly.
+    """
+    st = os.stat(path)
+    if st.st_ino:
+        return (st.st_dev, st.st_ino, "")
+    return (st.st_dev, 0, os.path.realpath(path))
+
+
+def _iter_package_files(pkg: Path) -> tuple[list[Path], list[str]]:
+    """Every file reachable under pkg's package entries, by link path.
+
+    `Path.rglob` does not descend into symlinked directories, so banned
+    content reachable only through a directory link (e.g. ``skills/linkdir``
+    pointing at a sibling directory) passed the scanner silently. This walk
+    follows symlinked directories and Windows junctions whose resolved
+    target stays inside *pkg* — the same boundary staging enforces — but
+    never descends a link escaping *pkg*, so results do not depend on host
+    directories outside the package. Reports use the lexical link path so
+    users can find the entry. Visited directory identities are never
+    revisited, so a link back to an ancestor terminates instead of looping
+    or duplicating reports. Link directories are deferred until every real
+    directory reachable without crossing a link has been claimed, so an
+    internal alias never shadows the real path of the same directory.
+    Non-package top-level entries and ``node_modules`` (pruned under
+    staging's platform case rule; see `_is_scanned_node_modules_name`) are
+    pruned exactly as the filters in `iter_text_files` drop them; every
+    other name is scanned as before. An unreadable directory raises
+    RuntimeError naming its package-relative path rather than reporting a
+    partial scan as clean; a broken link target (FileNotFoundError) is
+    silently skipped. The entry cap is charged lazily per scandir entry,
+    before the entry is buffered, so an over-cap directory raises without
+    being read to the end.
+    """
+    visited: set[tuple[int, int, str]] = set()
+    files: list[Path] = []
+    entries_seen = 0
+
+    def rel_display(rel: tuple[str, ...]) -> str:
+        return "/".join(rel) if rel else "."
+
+    def claim(path: Path, rel: tuple[str, ...], *, is_link: bool = False) -> bool:
+        try:
+            identity = _scanned_directory_identity(path)
+        except FileNotFoundError as exc:
+            if is_link:
+                return False
+            raise RuntimeError(
+                f"package scan cannot stat directory {rel_display(rel)}: {exc}"
+            ) from exc
+        except OSError as exc:
+            raise RuntimeError(
+                f"package scan cannot stat directory {rel_display(rel)}: {exc}"
+            ) from exc
+        if identity in visited:
+            return False
+        visited.add(identity)
+        return True
+
+    def walk(
+        start: Path,
+        start_rel: tuple[str, ...],
+        links_out: list[tuple[Path, tuple[str, ...]]],
+    ) -> None:
+        nonlocal entries_seen
+        stack: list[tuple[Path, tuple[str, ...]]] = [(start, start_rel)]
+        while stack:
+            current, rel = stack.pop()
+            subdirs: list[tuple[Path, tuple[str, ...]]] = []
+            try:
+                with os.scandir(current) as entries_iter:
+                    # Charge the cap per entry as it arrives, before
+                    # buffering it, so an over-cap directory raises the
+                    # moment the cap is exceeded instead of after its
+                    # whole listing has been read. Buffering (then sorting
+                    # by name) preserves the previous claiming order.
+                    buffered = []
+                    for entry in entries_iter:
+                        entries_seen += 1
+                        if entries_seen > _MAX_SCAN_ENTRIES:
+                            raise RuntimeError(
+                                f"package scan exceeded {_MAX_SCAN_ENTRIES} entries; "
+                                "refusing to report a partial scan as clean"
+                            )
+                        buffered.append(entry)
+                    buffered.sort(key=lambda entry: entry.name)
+                    for entry in buffered:
+                        name = entry.name
+                        if rel == () and name not in PACKAGE_TOP_LEVEL:
+                            continue
+                        if _is_scanned_node_modules_name(name):
+                            continue
+                        child = current / name
+                        child_rel = rel + (name,)
+
+                        def entry_flag(probe, _rel=child_rel):
+                            try:
+                                return probe()
+                            except (FileNotFoundError, NotADirectoryError):
+                                return False  # broken link target: skip
+                            except OSError as exc:
+                                raise RuntimeError(
+                                    f"package scan cannot stat {rel_display(_rel)}: {exc}"
+                                ) from exc
+
+                        if not entry_flag(entry.is_dir):
+                            if entry_flag(entry.is_file):
+                                files.append(child)
+                            continue
+                        if entry_flag(entry.is_symlink) or _is_junction(child):
+                            links_out.append((child, child_rel))
+                        elif claim(child, child_rel):
+                            subdirs.append((child, child_rel))
+            except (FileNotFoundError, NotADirectoryError):
+                continue
+            except OSError as exc:
+                raise RuntimeError(
+                    f"package scan cannot read directory {rel_display(rel)}: {exc}"
+                ) from exc
+            stack.extend(reversed(subdirs))
+
+    claim(pkg, ())
+    try:
+        pkg_resolved = pkg.resolve()
+    except (OSError, RuntimeError):
+        pkg_resolved = Path(os.path.realpath(pkg))
+    links: list[tuple[Path, tuple[str, ...]]] = []
+    escaping: list[str] = []
+    walk(pkg, (), links)
+    while links:
+        next_links: list[tuple[Path, tuple[str, ...]]] = []
+        for link, link_rel in sorted(links, key=lambda item: item[0]):
+            # Staging boundary: never descend a link whose resolved
+            # target escapes the package; internal aliases are descended.
+            # Escaping links are recorded for find_violations: other
+            # consumers (release ZIP, Git-installed trees) copy the tree
+            # differently than staging, so an escaping link must not pass
+            # silently.
+            try:
+                resolved = link.resolve()
+            except (OSError, RuntimeError):
+                escaping.append("/".join(link_rel))
+                continue
+            if resolved != pkg_resolved and not resolved.is_relative_to(pkg_resolved):
+                escaping.append("/".join(link_rel))
+                continue
+            if claim(link, link_rel, is_link=True):
+                walk(link, link_rel, next_links)
+        links = next_links
+    return sorted(files), sorted(set(escaping))
+
+
 def iter_text_files(pkg: Path) -> Iterator[tuple[str, str]]:
     """Yield (posix-rel-path, text) for every UTF-8-decodable file in pkg."""
-    for p in sorted(pkg.rglob("*")):
-        if not p.is_file():
-            continue
+    files, _escaping = _iter_package_files(pkg)
+    for p in files:
         rel = p.relative_to(pkg)
         if not is_package_path(rel):
             continue
@@ -561,6 +736,13 @@ def find_vocab_violations(pkg: Path) -> list[str]:
 def find_violations(pkg: Path) -> list[str]:
     """Return one human-readable line per banned construct found in pkg."""
     bad: list[str] = []
+    _files, escaping_links = _iter_package_files(pkg)
+    for rel in escaping_links:
+        bad.append(
+            f"{rel}: directory link escapes package "
+            "(staging rejects escaping links; ZIP/Git-install consumers copy differently) "
+            "[security, package-wide]"
+        )
     for rel, text in iter_text_files(pkg):
         for needle, why in SECURITY_BANS:
             if needle in text:

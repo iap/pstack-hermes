@@ -1,10 +1,13 @@
 import { describe, expect, it } from "bun:test";
 import {
   ChecksUnavailable,
+  GhGitHubReader,
+  PR_CHECK_ROLLUP_QUERY,
   WatcherQueryError,
   mapRollupNode,
   orderStack,
   paginateReviewThreads,
+  parseFastCheck,
   parsePullRequest,
   parseReviewThreads,
   resolveChecks,
@@ -79,6 +82,709 @@ describe("checks fallback chain", () => {
   });
 });
 
+describe("fast-path CodeRabbit augmentation from the GraphQL rollup", () => {
+  const rollupNode = (extra: Record<string, unknown>) => {
+    const node = mapRollupNode({
+      __typename: "CheckRun",
+      name: "CodeRabbit",
+      status: "COMPLETED",
+      conclusion: "SUCCESS",
+      startedAt: "2026-01-01T00:00:00Z",
+      databaseId: 7,
+      ...extra,
+    });
+    if (node === null) throw new Error("expected a rollup check");
+    return node;
+  };
+  const fastCoderabbit = () =>
+    parseFastCheck({
+      name: "CodeRabbit",
+      state: "SUCCESS",
+      bucket: "pass",
+      description: "",
+      link: "https://example.invalid/cr",
+      workflow: "",
+      startedAt: "2026-01-01T00:00:00Z",
+    });
+
+  it("takes appSlug, description, startedAt, and databaseId from the authoritative GraphQL run", async () => {
+    const reader = fakeReader({
+      fastPath: {
+        kind: "checks",
+        checks: [passingCheck("ci"), fastCoderabbit()],
+      },
+      rollupPages: [
+        {
+          checks: [
+            rollupNode({
+              title: "Review was skipped",
+              summary: "no reviewable files changed",
+              checkSuite: { app: { slug: "github-actions" } },
+            }),
+          ],
+          endCursor: null,
+        },
+      ],
+    });
+    const read = await resolveChecks(reader, context);
+    expect(read.source).toBe("gh-pr-checks");
+    expect(reader.calls).toEqual(["checksFastPath", "checkRollupPage:null"]);
+    const coderabbit = read.checks.find(
+      (check) => check.name === "CodeRabbit"
+    );
+    expect(coderabbit).toMatchObject({
+      appSlug: "github-actions",
+      startedAt: "2026-01-01T00:00:00Z",
+      databaseId: 7,
+    });
+    expect(coderabbit?.description).toContain("Review was skipped");
+    expect(coderabbit?.description).toContain(
+      "no reviewable files changed"
+    );
+    // Non-CodeRabbit fast entries are untouched.
+    expect(
+      read.checks.find((check) => check.name === "ci")?.appSlug
+    ).toBeUndefined();
+  });
+
+  it("replaces a fast coderabbit entry with the GraphQL run when the fast path has no startedAt", async () => {
+    const fast = parseFastCheck({
+      name: "coderabbit-fake",
+      state: "SUCCESS",
+      bucket: "pass",
+      description: "",
+      link: "",
+      workflow: "",
+    });
+    const node = mapRollupNode({
+      __typename: "CheckRun",
+      name: "coderabbit-fake",
+      status: "COMPLETED",
+      conclusion: "SUCCESS",
+      checkSuite: { app: { slug: "github-actions" } },
+    });
+    if (node === null) throw new Error("expected a rollup check");
+    const reader = fakeReader({
+      fastPath: { kind: "checks", checks: [fast] },
+      rollupPages: [{ checks: [node], endCursor: null }],
+    });
+    const read = await resolveChecks(reader, context);
+    expect(read.checks[0]).toMatchObject({ appSlug: "github-actions" });
+  });
+
+  it("propagates a retryable WatcherQueryError when augmentation fails", async () => {
+    const base = fakeReader({
+      fastPath: { kind: "checks", checks: [fastCoderabbit()] },
+    });
+    const reader = {
+      ...base,
+      async checkRollupPage() {
+        throw new Error("graphql unavailable");
+      },
+    };
+    // A thrown rollup fetch is retryable, not provenanceAttempted-marked
+    // fast checks (which policy would turn into a terminal blocker).
+    let caught: unknown;
+    try {
+      await resolveChecks(reader, context);
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(WatcherQueryError);
+    if (!(caught instanceof WatcherQueryError)) throw caught;
+    expect(caught.failure).toMatchObject({
+      kind: "checks-unavailable",
+      retryable: true,
+    });
+    expect(caught.failure.detail).toContain("graphql unavailable");
+  });
+
+  it("keeps fast-path entries unchanged when the rollup is empty", async () => {
+    const reader = fakeReader({
+      fastPath: { kind: "checks", checks: [fastCoderabbit()] },
+      rollupPages: [{ checks: [], endCursor: null }],
+    });
+    const read = await resolveChecks(reader, context);
+    expect(read.checks[0].appSlug).toBeUndefined();
+    expect(read.checks[0].startedAt).toBe("2026-01-01T00:00:00Z");
+    // Empty rollup is still an attempted augmentation: marked, fields
+    // otherwise unchanged.
+    expect(read.checks[0].provenanceAttempted).toBe(true);
+  });
+
+  it("uses GraphQL coderabbit runs as authoritative, including GraphQL-only reruns", async () => {
+    const fakeNode = mapRollupNode({
+      __typename: "CheckRun",
+      name: "coderabbit-fake",
+      status: "COMPLETED",
+      conclusion: "SUCCESS",
+      startedAt: "2026-01-01T00:06:00Z",
+      databaseId: 100,
+      title: "fake run",
+      checkSuite: { app: { slug: "github-actions" } },
+    });
+    if (fakeNode === null) throw new Error("expected a rollup check");
+    const reader = fakeReader({
+      fastPath: {
+        kind: "checks",
+        checks: [passingCheck("ci"), fastCoderabbit()],
+      },
+      rollupPages: [
+        {
+          checks: [
+            rollupNode({
+              conclusion: "SKIPPED",
+              startedAt: "2026-01-01T00:05:00Z",
+              databaseId: 99,
+              title: "Rerun skipped",
+              checkSuite: { app: { slug: "coderabbitai" } },
+            }),
+            fakeNode,
+          ],
+          endCursor: null,
+        },
+      ],
+    });
+    const read = await resolveChecks(reader, context);
+    expect(read.checks.map((check) => check.name)).toEqual([
+      "ci",
+      "CodeRabbit",
+      "coderabbit-fake",
+    ]);
+    const exact = read.checks.find((check) => check.name === "CodeRabbit");
+    expect(exact).toMatchObject({
+      kind: "skipped",
+      appSlug: "coderabbitai",
+      databaseId: 99,
+      provenanceAttempted: true,
+    });
+    expect(exact?.description).toContain("Rerun skipped");
+    // The fast-path pass for the exact name is gone: GraphQL replaced it.
+    expect(read.checks.filter((check) => check.name === "CodeRabbit")).toHaveLength(1);
+    expect(read.checks.find((check) => check.name === "coderabbit-fake")).toMatchObject({
+      appSlug: "github-actions",
+      databaseId: 100,
+      provenanceAttempted: true,
+    });
+    expect(
+      read.checks.find((check) => check.name === "ci")?.provenanceAttempted
+    ).toBeUndefined();
+  });
+
+  it("keeps unmatched fast coderabbit checks as unverified when the rollup succeeds", async () => {
+    const fakeNode = mapRollupNode({
+      __typename: "CheckRun",
+      name: "coderabbit-fake",
+      status: "COMPLETED",
+      conclusion: "SUCCESS",
+      startedAt: "2026-01-01T00:02:00Z",
+      databaseId: 8,
+      checkSuite: { app: { slug: "github-actions" } },
+    });
+    if (fakeNode === null) throw new Error("expected a rollup check");
+    const reader = fakeReader({
+      fastPath: {
+        kind: "checks",
+        checks: [passingCheck("ci"), fastCoderabbit()],
+      },
+      rollupPages: [{ checks: [fakeNode], endCursor: null }],
+    });
+    const read = await resolveChecks(reader, context);
+    // The fast exact-name pass has no GraphQL counterpart: kept, but marked
+    // provenance-attempted (unverified -> skipped in policy), never dropped.
+    expect(read.checks.map((check) => check.name)).toEqual([
+      "ci",
+      "CodeRabbit",
+      "coderabbit-fake",
+    ]);
+    const kept = read.checks.find((c) => c.name === "CodeRabbit");
+    expect(kept?.provenanceAttempted).toBe(true);
+  });
+
+  it("replaces a fast pass when GraphQL returns reruns (no unverified duplicate)", async () => {
+    const reader = fakeReader({
+      fastPath: {
+        kind: "checks",
+        checks: [passingCheck("ci"), fastCoderabbit()],
+      },
+      rollupPages: [
+        {
+          checks: [
+            rollupNode({
+              conclusion: "SKIPPED",
+              startedAt: "2026-01-01T00:05:00Z",
+              databaseId: 99,
+              checkSuite: { app: { slug: "coderabbitai" } },
+            }),
+            rollupNode({
+              conclusion: "SUCCESS",
+              startedAt: "2026-01-01T00:06:00Z",
+              databaseId: 100,
+              checkSuite: { app: { slug: "coderabbitai" } },
+            }),
+          ],
+          endCursor: null,
+        },
+      ],
+    });
+    const read = await resolveChecks(reader, context);
+    const exact = read.checks.filter((c) => c.name === "CodeRabbit");
+    expect(exact).toHaveLength(1);
+    expect(exact[0]).toMatchObject({ kind: "passed", appSlug: "coderabbitai" });
+  });
+
+  it("does not borrow slug or description across coderabbit runs with different apps, names, or timestamps", async () => {
+    const fastFake = parseFastCheck({
+      name: "coderabbit-fake",
+      state: "SUCCESS",
+      bucket: "pass",
+      description: "",
+      link: "",
+      workflow: "",
+      startedAt: "2026-01-01T00:00:00Z",
+    });
+    const githubNode = rollupNode({
+      startedAt: "2026-01-01T00:02:00Z",
+      databaseId: 20,
+      title: "github run",
+      checkSuite: { app: { slug: "github-actions" } },
+    });
+    const genuineFakeNode = mapRollupNode({
+      __typename: "CheckRun",
+      name: "coderabbit-fake",
+      status: "COMPLETED",
+      conclusion: "SUCCESS",
+      startedAt: "2026-01-01T00:03:00Z",
+      databaseId: 21,
+      title: "genuine run",
+      checkSuite: { app: { slug: "coderabbitai" } },
+    });
+    if (genuineFakeNode === null) throw new Error("expected a rollup check");
+    const reader = fakeReader({
+      fastPath: {
+        kind: "checks",
+        checks: [fastCoderabbit(), fastFake],
+      },
+      rollupPages: [
+        { checks: [githubNode, genuineFakeNode], endCursor: null },
+      ],
+    });
+    const read = await resolveChecks(reader, context);
+    expect(read.checks).toHaveLength(2);
+    expect(read.checks.find((check) => check.databaseId === 20)).toMatchObject({
+      name: "CodeRabbit",
+      appSlug: "github-actions",
+      provenanceAttempted: true,
+    });
+    expect(
+      read.checks.find((check) => check.databaseId === 20)?.description
+    ).toContain("github run");
+    expect(read.checks.find((check) => check.databaseId === 21)).toMatchObject({
+      name: "coderabbit-fake",
+      appSlug: "coderabbitai",
+      provenanceAttempted: true,
+    });
+    expect(
+      read.checks.find((check) => check.databaseId === 21)?.description
+    ).toContain("genuine run");
+  });
+
+  it("does not borrow across runs sharing a timestamp", async () => {
+    const shared = "2026-01-01T00:00:00Z";
+    const fakeNode = mapRollupNode({
+      __typename: "CheckRun",
+      name: "coderabbit-fake",
+      status: "COMPLETED",
+      conclusion: "SUCCESS",
+      startedAt: shared,
+      databaseId: 31,
+      title: "fake shared",
+      checkSuite: { app: { slug: "github-actions" } },
+    });
+    if (fakeNode === null) throw new Error("expected a rollup check");
+    const reader = fakeReader({
+      fastPath: {
+        kind: "checks",
+        checks: [passingCheck("ci"), fastCoderabbit()],
+      },
+      rollupPages: [
+        {
+          checks: [
+            fakeNode,
+            rollupNode({
+              startedAt: shared,
+              databaseId: 30,
+              title: "exact shared",
+              checkSuite: { app: { slug: "coderabbitai" } },
+            }),
+          ],
+          endCursor: null,
+        },
+      ],
+    });
+    const read = await resolveChecks(reader, context);
+    expect(read.checks.find((check) => check.databaseId === 30)).toMatchObject({
+      name: "CodeRabbit",
+      appSlug: "coderabbitai",
+    });
+    expect(
+      read.checks.find((check) => check.databaseId === 30)?.description
+    ).toContain("exact shared");
+    expect(read.checks.find((check) => check.databaseId === 31)).toMatchObject({
+      name: "coderabbit-fake",
+      appSlug: "github-actions",
+    });
+    expect(
+      read.checks.find((check) => check.databaseId === 31)?.description
+    ).toContain("fake shared");
+  });
+
+  it("preserves an existing retryable WatcherQueryError when the rollup fails", async () => {
+    const failure = new WatcherQueryError({
+      kind: "command-exit",
+      code: 1,
+      retryable: true,
+      detail: "graphql unavailable",
+    });
+    const base = fakeReader({
+      fastPath: {
+        kind: "checks",
+        checks: [passingCheck("ci"), fastCoderabbit()],
+      },
+    });
+    const reader = {
+      ...base,
+      async checkRollupPage() {
+        throw failure;
+      },
+    };
+    await expect(resolveChecks(reader, context)).rejects.toBe(failure);
+  });
+
+  it("marks provenanceAttempted on fast coderabbit checks when the rollup is empty", async () => {
+    const reader = fakeReader({
+      fastPath: {
+        kind: "checks",
+        checks: [passingCheck("ci"), fastCoderabbit()],
+      },
+      rollupPages: [{ checks: [], endCursor: null }],
+    });
+    const read = await resolveChecks(reader, context);
+    expect(
+      read.checks.find((check) => check.name === "CodeRabbit")
+    ).toMatchObject({ provenanceAttempted: true });
+  });
+
+  it("does not mark provenanceAttempted when no augmentation is attempted", async () => {
+    const reader = fakeReader({
+      fastPath: { kind: "checks", checks: [passingCheck("fast")] },
+    });
+    const read = await resolveChecks(reader, context);
+    expect(reader.calls).toEqual(["checksFastPath"]);
+    expect(read.checks[0].provenanceAttempted).toBeUndefined();
+  });
+
+  it("marks provenanceAttempted on coderabbit-identity checks from the GraphQL fallback", async () => {
+    const reader = fakeReader({
+      fastPath: { kind: "unusable", exitCode: 8, stderr: "" },
+      rollupPages: [
+        {
+          checks: [
+            rollupNode({
+              checkSuite: { app: { slug: "coderabbitai" } },
+            }),
+            passingCheck("ci"),
+          ],
+          endCursor: null,
+        },
+      ],
+    });
+    const read = await resolveChecks(reader, context);
+    expect(read.source).toBe("graphql-rollup");
+    expect(
+      read.checks.find((check) => check.name === "CodeRabbit")
+    ).toMatchObject({ provenanceAttempted: true });
+    expect(
+      read.checks.find((check) => check.name === "ci")?.provenanceAttempted
+    ).toBeUndefined();
+  });
+
+  it("inserts only the latest GraphQL coderabbit run per identity", async () => {
+    const oldFailed = mapRollupNode({
+      __typename: "CheckRun",
+      name: "coderabbit",
+      status: "COMPLETED",
+      conclusion: "FAILURE",
+      startedAt: "2026-01-01T00:01:00Z",
+      databaseId: 1,
+      title: "old failed run",
+      checkSuite: { app: { slug: "coderabbitai" } },
+    });
+    if (oldFailed === null) throw new Error("expected a rollup check");
+    const reader = fakeReader({
+      fastPath: {
+        kind: "checks",
+        checks: [passingCheck("ci"), fastCoderabbit()],
+      },
+      rollupPages: [
+        {
+          checks: [
+            oldFailed,
+            rollupNode({
+              conclusion: "SUCCESS",
+              startedAt: "2026-01-01T00:05:00Z",
+              databaseId: 9,
+              title: "latest pass",
+              checkSuite: { app: { slug: "coderabbitai" } },
+            }),
+          ],
+          endCursor: null,
+        },
+      ],
+    });
+    const read = await resolveChecks(reader, context);
+    // Normalized name + verified bucket: the older failed run (name
+    // "coderabbit") is superseded by the latest "CodeRabbit" run and
+    // must not enter the result (it would feed failed classification).
+    expect(read.checks.map((check) => check.name)).toEqual([
+      "ci",
+      "CodeRabbit",
+    ]);
+    expect(read.checks.some((check) => check.kind === "failed")).toBe(false);
+    expect(
+      read.checks.find((check) => check.name === "CodeRabbit")
+    ).toMatchObject({ kind: "passed", databaseId: 9 });
+    expect(
+      read.checks.find((check) => check.name === "CodeRabbit")?.description
+    ).toContain("latest pass");
+  });
+
+  it("selects the latest GraphQL coderabbit run by databaseId desc, then startedAt desc, then rollup order", async () => {
+    const node = (extra: Record<string, unknown>) => {
+      const mapped = mapRollupNode({
+        __typename: "CheckRun",
+        name: "CodeRabbit",
+        status: "COMPLETED",
+        conclusion: "SUCCESS",
+        title: "run",
+        checkSuite: { app: { slug: "coderabbitai" } },
+        ...extra,
+      });
+      if (mapped === null) throw new Error("expected a rollup check");
+      return mapped;
+    };
+    const winnerDescription = async (
+      rollupChecks: readonly ReturnType<typeof node>[]
+    ) => {
+      const reader = fakeReader({
+        fastPath: {
+          kind: "checks",
+          checks: [passingCheck("ci"), fastCoderabbit()],
+        },
+        rollupPages: [{ checks: rollupChecks, endCursor: null }],
+      });
+      const read = await resolveChecks(reader, context);
+      const coderabbit = read.checks.filter(
+        (check) => check.name === "CodeRabbit"
+      );
+      expect(coderabbit).toHaveLength(1);
+      return coderabbit[0].description;
+    };
+    // databaseId desc wins over startedAt and rollup position.
+    expect(
+      await winnerDescription([
+        node({
+          databaseId: 99,
+          startedAt: "2026-01-01T00:01:00Z",
+          title: "high-id",
+        }),
+        node({
+          databaseId: 2,
+          startedAt: "2026-01-01T00:09:00Z",
+          title: "late-start-low-id",
+          conclusion: "FAILURE",
+        }),
+      ])
+    ).toContain("high-id");
+    // No databaseIds: startedAt desc wins over rollup position.
+    expect(
+      await winnerDescription([
+        node({
+          databaseId: undefined,
+          startedAt: "2026-01-01T00:09:00Z",
+          title: "late-start",
+        }),
+        node({
+          databaseId: undefined,
+          startedAt: "2026-01-01T00:01:00Z",
+          title: "early-start",
+        }),
+      ])
+    ).toContain("late-start");
+    // Neither: later rollup order wins.
+    expect(
+      await winnerDescription([
+        node({
+          databaseId: undefined,
+          startedAt: "2026-01-01T00:01:00Z",
+          title: "first",
+        }),
+        node({
+          databaseId: undefined,
+          startedAt: "2026-01-01T00:01:00Z",
+          title: "second",
+        }),
+      ])
+    ).toContain("second");
+  });
+
+  it("keeps distinct app-bucket coderabbit identities while dropping superseded same-bucket runs", async () => {
+    const reader = fakeReader({
+      fastPath: {
+        kind: "checks",
+        checks: [passingCheck("ci"), fastCoderabbit()],
+      },
+      rollupPages: [
+        {
+          checks: [
+            rollupNode({
+              conclusion: "FAILURE",
+              databaseId: 1,
+              title: "old verified failed",
+              checkSuite: { app: { slug: "coderabbitai" } },
+            }),
+            rollupNode({
+              conclusion: "SUCCESS",
+              databaseId: 10,
+              title: "new verified pass",
+              checkSuite: { app: { slug: "coderabbitai" } },
+            }),
+            rollupNode({
+              conclusion: "FAILURE",
+              databaseId: 11,
+              title: "forged failed",
+              checkSuite: { app: { slug: "github-actions" } },
+            }),
+          ],
+          endCursor: null,
+        },
+      ],
+    });
+    const read = await resolveChecks(reader, context);
+    const databaseIds = read.checks.flatMap((check) =>
+      check.databaseId === undefined ? [] : [check.databaseId]
+    );
+    // Verified bucket keeps only db 10; the present-other bucket is a
+    // distinct identity and keeps db 11. Superseded db 1 is gone.
+    expect(databaseIds.sort((a, b) => a - b)).toEqual([10, 11]);
+    expect(
+      read.checks.find((check) => check.databaseId === 10)?.name
+    ).toBe("CodeRabbit");
+    expect(
+      read.checks.find((check) => check.databaseId === 11)?.appSlug
+    ).toBe("github-actions");
+  });
+
+  it("requests only schema-real fields in the rollup query", () => {
+    // Live schema: CheckRun has no output{} object and StatusContext has
+    // no startedAt; both would fail the whole query. title/summary and
+    // createdAt are the real equivalents.
+    expect(PR_CHECK_ROLLUP_QUERY).toContain("startedAt");
+    expect(PR_CHECK_ROLLUP_QUERY).toContain("databaseId");
+    expect(PR_CHECK_ROLLUP_QUERY).toContain("title");
+    expect(PR_CHECK_ROLLUP_QUERY).toContain("summary");
+    expect(PR_CHECK_ROLLUP_QUERY).toContain("createdAt");
+    expect(PR_CHECK_ROLLUP_QUERY).not.toContain("output");
+  });
+});
+
+// F2 feasibility pin: RollupPage carries no commit oid and
+// PR_CHECK_ROLLUP_QUERY selects none (CheckRun/StatusContext context
+// nodes have no commit oid), so mixed-commit reads (fast path at head A,
+// rollup at head B) cannot be detected with the current types. Pinning
+// that missing plumbing here: a payload commit oid is dropped.
+describe("rollup commit identity pinning (mixed-commit)", () => {
+  it("returns a page whose headOid comes from the payload commit oid", async () => {
+    expect(PR_CHECK_ROLLUP_QUERY).toMatch(/\boid\b/);
+    const reader = new GhGitHubReader(async (argv) => {
+      const query = argv.find((arg) => arg.startsWith("query=")) ?? "";
+      expect(query).toMatch(/\boid\b/);
+      return {
+        data: {
+          repository: {
+            pullRequest: {
+              commits: {
+                nodes: [
+                  {
+                    commit: {
+                      oid: "other-head",
+                      statusCheckRollup: {
+                        contexts: {
+                          nodes: [
+                            {
+                              __typename: "CheckRun",
+                              name: "ci",
+                              status: "COMPLETED",
+                              conclusion: "SUCCESS",
+                            },
+                          ],
+                          pageInfo: { hasNextPage: false, endCursor: null },
+                        },
+                      },
+                    },
+                  },
+                ],
+              },
+            },
+          },
+        },
+      };
+    });
+    const page = await reader.checkRollupPage(context, null);
+    expect(Object.keys(page).sort()).toEqual(["checks", "endCursor", "headOid"]);
+    expect(page.headOid).toBe("other-head");
+    expect(page.checks.map((check) => check.name)).toEqual(["ci"]);
+  });
+
+  it("resolveChecks rejects a rollup pinned to a different head than expected", async () => {
+    const reader = fakeReader({
+      fastPath: {
+        kind: "checks",
+        checks: [
+          parseFastCheck({
+            name: "CodeRabbit",
+            state: "SUCCESS",
+            bucket: "pass",
+            description: "",
+            link: "https://example.invalid/cr",
+            workflow: "",
+            startedAt: "2026-01-01T00:00:00Z",
+          }),
+        ],
+      },
+      rollupPages: [
+        { checks: [passingCheck("CodeRabbit")], endCursor: null, headOid: "new-head" },
+      ],
+    });
+    await expect(
+      resolveChecks(reader, context, "expected-head")
+    ).rejects.toBeInstanceOf(WatcherQueryError);
+  });
+
+  it("resolveChecks rejects when rollup pages disagree on head oid", async () => {
+    const reader = fakeReader({
+      fastPath: { kind: "unusable", exitCode: 8, stderr: "" },
+      rollupPages: [
+        { checks: [], endCursor: "c1", headOid: "head-a" },
+        { checks: [], endCursor: null, headOid: "head-b" },
+      ],
+    });
+    await expect(resolveChecks(reader, context)).rejects.toBeInstanceOf(
+      WatcherQueryError
+    );
+  });
+});
+
 describe("rollup node mapping", () => {
   it("maps terminal and non-terminal CheckRun states fail closed", () => {
     const cases = [
@@ -118,6 +824,183 @@ describe("rollup node mapping", () => {
         state: "PENDING",
       })
     ).toMatchObject({ kind: "code-review-gate" });
+  });
+
+  it("populates appSlug from the GraphQL checkSuite app slug", () => {
+    expect(PR_CHECK_ROLLUP_QUERY).toContain("checkSuite");
+    expect(PR_CHECK_ROLLUP_QUERY).toContain("slug");
+    expect(
+      mapRollupNode({
+        __typename: "CheckRun",
+        name: "CodeRabbit",
+        status: "COMPLETED",
+        conclusion: "SUCCESS",
+        checkSuite: { app: { slug: "coderabbitai" } },
+      })
+    ).toMatchObject({ kind: "passed", appSlug: "coderabbitai" });
+    expect(
+      mapRollupNode({
+        __typename: "CheckRun",
+        name: "CodeRabbit",
+        status: "COMPLETED",
+        conclusion: "SKIPPED",
+        checkSuite: { app: { slug: "github-actions" } },
+      })
+    ).toMatchObject({ kind: "skipped", appSlug: "github-actions" });
+    // No suite/app in the payload: appSlug stays absent, not invented.
+    expect(
+      mapRollupNode({
+        __typename: "CheckRun",
+        name: "ci",
+        status: "COMPLETED",
+        conclusion: "SUCCESS",
+      })?.appSlug
+    ).toBeUndefined();
+  });
+
+  it("trusts only checkSuite.app.slug, never invented REST shapes", () => {
+    const base = {
+      __typename: "CheckRun",
+      name: "CodeRabbit",
+      status: "COMPLETED",
+      conclusion: "SUCCESS",
+    };
+    // Malformed/absent provenance stays undefined (back-compat).
+    for (const node of [
+      { ...base, checkSuite: null },
+      { ...base, checkSuite: { app: null } },
+      { ...base, checkSuite: { app: { slug: 123 } } },
+      { ...base, checkSuite: { app: {} } },
+      { ...base, checkSuite: "coderabbitai" },
+      // REST-shaped fallbacks GraphQL never sends must be ignored.
+      { ...base, app: { slug: "coderabbitai" } },
+      { ...base, appSlug: "coderabbitai" },
+    ]) {
+      expect(mapRollupNode(node)?.appSlug).toBeUndefined();
+    }
+    // An empty-string slug is present-and-wrong, not absent: downstream
+    // forgery detection must see it.
+    expect(
+      mapRollupNode({ ...base, checkSuite: { app: { slug: "" } } })?.appSlug
+    ).toBe("");
+    // Direct shapes must not override or resurrect a missing suite slug.
+    expect(
+      mapRollupNode({
+        ...base,
+        appSlug: "coderabbitai",
+        checkSuite: { app: { slug: "github-actions" } },
+      })?.appSlug
+    ).toBe("github-actions");
+  });
+
+  it("populates startedAt, databaseId, and title+summary description", () => {
+    const node = mapRollupNode({
+      __typename: "CheckRun",
+      name: "CodeRabbit",
+      status: "COMPLETED",
+      conclusion: "SUCCESS",
+      startedAt: "2026-01-01T00:00:00Z",
+      databaseId: 42,
+      title: "Review skipped",
+      summary: "no reviewable files changed",
+      checkSuite: { app: { slug: "coderabbitai" } },
+    });
+    expect(node).toMatchObject({
+      kind: "passed",
+      startedAt: "2026-01-01T00:00:00Z",
+      databaseId: 42,
+      appSlug: "coderabbitai",
+    });
+    expect(node?.description).toContain("Review skipped");
+    expect(node?.description).toContain("no reviewable files changed");
+    // Defensive synthetic output{} shape (not the live GraphQL schema).
+    const outputNode = mapRollupNode({
+      ...{
+        __typename: "CheckRun",
+        name: "CodeRabbit",
+        status: "COMPLETED",
+        conclusion: "SUCCESS",
+      },
+      output: { title: "Publication error", summary: "could not publish" },
+    });
+    expect(outputNode?.description).toContain("Publication error");
+    expect(outputNode?.description).toContain("could not publish");
+    // StatusContext carries no startedAt in the schema; createdAt is its
+    // start stamp, and a synthetic startedAt wins when present.
+    expect(
+      mapRollupNode({
+        __typename: "StatusContext",
+        context: "ci",
+        state: "SUCCESS",
+        createdAt: "2026-01-02T00:00:00Z",
+      })
+    ).toMatchObject({ startedAt: "2026-01-02T00:00:00Z" });
+    expect(
+      mapRollupNode({
+        __typename: "StatusContext",
+        context: "ci",
+        state: "SUCCESS",
+        startedAt: "2026-01-03T00:00:00Z",
+        createdAt: "2026-01-02T00:00:00Z",
+      })
+    ).toMatchObject({ startedAt: "2026-01-03T00:00:00Z" });
+    // Absent stamps/ids stay absent; descriptions are not invented.
+    const bare = mapRollupNode({
+      __typename: "CheckRun",
+      name: "ci",
+      status: "COMPLETED",
+      conclusion: "SUCCESS",
+    });
+    expect(bare?.startedAt).toBeUndefined();
+    expect(bare?.databaseId).toBeUndefined();
+    expect(bare?.description).toBe("");
+  });
+
+  it("reads a defensive startedAt on the fast path only", () => {
+    const fast = {
+      name: "CodeRabbit",
+      state: "SUCCESS",
+      bucket: "pass",
+      description: "",
+      link: "",
+      workflow: "",
+    };
+    expect(
+      parseFastCheck({ ...fast, startedAt: "2026-01-01T00:00:00Z" })
+    ).toMatchObject({ startedAt: "2026-01-01T00:00:00Z" });
+    expect(parseFastCheck(fast).startedAt).toBeUndefined();
+    expect(
+      parseFastCheck({ ...fast, startedAt: null }).startedAt
+    ).toBeUndefined();
+    expect(
+      parseFastCheck({ ...fast, startedAt: 42 }).startedAt
+    ).toBeUndefined();
+    expect(
+      parseFastCheck({ ...fast, startedAt: "" }).startedAt
+    ).toBeUndefined();
+  });
+
+  it("leaves appSlug undefined on the fast path, which carries no app field", () => {
+    expect(
+      parseFastCheck({
+        name: "CodeRabbit",
+        state: "SUCCESS",
+        bucket: "pass",
+        description: "",
+        link: "",
+        workflow: "",
+      })
+    ).toMatchObject({ kind: "passed", name: "CodeRabbit" });
+    expect(
+      parseFastCheck({
+        name: "CodeRabbit",
+        state: "SUCCESS",
+        bucket: "pass",
+        description: "",
+        link: "",
+        workflow: "",
+      }).appSlug
+    ).toBeUndefined();
   });
 
   it("maps StatusContext states and drops unknown typenames", () => {

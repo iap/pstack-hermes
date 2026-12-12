@@ -75,6 +75,15 @@ interface CheckDetails {
   readonly description: string;
   readonly link: string;
   readonly workflow: string;
+  readonly appSlug?: string;
+  readonly startedAt?: string;
+  readonly databaseId?: number;
+  // True when coderabbit provenance augmentation was attempted for this
+  // check and the GraphQL rollup read succeeded (an empty rollup counts).
+  // A thrown rollup fetch propagates instead of returning marked checks.
+  // Absent on the CLI-only back-compat path, where absence of appSlug
+  // alone proves nothing.
+  readonly provenanceAttempted?: boolean;
 }
 export type Check =
   | (CheckDetails & { readonly kind: "passed" })
@@ -402,9 +411,17 @@ export type ChecksFastPath =
       readonly exitCode: number;
       readonly stderr: string;
     };
+// No commit oid is plumbed through a rollup page: the page carries only
+// checks + cursor. Pinning rollup augmentation to the head the fast path
+// read (mixed-commit detection) would need the parent commit's oid
+// selected by PR_CHECK_ROLLUP_QUERY and carried here, cross-page
+// consistency in fetchRollupChecks, and an expected headRefOid parameter
+// on resolveChecks threaded from readSnapshot's facts - none of which
+// exists in the current types (see github.ts).
 export interface RollupPage {
   readonly checks: readonly Check[];
   readonly endCursor: string | null;
+  readonly headOid?: string | null;
 }
 export interface GitHubReader {
   originRepo(): Promise<Repository | null>;
