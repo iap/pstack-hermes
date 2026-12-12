@@ -117,18 +117,31 @@ async function withFakeGh<T>({
     readonly headRefOid: string;
     readonly baseRefName: string;
     readonly state: string;
+    readonly isCrossRepository?: boolean;
+    readonly headRepositoryOwner?: { readonly login: string } | null;
+    readonly headRepository?: { readonly name: string } | null;
   }[];
 }): Promise<T> {
   const bin = join(directory, "bin-gh");
   const outputPath = join(directory, "gh-prs.json");
   await mkdir(bin);
-  await writeFile(outputPath, JSON.stringify(pullRequests));
+  await writeFile(
+    outputPath,
+    JSON.stringify(
+      pullRequests.map((row) => ({
+        isCrossRepository: false,
+        headRepositoryOwner: { login: "iap" },
+        headRepository: { name: "pstack-hermes" },
+        ...row,
+      }))
+    )
+  );
   const fake = join(bin, "fake.mjs");
   await writeFile(
     fake,
     `import { readFileSync } from "node:fs";
 const args = process.argv.slice(2).join(" ");
-if (args === "pr list --state all --json number,headRefName,baseRefName,state,headRefOid --limit 100") {
+if (args === "pr list --state all --json number,headRefName,baseRefName,state,headRefOid,isCrossRepository,headRepository,headRepositoryOwner --limit 100") {
   process.stdout.write(readFileSync(${JSON.stringify(outputPath)}, "utf8"));
 } else if (args.startsWith("pr view ")) {
   const n = Number(args.split(" ")[2]);
@@ -429,6 +442,39 @@ describe("Store", () => {
         const frontier = await store.frontier.set({ repo: stack.repo });
         expect(frontier.prs.map((row) => row.pr)).toEqual([10]);
         expect(frontier.prs[0]?.sha).toBe(stack.mergedSha);
+      },
+    });
+  }, 120000);
+
+  it("does not chain a fork head to a same-named upstream base", async () => {
+    const { directory, store } = await initializedStore();
+    const stack = await makeGitStack(directory);
+    await withFakeGh({
+      directory,
+      pullRequests: [
+        { number: 30, headRefName: "feature", headRefOid: stack.openSha, baseRefName: "main", state: "OPEN", isCrossRepository: true, headRepositoryOwner: { login: "forker" }, headRepository: { name: "pstack-hermes" } },
+        { number: 31, headRefName: "stack/open", headRefOid: stack.openSha, baseRefName: "feature", state: "OPEN" },
+      ],
+      operation: async () => {
+        await expect(
+          store.frontier.set({ repo: stack.repo, provider: "github" })
+        ).rejects.toThrow("multiple root PRs");
+      },
+    });
+  }, 120000);
+
+  it("chains a fork child onto its upstream parent branch", async () => {
+    const { directory, store } = await initializedStore();
+    const stack = await makeGitStack(directory);
+    await withFakeGh({
+      directory,
+      pullRequests: [
+        { number: 10, headRefName: "stack/merged", headRefOid: stack.mergedSha, baseRefName: "main", state: "MERGED" },
+        { number: 32, headRefName: "topic", headRefOid: stack.openSha, baseRefName: "stack/merged", state: "OPEN", isCrossRepository: true, headRepositoryOwner: { login: "forker" }, headRepository: { name: "pstack-hermes" } },
+      ],
+      operation: async () => {
+        const frontier = await store.frontier.set({ repo: stack.repo, provider: "github" });
+        expect(frontier.prs.map((row) => row.pr)).toEqual([10, 32]);
       },
     });
   }, 120000);

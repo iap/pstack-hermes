@@ -981,6 +981,9 @@ interface GithubPr {
   readonly headRefOid: string;
   readonly baseRefName: string;
   readonly state: FrontierPrState;
+  readonly isCrossRepository: boolean;
+  readonly headRepositoryOwnerLogin: string | null;
+  readonly headRepositoryName: string | null;
 }
 
 function parseGithubPr(value: unknown, index: number): GithubPr {
@@ -992,6 +995,28 @@ function parseGithubPr(value: unknown, index: number): GithubPr {
   const headRefOid = value.headRefOid;
   const baseRefName = value.baseRefName;
   const state = frontierPrStateOrNull(value.state);
+  const isCrossRepository = value.isCrossRepository;
+  const ownerRaw = value.headRepositoryOwner;
+  const repoRaw = value.headRepository;
+  const ownerLogin =
+    isRecord(ownerRaw) && typeof ownerRaw.login === "string"
+      ? ownerRaw.login
+      : null;
+  const repoName =
+    isRecord(repoRaw) && typeof repoRaw.name === "string" ? repoRaw.name : null;
+  const repoShapeBad =
+    (ownerRaw !== null &&
+      ownerRaw !== undefined &&
+      !isRecord(ownerRaw)) ||
+    (repoRaw !== null && repoRaw !== undefined && !isRecord(repoRaw)) ||
+    (isRecord(ownerRaw) &&
+      ownerRaw.login !== undefined &&
+      ownerRaw.login !== null &&
+      typeof ownerRaw.login !== "string") ||
+    (isRecord(repoRaw) &&
+      repoRaw.name !== undefined &&
+      repoRaw.name !== null &&
+      typeof repoRaw.name !== "string");
   if (
     typeof number !== "number" ||
     !Number.isSafeInteger(number) ||
@@ -1002,7 +1027,9 @@ function parseGithubPr(value: unknown, index: number): GithubPr {
     !/^[0-9a-f]{40}$/i.test(headRefOid) ||
     typeof baseRefName !== "string" ||
     baseRefName.trim().length === 0 ||
-    state === null
+    state === null ||
+    typeof isCrossRepository !== "boolean" ||
+    repoShapeBad
   ) {
     throw new UserError(`gh pr list row ${index + 1} has an invalid shape`);
   }
@@ -1012,6 +1039,9 @@ function parseGithubPr(value: unknown, index: number): GithubPr {
     headRefOid: headRefOid.toLowerCase(),
     baseRefName,
     state,
+    isCrossRepository,
+    headRepositoryOwnerLogin: ownerLogin,
+    headRepositoryName: repoName,
   };
 }
 
@@ -1026,7 +1056,7 @@ function githubPullRequests(repo: string): readonly GithubPr[] {
         "--state",
         "all",
         "--json",
-        "number,headRefName,baseRefName,state,headRefOid",
+        "number,headRefName,baseRefName,state,headRefOid,isCrossRepository,headRepository,headRepositoryOwner",
         "--limit",
         "100",
       ],
@@ -1065,7 +1095,7 @@ function githubPullRequestByNumber(
         "view",
         String(number),
         "--json",
-        "number,headRefName,baseRefName,state,headRefOid",
+        "number,headRefName,baseRefName,state,headRefOid,isCrossRepository,headRepository,headRepositoryOwner",
       ],
       {
         cwd: repo,
@@ -1108,12 +1138,22 @@ function githubFrontier(
   if (rows.length === 0) {
     throw new UserError("gh pr list did not return any pull requests");
   }
+  // Branch names alone do not identify a ref: a fork head and a same-named
+  // upstream branch are different refs. Qualify heads by repository; bases
+  // always live in the queried repo (`same:`), so a fork head never matches
+  // an upstream base (and a fork child targeting upstream still chains).
+  const headKeyOf = (row: GithubPr): string =>
+    row.isCrossRepository
+      ? `${row.headRepositoryOwnerLogin ?? "unknown"}/${row.headRepositoryName ?? "unknown"}:${row.headRefName}`
+      : `same:${row.headRefName}`;
+  const baseKeyOf = (row: GithubPr): string => `same:${row.baseRefName}`;
   const byHead = new Map<string, GithubPr>();
   for (const row of rows) {
-    if (byHead.has(row.headRefName)) {
-      throw new UserError(`gh pr list contains duplicate head branch ${row.headRefName}`);
+    const key = headKeyOf(row);
+    if (byHead.has(key)) {
+      throw new UserError(`gh pr list contains duplicate head branch ${key}`);
     }
-    byHead.set(row.headRefName, row);
+    byHead.set(key, row);
   }
   const candidates = pin === undefined
     ? rows
@@ -1125,7 +1165,7 @@ function githubFrontier(
         : `github stack discovery found none of the pinned PRs: ${pin.join(",")}`
     );
   }
-  const roots = candidates.filter((row) => !byHead.has(row.baseRefName));
+  const roots = candidates.filter((row) => !byHead.has(baseKeyOf(row)));
   if (roots.length !== 1) {
     throw new UserError(
       roots.length === 0
@@ -1142,10 +1182,11 @@ function githubFrontier(
       sha: current.headRefOid,
       state: current.state,
     });
-    const children = candidates.filter((row) => row.baseRefName === current?.headRefName);
+    const currentKey = headKeyOf(current);
+    const children = candidates.filter((row) => baseKeyOf(row) === currentKey);
     if (children.length > 1) {
       throw new UserError(
-        `github stack discovery found multiple children for ${current.headRefName}: ${children.map((row) => row.number).join(",")}`
+        `github stack discovery found multiple children for ${currentKey}: ${children.map((row) => row.number).join(",")}`
       );
     }
     current = children[0];
