@@ -6,6 +6,8 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import dependabot_batch  # noqa: E402
 import pr_checklist  # noqa: E402
@@ -916,6 +918,7 @@ def test_prepare_aborts_squash_on_conflict(capsys):
             ("git merge --squash ", _proc(1, "", "conflict")),
             ("git diff --name-only -z --no-renames HEAD", _proc(0, "uv.lock\0", "")),
             ("git reset ", _proc(0, "", "")),
+            ("git ls-tree HEAD -- uv.lock", _proc(0, "100644 blob abc\tuv.lock\n", "")),
             ("git checkout HEAD -- uv.lock", _proc(0, "", "")),
         ]
     )
@@ -955,7 +958,8 @@ def test_prepare_conflict_removes_paths_added_by_the_squash(capsys, tmp_path):
                 _proc(0, "uv.lock\0newer.toml\0", ""),
             ),
             ("git reset ", _proc(0, "", "")),
-            ("git cat-file -e HEAD:newer.toml", _proc(1, "", "")),
+            ("git ls-tree HEAD -- uv.lock", _proc(0, "100644 blob abc\tuv.lock\n", "")),
+            ("git ls-tree HEAD -- newer.toml", _proc(0, "", "")),
             ("git checkout HEAD -- uv.lock", _proc(0, "", "")),
         ]
     )
@@ -991,10 +995,18 @@ def test_conflict_cleanup_removes_additions_before_restoring_head(tmp_path):
                 if (tmp_path / "link").is_dir():
                     (tmp_path / "link").rmdir()
                 if not (tmp_path / "link").is_symlink():
-                    (tmp_path / "link").symlink_to(outside)
+                    try:
+                        (tmp_path / "link").symlink_to(outside, target_is_directory=True)
+                    except OSError:
+                        pytest.skip("symlink creation not permitted on this host")
             return super().__call__(cmd, cwd)
 
-    runner = RestoringRunner([("git cat-file -e HEAD:link/child", _proc(1, "", ""))])
+    runner = RestoringRunner(
+        [
+            ("git ls-tree HEAD -- link/child", _proc(0, "", "")),
+            ("git ls-tree HEAD -- link", _proc(0, "100644 blob abc\tlink\n", "")),
+        ]
+    )
     dependabot_batch._discard_squash_leftovers(tmp_path, ["link", "link/child"], runner)
 
     assert seen_child_at_checkout == [False]
@@ -1005,13 +1017,32 @@ def test_conflict_cleanup_refuses_symlinked_ancestor(tmp_path, tmp_path_factory,
     outside = tmp_path_factory.mktemp("outside")
     sentinel = outside / "child"
     sentinel.write_text("keep", encoding="utf-8")
-    (tmp_path / "link").symlink_to(outside)
-    runner = FakeRunner([("git cat-file -e HEAD:link/child", _proc(1, "", ""))])
+    try:
+        (tmp_path / "link").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlink creation not permitted on this host")
+    runner = FakeRunner([("git ls-tree HEAD -- link/child", _proc(0, "", ""))])
 
     dependabot_batch._discard_squash_leftovers(tmp_path, ["link/child"], runner)
 
     assert sentinel.exists()
     assert "refusing to clean link/child" in capsys.readouterr().err
+
+
+def test_conflict_cleanup_keeps_tracked_submodule(tmp_path):
+    # A submodule gitlink is in HEAD even when its commit object is absent
+    # from the superproject, so membership must come from ls-tree.
+    sub = tmp_path / "vendor" / "sub"
+    sub.mkdir(parents=True)
+    (sub / "local-only.txt").write_text("keep", encoding="utf-8")
+    runner = FakeRunner(
+        [("git ls-tree HEAD -- vendor/sub", _proc(0, "160000 commit abc\tvendor/sub\n", ""))]
+    )
+
+    dependabot_batch._discard_squash_leftovers(tmp_path, ["vendor/sub"], runner)
+
+    assert (sub / "local-only.txt").exists()
+    assert "git checkout HEAD -- vendor/sub" in [" ".join(c) for c in runner.calls]
 
 
 def test_close_rejects_unpinned_supersedes_entry():

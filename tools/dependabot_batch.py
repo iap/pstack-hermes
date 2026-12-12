@@ -483,7 +483,12 @@ def _discard_squash_leftovers(root: Path, paths: list[str], runner) -> None:
     in_head: list[str] = []
     added: list[str] = []
     for p in paths:
-        if runner(["git", "cat-file", "-e", f"HEAD:{p}"], root).returncode == 0:
+        # Tree membership, not object availability: a submodule gitlink is in
+        # HEAD even when its commit object lives only in the submodule's own
+        # store, and `git cat-file -e HEAD:<path>` would misreport it as
+        # added and let cleanup delete the populated submodule.
+        entry = runner(["git", "ls-tree", "HEAD", "--", p], root)
+        if entry.returncode == 0 and entry.stdout.strip():
             in_head.append(p)
         else:
             added.append(p)
