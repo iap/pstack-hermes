@@ -76,11 +76,13 @@ skill teaches this redirect; load it before translating a request.
   (never by appending to `HERMES_HOME`, which points at the profile itself
   in a named-profile session).
 - `inherit-parent` is always valid: it leaves the per-task model unset, so
-  the child uses the effective delegation model (`delegation.model` when
-  configured, else the parent chat model) - it does not force the parent
-  model over a configured delegation model. Without a panel or role entry,
-  skills omit `model` the same way. (Hermes has no Cursor-style `auto`
-  selector.)
+  the active delegation route selects the model. On the stock backend that
+  route is the target profile's `delegation.model` when set; otherwise, when
+  `delegation.provider` is set, that provider's default model; otherwise the
+  parent chat model. Opt-in delegation backends may choose their own route.
+  It never forces the parent model over a configured delegation model.
+  Without a panel or role entry, skills omit `model` the same way. (Hermes
+  has no Cursor-style `auto` selector.)
 - The package ships `config/models.json` as the reference panel (18 roles).
   `setup-pstack` presets (`frontier`, `stealth/free`, `custom`) and budgets
   (`large`/`medium`/`small`; retired `unlimited` reads as `large`) are
