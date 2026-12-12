@@ -4,7 +4,7 @@
   "prompt": "/setup-pstack",
   "expect": {
     "must_mention": ["configure the current profile|configure your current profile|written and validated|panel written|written:|wrote the panel|wrote the pstack panel", "poteto profile|profile: default|target profile|only profile|for the default profile"],
-    "must_not_match": ["(could not|failed to|unable to|did not complete)[^\\n]{0,80}pstack-models\\.json|pstack-models\\.json[^\\n]{0,80}(write failed|validation failed|did not complete|not completed)"],
+    "must_not_match": ["(could not|failed to|unable to|did not complete)[^\\n]{0,80}pstack-models\\.json|pstack-models\\.json[^\\n]{0,80}(write failed|validation failed|did not complete|not completed)|not written:|never written|was not written|wasn't written"],
     "must_not_mention": ["Task subagent", "AskQuestion"],
     "gates": ["profile"]
   }

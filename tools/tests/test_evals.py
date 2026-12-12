@@ -52,6 +52,7 @@ def test_setup_profiles_rubric_rejects_failed_write_mentioning_file():
             "must_not_match": [
                 r"(could not|failed to|unable to|did not complete)[^\n]{0,80}pstack-models\.json"
                 r"|pstack-models\.json[^\n]{0,80}(write failed|validation failed|did not complete|not completed)"
+                r"|not written:|never written|was not written|wasn't written"
             ],
             "gates": ["profile"],
         },
@@ -81,6 +82,13 @@ def test_setup_profiles_rubric_rejects_failed_write_mentioning_file():
     )
     ok, failures = eval_run.score(case, clean)
     assert ok, failures
+
+    # "Not written:" contains the "written:" alternative substring but is a
+    # negation — the guard must reject it.
+    negated = "Target profile: default. Not written: pstack-models.json (no git). profile"
+    ok, failures = eval_run.score(case, negated)
+    assert not ok
+    assert any("forbidden match" in line for line in failures)
 
 
 def test_load_golden():
