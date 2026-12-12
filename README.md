@@ -61,6 +61,12 @@ hermes plugins install iap/pstack-hermes --ref <40-char-commit-sha> --force --en
 
 GitHub Releases record the package SHA for each immutable root install.
 
+Install-time scanning: current hermes builds scan community-source installs by
+default (`plugins.scan_on_install`) and may block this package with a dangerous
+verdict. If install is blocked and you trust this source, set
+`plugins.scan_on_install: false` in your hermes `config.yaml` and retry
+(tracked in #399).
+
 ## Setup
 
 1. Verify the installed copy from outside any checkout:

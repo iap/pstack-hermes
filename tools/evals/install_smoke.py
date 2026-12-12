@@ -225,6 +225,20 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return ap.parse_args(argv)
 
 
+def seed_fixture_config(home: Path) -> Path:
+    """Seed the throwaway home config for the lifecycle fixture.
+
+    Current hermes defaults scan-on-install ON and hard-blocks this
+    community-source package in a bare home (#399), which would stop the
+    lifecycle at step 1 before it can cover anything. The fixture therefore
+    disables install scanning in the throwaway home only; main() prints a
+    loud warning, and this must not be read as fresh-default installability.
+    """
+    config = home / "config.yaml"
+    config.write_text("plugins:\n  scan_on_install: false\n", encoding="utf-8")
+    return config
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
 
@@ -237,8 +251,14 @@ def main(argv: list[str] | None = None) -> int:
     tmp = Path(tempfile.mkdtemp(prefix="pstack-install-smoke-"))
     home = tmp / "home"
     home.mkdir(parents=True)
+    seed_fixture_config(home)
+    print(
+        "WARNING install-smoke fixture: plugins.scan_on_install=false in the "
+        "throwaway home (#399); fresh-default installability is NOT proven",
+        file=sys.stderr,
+    )
     env = {**os.environ, "HERMES_HOME": str(home), "NO_COLOR": "1"}
-    facts: dict[str, str] = {}
+    facts: dict[str, str] = {"scan_fixture": "disabled in fixture home only (#399)"}
     total = 6 if args.no_lifecycle else 8
 
     try:

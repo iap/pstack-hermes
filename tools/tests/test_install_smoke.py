@@ -187,6 +187,14 @@ def test_install_forwards_timeout(monkeypatch):
     assert captured["cmd"][-2:] == ["--ref", "abc123"]
 
 
+def test_seed_fixture_config_disables_scan(tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    config = smoke.seed_fixture_config(home)
+    assert config == home / "config.yaml"
+    assert "scan_on_install: false" in config.read_text(encoding="utf-8")
+
+
 def test_listed_forwards_timeout(monkeypatch):
     captured = {}
 
