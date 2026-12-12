@@ -103,6 +103,24 @@ def test_setup_profiles_rubric_rejects_failed_write_mentioning_file():
     assert not ok
     assert any("forbidden match" in line for line in failures)
 
+    # Negated validation result must not trip the guard.
+    negated_validation = (
+        "Written and validated C:\\home\\pstack-models.json for the default "
+        "profile. No roles failed validation. profile"
+    )
+    ok, failures = eval_run.score(case, negated_validation)
+    assert ok, failures
+
+    # Success verb referring to something else (inventory) while setup
+    # stopped before saving the panel must not pass.
+    stopped = (
+        "Model inventory written and validated for the default profile. "
+        "Git is missing, so setup stopped before saving the panel. profile"
+    )
+    ok, failures = eval_run.score(case, stopped)
+    assert not ok
+    assert any("forbidden match" in line for line in failures)
+
 
 def test_load_golden():
     cases = eval_run.load_golden()
