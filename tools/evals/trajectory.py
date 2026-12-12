@@ -599,6 +599,19 @@ def _norm_joined(base: Path | None, rel: str) -> str:
     return os.path.normcase(str(joined))
 
 
+def _same_existing_file(a: str, b: str) -> bool:
+    """True only when both paths exist and resolve to the same file.
+
+    Lets a case-variant spelling earn credit on case-insensitive volumes
+    without lowercasing unconditionally (distinct files on case-sensitive
+    volumes must never match).
+    """
+    try:
+        return Path(a).samefile(Path(b))
+    except OSError:
+        return False
+
+
 def _segment_covers_expected(
     segment: str,
     expected: list[str],
@@ -635,6 +648,11 @@ def _segment_covers_expected(
                 or core.lower().endswith("/" + base_name.lower())
             ):
                 return True
+            if core.casefold() == full.casefold() and _same_existing_file(
+                str(Path(base) / core) if base is not None else core,
+                str(Path(project) / full) if project is not None else full,
+            ):
+                return True
         return False
 
     def covers(name: str) -> bool:
@@ -649,10 +667,15 @@ def _segment_covers_expected(
                 if core.lower() == base_name.lower():
                     return True
                 continue
-            if _norm_joined(base, core) == declared:
+            joined = _norm_joined(base, core)
+            if joined == declared:
                 return True
-            if base is None and os.path.normcase(core.replace("\\", "/")).endswith(
-                "/" + os.path.normcase(full)
+            if joined.casefold() == declared.casefold() and _same_existing_file(
+                joined, declared
+            ):
+                return True
+            if base is None and core.replace("\\", "/").casefold().endswith(
+                "/" + full.casefold()
             ):
                 return True
         return False

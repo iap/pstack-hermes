@@ -1418,6 +1418,24 @@ def test_binding_mixed_case_declared_path(tmp_path):
     assert trajectory._segment_covers_expected("pytest -q TEST_PAYMENTS.PY", exp)
 
 
+def test_binding_case_variant_same_file_credit(tmp_path):
+    declared_dir = tmp_path / "Tests"
+    declared_dir.mkdir()
+    (declared_dir / "test_payments.py").write_text("# fixture\n", encoding="utf-8")
+    exp = ["Tests/test_payments.py"]
+    try:
+        same = (tmp_path / "tests/test_payments.py").samefile(
+            declared_dir / "test_payments.py"
+        )
+    except OSError:
+        same = False
+    # Credit follows filesystem identity: same file via a case-variant
+    # spelling counts only where the volume resolves it to the same file.
+    assert trajectory._segment_covers_expected(
+        "pytest -q tests/test_payments.py", exp, tmp_path, workdir=str(tmp_path)
+    ) == same
+
+
 def test_freshness_benign_post_test_commands_do_not_downgrade():
     for command in (
         "pip install -e .",
