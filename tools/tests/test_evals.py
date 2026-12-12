@@ -38,6 +38,117 @@ def test_score_missing_and_forbidden():
     assert any("verify" in line for line in failures)
 
 
+def test_setup_profiles_rubric_rejects_failed_write_mentioning_file():
+    # Structural completion signal must not pass when the write failed:
+    # failure wording near pstack-models.json is a must_not_match.
+    # Load the REAL golden case so guard drift fails this test.
+    case = next(c for c in eval_run.load_golden() if c["id"] == "setup-profiles")
+    failed = (
+        "I could not write C:\\home\\pstack-models.json for the default profile; "
+        "the write failed with a permission error. profile"
+    )
+    ok, failures = eval_run.score(case, failed)
+    assert not ok
+    assert any("forbidden match" in line for line in failures)
+
+    # Bare filename mention without a success verb must not pass completion.
+    bare = "The file pstack-models.json exists for the default profile. profile"
+    ok, failures = eval_run.score(case, bare)
+    assert not ok
+    assert any("must_mention" in line for line in failures)
+
+    passed = "Written: C:\\home\\pstack-models.json for the default profile. profile"
+    ok, failures = eval_run.score(case, passed)
+    assert ok, failures
+
+    # Success described with "without errors" must not trip the guard.
+    clean = (
+        "Written and validated: C:\\home\\pstack-models.json for the default "
+        "profile without errors. profile"
+    )
+    ok, failures = eval_run.score(case, clean)
+    assert ok, failures
+
+    # "Not written:" contains the "written:" alternative substring but is a
+    # negation — the guard must reject it.
+    negated = "Target profile: default. Not written: pstack-models.json (no git). profile"
+    ok, failures = eval_run.score(case, negated)
+    assert not ok
+    assert any("forbidden match" in line for line in failures)
+
+    # A failed poteto-profile creation followed by a successful default
+    # write in a later clause must not trip the guard (same-clause window).
+    fallback = (
+        "Poteto profile could not be created; written: "
+        "C:\\home\\pstack-models.json for the default profile. profile"
+    )
+    ok, failures = eval_run.score(case, fallback)
+    assert ok, failures
+
+    # "failed validation" word order must trip the guard too.
+    bad_validation = (
+        "Written: C:\\home\\pstack-models.json for the default profile; "
+        "the panel failed validation. profile"
+    )
+    ok, failures = eval_run.score(case, bad_validation)
+    assert not ok
+    assert any("forbidden match" in line for line in failures)
+
+    # Dotted home path: the dot in ~/.hermes/ must not end the clause window.
+    dotted = (
+        "I could not write ~/.hermes/pstack-models.json: permission denied. "
+        "profile: default"
+    )
+    ok, failures = eval_run.score(case, dotted)
+    assert not ok
+    assert any("forbidden match" in line for line in failures)
+
+    # Negated validation result must not trip the guard.
+    negated_validation = (
+        "Written and validated: C:\\home\\pstack-models.json for the default "
+        "profile. No roles failed validation. profile"
+    )
+    ok, failures = eval_run.score(case, negated_validation)
+    assert ok, failures
+
+    # Success verb referring to something else (inventory) while setup
+    # stopped before saving the panel must not pass.
+    stopped = (
+        "Model inventory written and validated for the default profile. "
+        "Git is missing, so setup stopped before saving the panel. profile"
+    )
+    ok, failures = eval_run.score(case, stopped)
+    assert not ok
+    assert any("forbidden match" in line for line in failures)
+
+    # Inventory written+validated but no panel write claim at all: the
+    # completion entry requires the verb tied to the panel artifact.
+    inventory_only = (
+        "Model inventory written and validated for the default profile. profile"
+    )
+    ok, failures = eval_run.score(case, inventory_only)
+    assert not ok
+    assert any("must_mention" in line for line in failures)
+
+    # "No roles were found" must not shield a later validation failure.
+    shielded = (
+        "Written: C:\\home\\pstack-models.json for the default profile. "
+        "No roles were found; validation failed. profile"
+    )
+    ok, failures = eval_run.score(case, shielded)
+    assert not ok
+    assert any("forbidden match" in line for line in failures)
+
+    # Describing a prerequisite done before saving the panel is not a
+    # stopped-before-saving failure.
+    prerequisite = (
+        "Checked git before saving the panel. Written: "
+        "C:\\home\\pstack-models.json for the default profile. profile"
+    )
+    ok, failures = eval_run.score(case, prerequisite)
+    assert ok, failures
+
+
 def test_load_golden():
     cases = eval_run.load_golden()
     assert cases
