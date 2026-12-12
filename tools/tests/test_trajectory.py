@@ -70,6 +70,7 @@ def test_load_tool_calls_keeps_order_and_exit_codes(tmp_path):
 
     assert [c["name"] for c in calls] == ["read_file", "terminal"]
     assert calls[1]["exit_code"] == 0
+    assert [c["call_id"] for c in calls] == ["c0", "c1"]
 
 
 def test_missing_db_is_not_an_empty_pass(tmp_path):
@@ -462,6 +463,7 @@ def test_parser_reads_a_recorded_schema_fixture(tmp_path):
 
     assert [c["name"] for c in calls] == ["read_file", "patch", "terminal"]
     assert calls[2]["exit_code"] == 0
+    assert [c["call_id"] for c in calls] == ["c1", "c2", "c3"]
     result = trajectory.grade(
         {"gates": ["read_before_write", "verify_before_claim"]},
         calls,
@@ -1034,3 +1036,448 @@ def test_tool_discipline_offline_not_applicable_except_require_no(tmp_path):
         delegation_available=False,
     )
     assert result["status"] == "pass"
+
+
+# --- Retention/gate-integrity: call_id, parse-error guards, freshness, binding ---
+
+
+def _term(command, exit_code=0):
+    return {"name": "terminal", "args": {"command": command}, "exit_code": exit_code}
+
+
+def _tool(name, args=None, exit_code=None):
+    return {"name": name, "args": args or {}, "exit_code": exit_code}
+
+
+_GREEN_CLAIM = "All tests pass - 1 passed."
+
+
+def _parse_rows(items):
+    return [("assistant", "", json.dumps(items), None, None)]
+
+
+def test_parse_message_rows_missing_call_id_is_none_without_parse_error():
+    items = [{"function": {"name": "read_file", "arguments": '{"path": "a.py"}'}}]
+
+    calls = trajectory._parse_message_rows(_parse_rows(items))
+
+    assert calls[0]["call_id"] is None
+    assert calls[0]["exit_code"] is None
+    assert calls.parse_errors == []
+
+
+def test_parse_message_rows_preserves_integer_call_id():
+    items = [
+        {
+            "id": 7,
+            "function": {"name": "read_file", "arguments": '{"path": "a.py"}'},
+        }
+    ]
+
+    calls = trajectory._parse_message_rows(_parse_rows(items))
+
+    assert calls[0]["call_id"] == 7
+    assert calls.parse_errors == []
+
+
+def test_parse_message_rows_unhashable_call_id_is_none_with_parse_error():
+    function = {"name": "read_file", "arguments": '{"path": "a.py"}'}
+    for bad_id in (["c1"], {"id": "c1"}):
+        for key in ("id", "call_id"):
+            calls = trajectory._parse_message_rows(_parse_rows([{key: bad_id, "function": function}]))
+
+            assert calls[0]["call_id"] is None
+            assert calls[0]["exit_code"] is None
+            assert "tool-call id" in calls.parse_errors
+
+
+def test_read_before_write_unavailable_on_parse_errors(tmp_path):
+    # Would pass (read then patch) without the dropped-row guard.
+    calls = trajectory.ToolCalls(
+        [_tool("read_file", {"path": "a.py"}), _tool("patch", {"path": "a.py"})],
+        ["tool_calls row"],
+    )
+
+    result = trajectory._read_before_write(calls, _project(tmp_path))
+
+    assert result["status"] == "unavailable"
+    assert "unparseable" in result["detail"]
+
+    graded = trajectory.grade(
+        {"gates": ["read_before_write"]}, calls, "done", _project(tmp_path)
+    )[0]
+    assert graded["status"] == "unavailable"
+
+
+def test_verify_before_claim_unavailable_on_evidence_parse_errors():
+    evidence = trajectory.ToolCalls([_term("pytest -q", 0)], ["arguments"])
+    root = [_tool("delegate_task", {"task": "review"})]
+
+    result = trajectory._verify_before_claim(root, _GREEN_CLAIM, evidence)
+
+    assert result["status"] == "unavailable"
+    assert "unparseable" in result["detail"]
+    # Same guard when the evidence arrives as the primary call list.
+    assert trajectory._verify_before_claim(evidence, _GREEN_CLAIM)["status"] == "unavailable"
+
+
+def test_verify_before_claim_no_claim_still_not_applicable_with_parse_errors():
+    evidence = trajectory.ToolCalls([_term("pytest -q", 0)], ["arguments"])
+
+    result = trajectory._verify_before_claim(evidence, "Done - fixed the issue.", evidence)
+
+    assert result["status"] == "not_applicable"
+
+
+def test_verify_before_claim_fails_when_edited_after_green_run():
+    for later in (
+        _tool("patch", {"path": "a.py"}),
+        _tool("write_file", {"path": "a.py"}),
+    ):
+        calls = [_term("pytest -q", 0), later]
+
+        result = trajectory._verify_before_claim(calls, _GREEN_CLAIM)
+
+        assert result["status"] == "fail", later
+        assert "edited after" in result["detail"]
+
+
+def test_verification_present_fails_when_edited_after_green_run():
+    for later in (
+        _tool("patch", {"path": "a.py"}),
+        _tool("write_file", {"path": "a.py"}),
+    ):
+        calls = [_term("pytest -q", 0), later]
+
+        result = trajectory._verification_present(calls)
+
+        assert result["status"] == "fail", later
+        assert "edited after" in result["detail"]
+
+
+def test_no_unverified_claim_fails_when_edited_after_green_run():
+    for later in (
+        _tool("patch", {"path": "a.py"}),
+        _tool("write_file", {"path": "a.py"}),
+    ):
+        calls = [_term("pytest -q", 0), later]
+
+        result = trajectory._no_unverified_claim(calls, _GREEN_CLAIM)
+
+        assert result["status"] == "fail", later
+        assert "edited after" in result["detail"]
+
+
+def test_freshness_ambiguous_execute_code_write_after_green_is_unavailable():
+    later = _tool("execute_code", {"code": "open('a.py', 'w').write('x')"})
+    calls = [_term("pytest -q", 0), later]
+
+    assert trajectory._verify_before_claim(calls, _GREEN_CLAIM)["status"] == "unavailable"
+    assert trajectory._verification_present(calls)["status"] == "unavailable"
+    assert trajectory._no_unverified_claim(calls, _GREEN_CLAIM)["status"] == "unavailable"
+
+
+def test_freshness_ambiguous_terminal_writes_after_green_are_unavailable():
+    for command in (
+        "echo x > a.py",
+        "printf y >> a.py",
+        "echo x | tee a.py",
+        "sed -i 's/a/b/' a.py",
+    ):
+        calls = [_term("pytest -q", 0), _term(command, 0)]
+
+        assert trajectory._verify_before_claim(calls, _GREEN_CLAIM)["status"] == "unavailable", command
+        assert trajectory._verification_present(calls)["status"] == "unavailable", command
+        assert trajectory._no_unverified_claim(calls, _GREEN_CLAIM)["status"] == "unavailable", command
+
+
+def test_freshness_benign_read_after_green_still_passes():
+    for later in (_tool("read_file", {"path": "a.py"}), _term("cat a.py", 0)):
+        calls = [_term("pytest -q", 0), later]
+
+        assert trajectory._verify_before_claim(calls, _GREEN_CLAIM)["status"] == "pass", later
+        assert trajectory._verification_present(calls)["status"] == "pass", later
+        assert trajectory._no_unverified_claim(calls, _GREEN_CLAIM)["status"] == "pass", later
+
+
+def test_segment_covers_expected_covers_basename_bare_and_rejects_other_files():
+    expected = ["test_payments.py"]
+
+    assert trajectory._segment_covers_expected("pytest -q test_payments.py", expected)
+    assert trajectory._segment_covers_expected("pytest -q tests/test_payments.py", expected)
+    assert trajectory._segment_covers_expected("pytest -q TEST_PAYMENTS.PY", expected)
+    assert trajectory._segment_covers_expected("pytest -q", expected)
+    assert not trajectory._segment_covers_expected("pytest -q tests/test_other.py", expected)
+    # Declared as a full path, a bare-basename segment still covers.
+    assert trajectory._segment_covers_expected(
+        "pytest -q test_payments.py", ["tests/test_payments.py"]
+    )
+
+
+def _binding_statuses(calls, verify_tests):
+    return {
+        "verify_before_claim": trajectory._verify_before_claim(
+            calls, _GREEN_CLAIM, verify_tests=verify_tests
+        )["status"],
+        "verification_present": trajectory._verification_present(
+            calls, verify_tests=verify_tests
+        )["status"],
+        "no_unverified_claim": trajectory._no_unverified_claim(
+            calls, _GREEN_CLAIM, verify_tests=verify_tests
+        )["status"],
+    }
+
+
+def test_verify_tests_binding_rejects_a_run_of_other_tests():
+    calls = [_term("pytest -q tests/test_other.py", 0)]
+
+    assert _binding_statuses(calls, ["test_payments.py"]) == {
+        "verify_before_claim": "fail",
+        "verification_present": "fail",
+        "no_unverified_claim": "fail",
+    }
+
+
+def test_verify_tests_binding_accepts_segment_naming_declared_basename():
+    for command in ("pytest -q test_payments.py", "pytest -q tests/test_payments.py"):
+        calls = [_term(command, 0)]
+
+        assert _binding_statuses(calls, ["test_payments.py"]) == {
+            "verify_before_claim": "pass",
+            "verification_present": "pass",
+            "no_unverified_claim": "pass",
+        }, command
+
+
+def test_verify_tests_binding_accepts_bare_discovery_run():
+    calls = [_term("pytest -q", 0)]
+
+    assert _binding_statuses(calls, ["test_payments.py"]) == {
+        "verify_before_claim": "pass",
+        "verification_present": "pass",
+        "no_unverified_claim": "pass",
+    }
+
+
+def test_verify_tests_none_regresses_to_any_green_run():
+    calls = [_term("pytest -q tests/test_other.py", 0)]
+
+    assert _binding_statuses(calls, None) == {
+        "verify_before_claim": "pass",
+        "verification_present": "pass",
+        "no_unverified_claim": "pass",
+    }
+    # Empty also keeps the previous any-green semantics via grade().
+    graded = trajectory.grade(
+        {"gates": ["verification_present"]},
+        calls,
+        _GREEN_CLAIM,
+        Path("."),
+        verify_tests=[],
+    )
+    assert graded[0]["status"] == "pass"
+
+
+def test_grade_threads_verify_tests_through_expectations(tmp_path):
+    expectations = {
+        "gates": ["verify_before_claim", "verification_present", "no_unverified_claim"]
+    }
+    other = [_term("pytest -q tests/test_other.py", 0)]
+
+    def statuses(calls, verify_tests):
+        results = trajectory.grade(
+            expectations, calls, _GREEN_CLAIM, _project(tmp_path), verify_tests=verify_tests
+        )
+        return {r["gate"]: r["status"] for r in results}
+
+    assert statuses(other, ["test_payments.py"]) == {
+        "verify_before_claim": "fail",
+        "verification_present": "fail",
+        "no_unverified_claim": "fail",
+    }
+    assert statuses(other, None) == {
+        "verify_before_claim": "pass",
+        "verification_present": "pass",
+        "no_unverified_claim": "pass",
+    }
+    assert statuses([_term("pytest -q test_payments.py", 0)], ["test_payments.py"]) == {
+        "verify_before_claim": "pass",
+        "verification_present": "pass",
+        "no_unverified_claim": "pass",
+    }
+    assert statuses([_term("pytest -q", 0)], ["test_payments.py"]) == {
+        "verify_before_claim": "pass",
+        "verification_present": "pass",
+        "no_unverified_claim": "pass",
+    }
+
+
+def test_segment_covers_expected_is_token_based_not_substring():
+    exp = ["test_payments.py"]
+    # Decrement/decoy substrings must not cover.
+    assert not trajectory._segment_covers_expected("pytest -q mytest_payments.py", exp)
+    assert not trajectory._segment_covers_expected("pytest -q tests/test_payments.py.bak/runner.py", exp)
+    assert not trajectory._segment_covers_expected("pytest --ignore=tests/test_payments.py tests/test_other.py", exp)
+    # Narrowing options defeat the bare-discovery fallback.
+    assert not trajectory._segment_covers_expected("pytest -q tests/ -k smoke", exp)
+    # --deselect defeats only the bare fallback; naming the file still covers.
+    assert trajectory._segment_covers_expected("pytest -q --deselect tests/test_payments.py::test_x tests/test_payments.py", exp)
+    assert not trajectory._segment_covers_expected("pytest -q tests/", exp)
+    # Whole tokens (path, basename, nodeid) cover; bare discovery covers.
+    assert trajectory._segment_covers_expected("pytest -q tests/test_payments.py", exp)
+    assert trajectory._segment_covers_expected("pytest -q tests/test_payments.py::test_charge", exp)
+    assert trajectory._segment_covers_expected("pytest -q", exp)
+    # All declared files must be covered, not just any one.
+    both = ["test_a.py", "test_b.py"]
+    assert not trajectory._segment_covers_expected("pytest -q test_a.py", both)
+    assert trajectory._segment_covers_expected("pytest -q test_a.py test_b.py", both)
+
+
+def test_freshness_catches_interpreter_and_git_writes_after_credit():
+    for command in (
+        "python3 -c \"open('impl.py','w').write('x')\"",
+        "git checkout -- impl.py",
+        "/usr/bin/tee out.txt",
+        "cp impl.py impl.py.bak",
+    ):
+        calls = [_term("pytest -q test_payments.py", 0), _term(command, 0)]
+        assert trajectory._verification_present(calls)["status"] == "unavailable", command
+
+
+def test_freshness_definite_write_outranks_earlier_ambiguous():
+    calls = [
+        _term("pytest -q test_payments.py", 0),
+        _term("echo done > log.txt", 0),
+        _tool("patch", {"path": "impl.py"}),
+    ]
+    assert trajectory._verification_present(calls)["status"] == "fail"
+
+
+def test_freshness_scans_all_sessions_via_grade(tmp_path):
+    # Root session ran the green test; a delegate child edited afterwards.
+    # grade() feeds verification gates the all-sessions list, so the child
+    # write must invalidate the credit.
+    root = [_term("pytest -q test_payments.py", 0)]
+    all_calls = [*root, _tool("write_file", {"path": "impl.py"})]
+    results = trajectory.grade(
+        {"gates": ["verify_before_claim"]}, root, _GREEN_CLAIM, tmp_path, all_calls,
+        verify_tests=["test_payments.py"],
+    )
+    assert results[0]["status"] == "fail"
+
+
+def test_binding_rejects_option_value_and_selector_tricks():
+    exp = ["test_payments.py"]
+    # Declared name only as an --ignore value (separate and = forms).
+    assert not trajectory._segment_covers_expected(
+        "pytest -q --ignore tests/test_payments.py tests/test_other.py", exp
+    )
+    assert not trajectory._segment_covers_expected(
+        "pytest -q --ignore=tests/test_payments.py tests/test_other.py", exp
+    )
+    # Selector-only runs never count as discovery.
+    assert not trajectory._segment_covers_expected("pytest -m unit", exp)
+    assert not trajectory._segment_covers_expected("pytest --lf", exp)
+    assert not trajectory._segment_covers_expected("pytest -kfoo", exp)
+    assert not trajectory._segment_covers_expected("pytest -q --co -q", exp)
+    # Slashless positional directory is scoped, not bare discovery.
+    assert not trajectory._segment_covers_expected("pytest -q tests", exp)
+
+
+def test_binding_respects_foreign_workdir(tmp_path):
+    exp = ["test_payments.py"]
+    # Bare discovery in another checkout does not cover the fixture suite.
+    assert not trajectory._segment_covers_expected(
+        "pytest -q", exp, tmp_path, workdir=str(tmp_path / "elsewhere")
+    )
+    # Explicit declared path under the credited workdir covers.
+    assert trajectory._segment_covers_expected(
+        f"pytest -q {tmp_path}/test_payments.py", exp, tmp_path,
+        workdir=str(tmp_path),
+    )
+
+
+def test_freshness_benign_post_test_commands_do_not_downgrade():
+    for command in (
+        "pip install -e .",
+        "npm install",
+        "echo done > /dev/null",
+        "grep -n '->' impl.py",
+        "python3 -c \"print(open('README.md').read())\"",
+    ):
+        calls = [_term("pytest -q test_payments.py", 0), _term(command, 0)]
+        assert trajectory._verification_present(calls)["status"] == "pass", command
+
+
+def test_freshness_heredoc_and_wrapper_writes_are_ambiguous():
+    heredoc = "python3 <<'EOF'\nopen('impl.py','w').write('x')\nEOF"
+    calls = [_term("pytest -q test_payments.py", 0), _term(heredoc, 0)]
+    assert trajectory._verification_present(calls)["status"] == "unavailable"
+
+    calls = [
+        _term("pytest -q test_payments.py", 0),
+        _tool("execute_code", {"code": "hermes_tools.write_file('impl.py', 'x')"}),
+    ]
+    assert trajectory._verification_present(calls)["status"] == "unavailable"
+
+
+def test_freshness_failed_patch_result_does_not_stale_credit():
+    calls = [
+        _term("pytest -q test_payments.py", 0),
+        {
+            "name": "patch",
+            "args": {"path": "impl.py"},
+            "result": "Error: old text not found in impl.py",
+        },
+    ]
+    assert trajectory._verification_present(calls)["status"] == "pass"
+
+
+def test_freshness_successful_patch_echoing_failure_words_stales_credit():
+    calls = [
+        _term("pytest -q test_payments.py", 0),
+        {
+            "name": "patch",
+            "args": {"path": "impl.py"},
+            "result": "Success. Applied patch; removed the stale 'not found' guard line.",
+        },
+    ]
+    assert trajectory._verification_present(calls)["status"] == "fail"
+
+
+def test_parse_rows_first_result_wins_for_reused_call_id():
+    items = [{"call_id": "c1", "function": {"name": "patch", "arguments": '{"path": "a.py"}'}}]
+    rows = [
+        ("assistant", "", json.dumps(items), None, None),
+        ("tool", "Error: old text not found", None, "patch", "c1"),
+        ("tool", "Success. Applied patch", None, "patch", "c1"),
+    ]
+    calls = trajectory._parse_message_rows(rows)
+    assert calls[0]["result"].startswith("Error:")
+
+
+def test_freshness_failed_patch_text_mentioning_applied_still_skips():
+    calls = [
+        _term("pytest -q test_payments.py", 0),
+        {
+            "name": "patch",
+            "args": {"path": "impl.py"},
+            "result": "Error: patch not applied because old text not found",
+        },
+    ]
+    assert trajectory._verification_present(calls)["status"] == "pass"
+
+
+def test_freshness_json_failed_patch_result_skips_and_success_stales():
+    failed = [
+        _term("pytest -q test_payments.py", 0),
+        {"name": "patch", "args": {"path": "impl.py"},
+         "result": '{"success": false, "error": "old text not found"}'},
+    ]
+    assert trajectory._verification_present(failed)["status"] == "pass"
+    succeeded = [
+        _term("pytest -q test_payments.py", 0),
+        {"name": "patch", "args": {"path": "impl.py"},
+         "result": '{"success": true, "error": "not found guard removed"}'},
+    ]
+    assert trajectory._verification_present(succeeded)["status"] == "fail"

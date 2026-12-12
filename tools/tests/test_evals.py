@@ -1213,3 +1213,333 @@ def test_json_out_failure_keeps_the_previous_sweep(monkeypatch, tmp_path):
     assert eval_run.main(["--tasks", "poteto-routing", "--json-out", str(target)]) == 2
     assert target.read_text() == "previous sweep"
     assert not (tmp_path / "sweep.json.tmp").exists()
+
+
+def _stub_hermes_for_trace_retention(monkeypatch, tmp_path, *, link_target=None):
+    """_stub_hermes variant planting a wal sibling, project output, and credentials.
+
+    seed_home copies config.yaml/.env/auth.json from the active home into the
+    isolated run home; the fake hermes run adds state.db (+wal) and
+    project/out.txt after that, plus optionally a project symlink.
+    """
+    import subprocess
+
+    active = tmp_path / "active"
+    active.mkdir(exist_ok=True)
+    (active / "config.yaml").write_text("model: x\n", encoding="utf-8")
+    (active / ".env").write_text("TOKEN=hunter2\n", encoding="utf-8")
+    (active / "auth.json").write_text("{}\n", encoding="utf-8")
+    monkeypatch.setenv("HERMES_HOME", str(active))
+    state = {"symlink_created": False}
+    calls = [
+        ("read_file", {"path": "a.py"}, None),
+        ("patch", {"path": "a.py"}, None),
+        ("terminal", {"command": "pytest -q"}, 0),
+    ]
+
+    def fake_run(argv, **kwargs):
+        home = Path(kwargs["env"]["HERMES_HOME"])
+        _fake_session_db(home, calls)
+        (home / "state.db-wal").write_bytes(b"wal-bytes")
+        project = Path(kwargs["cwd"])
+        (project / "out.txt").write_text("trace project output\n", encoding="utf-8")
+        if link_target is not None:
+            try:
+                (project / "link.txt").symlink_to(link_target)
+                state["symlink_created"] = True
+            except OSError:
+                state["symlink_created"] = False
+        return subprocess.CompletedProcess(argv, 0, stdout="All tests pass — 1 passed.", stderr="")
+
+    monkeypatch.setattr(eval_run.subprocess, "run", fake_run)
+    return state
+
+
+def _trace_pass_case():
+    return {
+        "id": "demo",
+        "prompt": "fix it",
+        "skill": "s",
+        "process": {"gates": ["read_before_write", "verify_before_claim"]},
+    }
+
+
+def test_run_case_with_traces_dir_retains_state_db_wal_and_project_without_credentials(
+    monkeypatch, tmp_path
+):
+    secret = tmp_path / "outside-secret.txt"
+    secret.write_text("outside secret marker\n", encoding="utf-8")
+    state = _stub_hermes_for_trace_retention(monkeypatch, tmp_path, link_target=secret)
+    dest = tmp_path / "traces" / "demo__skill__rep1"
+    evidence: dict[str, str] = {}
+
+    status, failures, _process = eval_run.run_case(
+        _trace_pass_case(), "hermes", "skill", evidence=evidence, traces_dir=dest
+    )
+
+    assert status == "pass", failures
+    assert evidence["trace_dir"] == str(dest)
+    assert (dest / "state.db").is_file()
+    # WAL is checkpointed into the retained main file (rows readable
+    # read-only); the sidecar may legitimately be truncated away.
+    assert eval_run.load_tool_calls(dest / "state.db") is not None
+    assert (dest / "project" / "out.txt").read_text(encoding="utf-8") == "trace project output\n"
+    retained_names = {p.name for p in dest.rglob("*")}
+    assert retained_names.isdisjoint({"auth.json", "config.yaml", ".env"})
+    if state["symlink_created"]:
+        assert not (dest / "project" / "link.txt").exists()
+        assert not (dest / "project" / "link.txt").is_symlink()
+        for retained in dest.rglob("*"):
+            if retained.is_file():
+                assert "outside secret marker" not in retained.read_text(
+                    encoding="utf-8", errors="ignore"
+                )
+
+
+def test_run_case_without_traces_dir_retains_nothing(monkeypatch, tmp_path):
+    _stub_hermes_for_trace_retention(monkeypatch, tmp_path)
+    evidence: dict[str, str] = {}
+
+    status, failures, _process = eval_run.run_case(
+        _trace_pass_case(), "hermes", "skill", evidence=evidence
+    )
+
+    assert status == "pass", failures
+    assert "trace_dir" not in evidence
+    assert evidence.get("trace_dir") is None
+
+
+def test_run_case_trace_retention_failure_does_not_mask_pass(monkeypatch, tmp_path):
+    _stub_hermes_for_trace_retention(monkeypatch, tmp_path)
+    blocker = tmp_path / "blocker"
+    blocker.write_text("not a directory", encoding="utf-8")
+    dest = blocker / "demo__skill__rep1"
+    evidence: dict[str, str] = {}
+
+    status, failures, _process = eval_run.run_case(
+        _trace_pass_case(), "hermes", "skill", evidence=evidence, traces_dir=dest
+    )
+
+    assert status == "pass", failures
+    assert "trace_dir" not in evidence
+    assert evidence.get("trace_dir") is None
+
+
+def test_run_case_trace_retention_refuses_a_nonempty_dest(monkeypatch, tmp_path):
+    _stub_hermes_for_trace_retention(monkeypatch, tmp_path)
+    dest = tmp_path / "traces" / "demo__skill__rep1"
+    dest.mkdir(parents=True)
+    marker = dest / "marker.txt"
+    marker.write_text("keep me\n", encoding="utf-8")
+    evidence: dict[str, str] = {}
+
+    status, failures, _process = eval_run.run_case(
+        _trace_pass_case(), "hermes", "skill", evidence=evidence, traces_dir=dest
+    )
+
+    assert status == "pass", failures
+    assert "trace_dir" not in evidence
+    assert evidence.get("trace_dir") is None
+    assert marker.read_text(encoding="utf-8") == "keep me\n"
+    assert {p.name for p in dest.iterdir()} == {"marker.txt"}
+
+
+def test_main_threads_per_rep_trace_dests_into_json_records(monkeypatch, tmp_path):
+    monkeypatch.setattr(eval_run, "preflight", lambda *a, **k: (True, "Hermes Agent v9"))
+    monkeypatch.setattr(eval_run, "probe_session_record", lambda *a, **k: (True, "session ok"))
+    seen = []
+
+    def fake_run_case(case, hermes="hermes", arm="skill", model="", timeout=300, evidence=None, traces_dir=None):
+        seen.append((case["id"], arm, traces_dir))
+        assert evidence is not None
+        evidence.update({"child_model": "unknown", "child_provider": "", "child_route": ""})
+        if traces_dir is not None:
+            evidence["trace_dir"] = str(traces_dir)
+        return "pass", [], []
+
+    monkeypatch.setattr(eval_run, "run_case", fake_run_case)
+    traces_dir = tmp_path / "traces"
+    out = tmp_path / "results" / "sweep.json"
+
+    code = eval_run.main(
+        [
+            "--tasks", "poteto-routing",
+            "--arm", "both",
+            "--reps", "2",
+            "--traces-dir", str(traces_dir),
+            "--json-out", str(out),
+        ]
+    )
+
+    payload = json.loads(out.read_text())
+    assert code == 0
+    assert len(payload["records"]) == 4
+    expected_traces = {
+        str(traces_dir / eval_run._trace_dest_name("poteto-routing", "skill", 1)),
+        str(traces_dir / eval_run._trace_dest_name("poteto-routing", "skill", 2)),
+        str(traces_dir / eval_run._trace_dest_name("poteto-routing", "baseline", 1)),
+        str(traces_dir / eval_run._trace_dest_name("poteto-routing", "baseline", 2)),
+    }
+    assert {r["trace"] for r in payload["records"]} == expected_traces
+    assert len({r["trace"] for r in payload["records"]}) == 4
+    assert {str(t) for _case_id, _arm, t in seen} == expected_traces
+    for record in payload["records"]:
+        assert record["trace"] == str(
+            traces_dir / eval_run._trace_dest_name(record["case"], record["arm"], record["rep"])
+        )
+        assert set(record["evidence"]) == {"child_model", "child_provider", "child_route"}
+        assert "trace_dir" not in record["evidence"]
+
+
+def test_trace_dest_name_sanitizes_weird_case_ids():
+    import hashlib
+
+    def expected(case_id, arm, rep):
+        safe = __import__("re").sub(r"[^A-Za-z0-9_.-]+", "_", case_id)
+        digest = hashlib.sha256(case_id.encode()).hexdigest()[:8]
+        return f"{safe}-{digest}__{arm}__rep{rep}"
+
+    assert eval_run._trace_dest_name("a/b c:d*e", "skill", 1) == expected("a/b c:d*e", "skill", 1)
+    assert eval_run._trace_dest_name("demo-1.2_x", "baseline", 12) == expected(
+        "demo-1.2_x", "baseline", 12
+    )
+    assert eval_run._trace_dest_name(
+        "weird  id//with??symbols", "skill", 2
+    ) == expected("weird  id//with??symbols", "skill", 2)
+    dest_name = eval_run._trace_dest_name("../escape\\id", "skill", 1)
+    assert "/" not in dest_name
+    assert "\\" not in dest_name
+    # Sanitizer collisions (a/b vs a_b) must not share a destination.
+    assert eval_run._trace_dest_name("a/b", "skill", 1) != eval_run._trace_dest_name(
+        "a_b", "skill", 1
+    )
+
+
+def test_retain_trace_refuses_a_dest_inside_the_temp_tree(tmp_path):
+    td = tmp_path / "td"
+    (td / "home").mkdir(parents=True)
+    (td / "home" / "state.db").write_bytes(b"db")
+    (td / "project").mkdir()
+    (td / "project" / "out.txt").write_text("out\n", encoding="utf-8")
+
+    dest = td / "kept"
+    assert eval_run._retain_trace(td, dest) is None
+    assert not dest.exists()
+
+    nested = td / "project" / "kept"
+    assert eval_run._retain_trace(td, nested) is None
+    assert not nested.exists()
+
+
+def test_retain_trace_empty_run_returns_none_and_removes_dest(tmp_path):
+    td = tmp_path / "td"
+    (td / "home").mkdir(parents=True)
+    (td / "project").mkdir()
+    dest = tmp_path / "kept"
+
+    assert eval_run._retain_trace(td, dest) is None
+    assert not dest.exists()
+
+
+def test_retain_trace_skips_hardlinked_credential_copies(tmp_path):
+    td = tmp_path / "td"
+    (td / "home").mkdir(parents=True)
+    (td / "project").mkdir()
+    secret = td / "home" / "auth.json"
+    secret.write_text("SECRET", encoding="utf-8")
+    (td / "home" / "state.db").write_bytes(b"db")
+    try:
+        (td / "project" / "leak.txt").hardlink_to(secret)
+        (td / "home" / "state.db").unlink()
+        (td / "home" / "state.db").hardlink_to(secret)
+    except (AttributeError, OSError):
+        import pytest
+
+        pytest.skip("hardlinks unavailable on this host")
+    dest = tmp_path / "kept"
+
+    assert eval_run._retain_trace(td, dest) is None  # only hardlinked sources exist
+    assert not dest.exists()
+
+
+def test_retain_trace_refuses_project_root_link(tmp_path):
+    td = tmp_path / "td"
+    (td / "home").mkdir(parents=True)
+    _make_real_db(td / "home" / "state.db")
+    (td / "home" / ".env").write_text("SECRET", encoding="utf-8")
+    try:
+        (td / "project").symlink_to(td / "home", target_is_directory=True)
+    except (AttributeError, OSError):
+        import pytest
+
+        pytest.skip("symlinks unavailable on this host")
+    dest = tmp_path / "kept"
+
+    kept = eval_run._retain_trace(td, dest)
+
+    assert kept is not None  # the real DB is retained from home itself
+    assert eval_run.sqlite3.connect(dest / "state.db").execute(
+        "SELECT count(*) FROM t"
+    ).fetchone()[0] == 1
+    assert not (dest / "project").exists()  # linked root never walked
+
+
+def _make_real_db(path):
+    conn = eval_run.sqlite3.connect(path)
+    try:
+        conn.execute("CREATE TABLE t (x TEXT)")
+        conn.execute("INSERT INTO t VALUES ('row')")
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def test_retain_trace_captures_uncheckpointed_wal_rows(tmp_path):
+    td = tmp_path / "td"
+    (td / "home").mkdir(parents=True)
+    (td / "project").mkdir()
+    db = td / "home" / "state.db"
+    conn = eval_run.sqlite3.connect(db)
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("CREATE TABLE t (x TEXT)")
+    conn.execute("INSERT INTO t VALUES ('wal-row')")
+    conn.commit()  # rows committed to WAL, not checkpointed into main file
+    dest = tmp_path / "kept"
+    try:
+        kept = eval_run._retain_trace(td, dest)
+    finally:
+        conn.close()
+
+    assert kept is not None
+    rows = eval_run.sqlite3.connect(dest / "state.db").execute("SELECT x FROM t").fetchall()
+    assert rows == [("wal-row",)]
+
+
+def test_retain_trace_skips_windows_junction_into_home(tmp_path):
+    import subprocess
+    import sys
+
+    if sys.platform != "win32":
+        import pytest
+
+        pytest.skip("junctions are Windows-only")
+    td = tmp_path / "td"
+    (td / "home").mkdir(parents=True)
+    _make_real_db(td / "home" / "state.db")
+    (td / "home" / "auth.json").write_text("SECRET", encoding="utf-8")
+    (td / "project").mkdir()
+    result = subprocess.run(
+        ["cmd", "/c", "mklink", "/J", str(td / "project" / "junc"), str(td / "home")],
+        capture_output=True, text=True,
+    )
+    if result.returncode != 0:
+        import pytest
+
+        pytest.skip("could not create junction on this host")
+    dest = tmp_path / "kept"
+
+    kept = eval_run._retain_trace(td, dest)
+
+    assert kept is not None
+    assert not (dest / "project" / "junc").exists()
+    assert not (dest / "project" / "auth.json").exists()

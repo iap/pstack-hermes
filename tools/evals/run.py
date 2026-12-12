@@ -25,11 +25,13 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import hashlib
 import json
 import os
 import re
 import shutil
 import sqlite3
+import stat
 import subprocess
 import sys
 import tempfile
@@ -252,6 +254,210 @@ def cleanup(path: Path, attempts: int = 3) -> bool:
     return False
 
 
+def _is_link(path: Path) -> bool:
+    """True for symlinks and Windows junctions/reparse points.
+
+    `Path.is_junction()` is 3.12+ and the repo pins 3.11, where
+    `is_symlink()` is False for junctions; mirror `tools/bans.py` and
+    check the reparse attribute via lstat directly.
+    """
+    if path.is_symlink():
+        return True
+    try:
+        attrs = os.lstat(path).st_file_attributes  # type: ignore[attr-defined]
+    except (OSError, AttributeError):
+        return False
+    reparse = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x0400)
+    return bool(attrs & reparse)
+
+
+def _is_plain_file(path: Path) -> bool:
+    """Regular, unlinked, singly-referenced file — safe to copy as evidence.
+
+    Hardlinked files (st_nlink > 1) are refused: an agent can hardlink a
+    credential file onto a project/DB name, and copy2 cannot tell.
+    """
+    try:
+        st = path.lstat()
+    except OSError:
+        return False
+    return stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and not _is_link(path)
+
+
+def _copy_plain_file(src: Path, dst: Path) -> bool:
+    """Copy *src* to *dst* through an open handle verified by fstat.
+
+    The handle (not the pathname) is what gets read, so a link swapped
+    in after inspection cannot redirect the copy; fstat re-checks type,
+    link count, and reparse bits on the opened file.     Parent-directory
+    swaps during the walk remain a documented residual (the walk is
+    pathname-based above the leaf).
+    """
+    if not _is_plain_file(src):
+        return False
+    try:
+        handle = open(src, "rb")
+    except OSError:
+        return False
+    with handle:
+        try:
+            st = os.fstat(handle.fileno())
+        except OSError:
+            return False
+        if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
+            return False
+        attrs = getattr(st, "st_file_attributes", 0)
+        if attrs & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x0400):
+            return False
+        with open(dst, "wb") as out:
+            shutil.copyfileobj(handle, out)
+    if os.name == "posix":
+        try:
+            dst.chmod(0o600)
+        except OSError:
+            pass
+    return True
+
+
+def _restrict_directory(path: Path) -> None:
+    if os.name == "posix":
+        try:
+            path.chmod(0o700)
+        except OSError:
+            pass
+
+
+def _retain_trace(td: Path, dest: Path) -> str | None:
+    """Retain one run's diagnostic trace at *dest*; return its path or None.
+
+    The destination slot is claimed exclusively (mkdir) and populated
+    under owner-only directory modes on POSIX. The session DB is taken
+    with SQLite's online backup API from a read-only source connection,
+    so WAL-committed rows are captured consistently even if the live
+    writer checkpoints mid-copy; a failed or unverifiable backup declines
+    retention rather than publishing a partial trace. Project files are
+    copied through verified handles (see `_copy_plain_file`); linked,
+    hardlinked, or non-regular entries are skipped, linked roots
+    refused. Credentials, the installs/ symlink, and the skills snapshot
+    are never copied. On any failure the claimed slot is removed so a
+    retry is not blocked. Diagnostic-only: callers swallow failures.
+    """
+    if dest.name in ("", ".", "..") or _is_link(dest) or (dest.exists() and not dest.is_dir()):
+        print("evals: trace retention refused: destination is not a plain directory slot", file=sys.stderr)
+        return None
+    if dest.resolve().is_relative_to(td.resolve()):
+        print("evals: trace retention refused: destination inside the temp run tree", file=sys.stderr)
+        return None
+    if dest.exists() and any(dest.iterdir()):
+        print(f"evals: trace retention refused: {dest} already holds files", file=sys.stderr)
+        return None
+    # Exclusive claim: remove a pre-existing empty dir, then mkdir once.
+    try:
+        if dest.exists():
+            dest.rmdir()
+        dest.mkdir(parents=True)
+    except (FileExistsError, OSError) as exc:
+        print(f"evals: trace retention refused: cannot claim {dest}: {exc}", file=sys.stderr)
+        return None
+    _restrict_directory(dest)
+    copied = 0
+    skipped = 0
+    try:
+        home = td / "home"
+        src_db = home / "state.db"
+        if _is_link(home) or not src_db.exists():
+            skipped += 1
+        elif not _is_plain_file(src_db):
+            skipped += 1
+        else:
+            staging_db = dest / "state.db-staging"
+            src = sqlite3.connect(f"file:{src_db}?mode=ro", uri=True, timeout=10)
+            try:
+                dst_conn = sqlite3.connect(staging_db)
+                try:
+                    import time as _time
+
+                    deadline = _time.monotonic() + 30
+
+                    def _progress(_remaining, _total, _done):  # noqa: ANN001
+                        return 1 if _time.monotonic() > deadline else 0
+
+                    src.backup(dst_conn, progress=_progress)
+                finally:
+                    dst_conn.close()
+            except sqlite3.Error:
+                src.close()
+                print("evals: trace retention declined: session DB backup failed", file=sys.stderr)
+                shutil.rmtree(dest, ignore_errors=True)
+                return None
+            src.close()
+            # Verify the snapshot is a readable database before publishing.
+            try:
+                check = sqlite3.connect(f"file:{staging_db}?mode=ro", uri=True)
+                try:
+                    row = check.execute(
+                        "SELECT count(*) FROM sqlite_master WHERE type='table'"
+                    ).fetchone()
+                finally:
+                    check.close()
+            except sqlite3.Error:
+                print("evals: trace retention declined: retained DB unverifiable", file=sys.stderr)
+                shutil.rmtree(dest, ignore_errors=True)
+                return None
+            if not row or row[0] == 0:
+                print("evals: trace retention declined: retained DB has no tables", file=sys.stderr)
+                shutil.rmtree(dest, ignore_errors=True)
+                return None
+            staging_db.replace(dest / "state.db")
+            if os.name == "posix":
+                try:
+                    (dest / "state.db").chmod(0o600)
+                except OSError:
+                    pass
+            copied += 1
+
+        project_src = td / "project"
+        if _is_link(project_src):
+            skipped += 1
+            print("evals: trace retention skipped project tree: root is a link", file=sys.stderr)
+        elif project_src.is_dir():
+            for dirpath, dirnames, filenames in os.walk(project_src, followlinks=False):
+                keep = []
+                for d in dirnames:
+                    if _is_link(Path(dirpath) / d):
+                        skipped += 1
+                    else:
+                        keep.append(d)
+                dirnames[:] = keep
+                rel_dir = Path(dirpath).relative_to(project_src)
+                out_dir = dest / "project" / rel_dir
+                out_dir.mkdir(parents=True, exist_ok=True)
+                _restrict_directory(out_dir)
+                for filename in filenames:
+                    src_file = Path(dirpath) / filename
+                    target = out_dir / filename
+                    if _copy_plain_file(src_file, target):
+                        copied += 1
+                    else:
+                        skipped += 1
+    except Exception:
+        # Never publish a partial trace or leave the slot claimed.
+        shutil.rmtree(dest, ignore_errors=True)
+        raise
+    if skipped:
+        print(f"evals: trace retention skipped {skipped} linked/non-plain file(s) or tree(s)", file=sys.stderr)
+    if copied == 0:
+        shutil.rmtree(dest, ignore_errors=True)
+        return None
+    return str(dest)
+
+
+def _trace_dest_name(case_id: str, arm: str, rep: int) -> str:
+    safe = re.sub(r"[^A-Za-z0-9_.-]+", "_", case_id)
+    digest = hashlib.sha256(case_id.encode("utf-8")).hexdigest()[:8]
+    return f"{safe}-{digest}__{arm}__rep{rep}"
+
+
 def preflight(hermes: str = "hermes", timeout: float = 60.0) -> tuple[bool, str]:
     """Fail in seconds when the CLI itself cannot start.
 
@@ -371,8 +577,13 @@ def probe_session_record(
     record" for every case. Probe before a sweep so such a host fails in
     seconds instead of hours.
     """
-    with tempfile.TemporaryDirectory(prefix="pstack-probe-") as home_dir:
-        home = Path(home_dir)
+    # mkdtemp + retrying cleanup, not TemporaryDirectory: on Windows a
+    # lingering gateway child holds gateway.lock and TemporaryDirectory's
+    # exit cleanup raises PermissionError, crashing the probe instead of
+    # returning its verdict (observed live on this host).
+    home_dir = Path(tempfile.mkdtemp(prefix="pstack-probe-"))
+    try:
+        home = home_dir
         active = os.environ.get("HERMES_HOME")
         active_home = Path(active) if active else Path.home() / ".hermes"
         try:
@@ -400,7 +611,10 @@ def probe_session_record(
                 "session probe left no readable user and assistant turn; "
                 "the gateway is not persisting one-shot turns for this HERMES_HOME"
             )
-    return True, "one-shot session record readable"
+        return True, "one-shot session record readable"
+    finally:
+        if not cleanup(home_dir):
+            print(f"evals: could not remove probe temp dir {home_dir}", file=sys.stderr)
 
 
 def build_env(home: Path) -> dict[str, str]:
@@ -579,6 +793,7 @@ def run_case(
     model: str = "",
     timeout: float = 1200,
     evidence: dict[str, str] | None = None,
+    traces_dir: Path | None = None,
 ) -> tuple[str, list[str], list[dict]]:
     """Return ("pass"|"fail"|"error", rubric failures, trajectory results)."""
     if arm == OFFLINE_ARM:
@@ -634,6 +849,7 @@ def run_case(
                 process = grade_trajectory(
                     case["process"], calls, proc.stdout, project, all_calls,
                     delegation_available=arm != OFFLINE_ARM,
+                    verify_tests=case.get("verify_tests") or None,
                 )
             except Exception as exc:
                 return "error", [f"grade error: {exc}"], []
@@ -649,6 +865,13 @@ def run_case(
                 evidence.update(child_model_evidence(td / "home"))
             except Exception as exc:  # diagnostics only: never mask the run result
                 print(f"evals: child-model evidence unavailable: {exc}", file=sys.stderr)
+        if traces_dir is not None:
+            try:
+                kept = _retain_trace(td, Path(traces_dir))
+                if kept is not None and evidence is not None:
+                    evidence["trace_dir"] = kept
+            except Exception as exc:  # diagnostics only: never mask the run result
+                print(f"evals: trace retention unavailable: {exc}", file=sys.stderr)
         if not cleanup(td):
             print(f"evals: could not remove temp dir {td}", file=sys.stderr)
 
@@ -755,10 +978,19 @@ def main(argv: list[str] | None = None) -> int:
         "--session-probe-timeout", type=float, default=180, help="seconds for the one-shot session probe (default 180)"
     )
     ap.add_argument("--json-out", default="", help="write the sweep (records + summary) to this path")
+    ap.add_argument(
+        "--traces-dir",
+        default="",
+        help="retain per-run traces (state.db + project tree) under this directory; "
+        "credentials are never copied and traces are sensitive operator-local material",
+    )
     args = ap.parse_args(argv)
 
     if args.reps < 1:
         print("evals: --reps must be >= 1", file=sys.stderr)
+        return 2
+    if args.traces_dir and Path(args.traces_dir).exists() and not Path(args.traces_dir).is_dir():
+        print(f"evals: --traces-dir is not a directory: {args.traces_dir}", file=sys.stderr)
         return 2
     if args.timeout <= 0 or args.preflight_timeout <= 0 or args.session_probe_timeout <= 0:
         print("evals: --timeout, --preflight-timeout and --session-probe-timeout must be > 0", file=sys.stderr)
@@ -877,9 +1109,16 @@ def main(argv: list[str] | None = None) -> int:
                 continue
             for rep in range(1, args.reps + 1):
                 evidence: dict[str, str] = {}
+                # Pass traces_dir only when requested: existing run_case
+                # doubles in tests use exact signatures without **kwargs.
+                extra: dict[str, Path] = {}
+                if args.traces_dir:
+                    trace_dest = Path(args.traces_dir) / _trace_dest_name(case["id"], arm, rep)
+                    extra = {"traces_dir": trace_dest}
                 status, failures, process = run_case(
-                    case, args.hermes, arm, args.model, args.timeout, evidence=evidence,
+                    case, args.hermes, arm, args.model, args.timeout, evidence=evidence, **extra,
                 )
+                trace_path = evidence.pop("trace_dir", None)
                 suffix = f" rep{rep}" if args.reps > 1 else ""
                 print(f"{status.upper()} {case['id']} [{arm}]{suffix}")
                 for line in failures:
@@ -895,6 +1134,7 @@ def main(argv: list[str] | None = None) -> int:
                         "failures": failures,
                         "process": process,
                         "evidence": evidence,
+                        "trace": trace_path,
                     }
                 )
                 errors += status == "error"

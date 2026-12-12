@@ -176,6 +176,7 @@ Manifest policy:
 | `error` | runner problem: timeout, non-zero exit, unreadable session record |
 | delta | skill pass-rate minus baseline pass-rate, in percentage points; `n/a` when an arm has no scored run |
 | `evidence` | per-run child-model proof: `child_model`, `child_provider`, `child_route`; `child_model` is `unknown` when no child links to the run |
+| `trace` | retained-trace path when the sweep ran with `--traces-dir` (`state.db` + project tree per run); `null` when retention was off, failed, or refused. Traces are sensitive operator-local material — never commit or publish them |
 
 Each record also carries an `evidence` object read from the run's isolated
 `state.db`: `child_model` is the delegated child's model. `child_provider` and
