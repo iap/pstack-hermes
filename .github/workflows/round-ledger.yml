@@ -113,7 +113,25 @@ jobs:
             pending="$(jq '[.[] | select(.bucket == "pending")] | length' <<<"$checks_json")"
             skipping="$(jq '[.[] | select(.bucket == "skipping")] | length' <<<"$checks_json")"
             checks_display="${passed} passed / ${failed} failed / ${pending} pending / ${skipping} skipped (of ${total})"
-            cr_display="$(jq -r '[.[] | select(.name | test("(?i)coderabbit"))] | last | .bucket // "not present"' <<<"$checks_json")"
+            # Provenance-checked like the gate: only the coderabbitai app's
+            # own review check counts; a same-named job from another app is
+            # not CodeRabbit. Bucket vocabulary matches gh pr checks.
+            if cr_runs="$(gh api --paginate --slurp "repos/$OWNER/$REPO/commits/$HEAD/check-runs?per_page=100" 2>"$work/cr.err")"; then
+              cr_display="$(jq -r --argjson pr "$PR" '
+                [.[].check_runs[]
+                 | select(.app.slug == "coderabbitai" and (.name | ascii_downcase) == "coderabbit")
+                 | select((.pull_requests // []) | map(.number) | index($pr) != null)]
+                | sort_by(.id) | last
+                | if . == null then "not present"
+                  elif .status != "completed" then "pending"
+                  elif .conclusion == "success" then "pass"
+                  elif .conclusion == "skipped" then "skipping"
+                  elif .conclusion == "neutral" then "neutral"
+                  else "fail" end' <<<"$cr_runs")"
+            else
+              cat "$work/cr.err" >&2
+              cr_display="unavailable"
+            fi
           fi
 
           # Issue comments. A failed or invalid fetch must abort the refresh:
