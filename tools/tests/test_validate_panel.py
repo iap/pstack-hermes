@@ -56,14 +56,25 @@ def test_missing_config_with_asset_present_fails(tmp_path):
 
 
 def test_missing_asset_is_a_note_not_a_failure(tmp_path):
+    # Repo-root run only: a missing asset is a local incompleteness, noted.
+    rep = validate.Report()
+    validate.check_model_panel(validate.REPO_ROOT, rep, asset=tmp_path / "absent-panel.json")
+
+    assert not rep.failed
+    assert rep.notes
+
+
+def test_missing_asset_for_non_repo_package_fails(tmp_path):
+    # An explicit --package tree that is not the repo root must not silently
+    # pass Stage-D when there is no panel to compare against.
     pkg = tmp_path / "pkg"
     _write_config(pkg, _panel())
 
     rep = validate.Report()
     validate.check_model_panel(pkg, rep, asset=tmp_path / "absent-panel.json")
 
-    assert not rep.failed
-    assert rep.notes
+    assert rep.failed
+    assert any("Stage-D" in m and "model panel" in m for m in rep.failed)
 
 
 def test_catalog_style_slugs_pass(tmp_path):

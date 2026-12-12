@@ -263,6 +263,8 @@ def check_layout_manifest(root: Path = ROOT) -> list[str]:
 
 def check_stale_paths(root: Path = ROOT) -> list[str]:
     problems: list[str] = []
+    if not any(doc.is_file() for doc in _doc_paths(root)):
+        return ["docs/: missing (cannot scan for stale paths)"]
     for doc in _doc_paths(root):
         if not doc.is_file():
             continue
@@ -284,6 +286,8 @@ def check_stale_paths(root: Path = ROOT) -> list[str]:
 
 def check_stale_install_route(root: Path = ROOT) -> list[str]:
     problems: list[str] = []
+    if not any((root / rel).is_file() for rel in INSTALL_ROUTE_DOCS):
+        return ["install docs: missing (cannot scan for stale install routes)"]
     for rel in INSTALL_ROUTE_DOCS:
         doc = root / rel
         if not doc.is_file():
@@ -332,6 +336,8 @@ def _continued_lines(text: str):
 
 def check_portable_trunk_refs(root: Path = ROOT) -> list[str]:
     problems: list[str] = []
+    if not (root / "skills").is_dir():
+        return ["skills/: missing (cannot scan shipped playbooks)"]
     for playbook in sorted((root / "skills").glob("*/playbooks/*.md")):
         text = _read(playbook)
         for lineno, line in _continued_lines(text):
@@ -414,7 +420,11 @@ def check_model_map(root: Path = ROOT) -> list[str]:
         return [f"{MODEL_PANEL}: missing"]
     if not doc_path.is_file():
         return [f"{MODELS_DOC}: missing"]
-    roles = json.loads(_read(panel_path)).get("roles", {})
+    try:
+        panel = json.loads(_read(panel_path))
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        return [f"{MODEL_PANEL}: invalid JSON: {exc}"]
+    roles = panel.get("roles", {}) if isinstance(panel, dict) else {}
     if not isinstance(roles, dict) or not roles:
         return [f"{MODEL_PANEL}: no roles"]
 
@@ -438,7 +448,19 @@ def check_model_map(root: Path = ROOT) -> list[str]:
         documented[cells[0]] = set(re.findall(r"`([^`]+)`", cells[1]))
 
     for role, value in roles.items():
-        expected = {value} if isinstance(value, str) else set(value)
+        if isinstance(value, str):
+            expected = {value}
+        elif isinstance(value, (list, set, tuple)):
+            bad = [i for i, entry in enumerate(value) if not isinstance(entry, str)]
+            if bad:
+                problems.append(
+                    f"{MODEL_PANEL}: role {role!r} entries must be strings (bad indexes {bad})"
+                )
+                continue
+            expected = set(value)
+        else:
+            problems.append(f"{MODEL_PANEL}: role {role!r} has invalid shape: {type(value).__name__}")
+            continue
         if role not in documented:
             problems.append(f"{MODELS_DOC}: role missing from shipped panel: {role}")
         elif documented[role] != expected:
@@ -730,8 +752,13 @@ def check_vocab_map(root: Path = ROOT) -> list[str]:
 
 def check_validate_stage_order(root: Path = ROOT) -> list[str]:
     doc, source = root / STAGE_DOC, root / "tools" / "validate.py"
-    if not doc.is_file() or not source.is_file():
-        return []
+    problems = []
+    if not doc.is_file():
+        problems.append(f"{STAGE_DOC}: missing")
+    if not source.is_file():
+        problems.append("tools/validate.py: missing")
+    if problems:
+        return problems
     match = re.search(r"Validate runs (.+?)\.", _read(doc), re.DOTALL)
     if not match:
         return [f"{STAGE_DOC}: missing 'Validate runs ...' sentence"]
@@ -753,8 +780,13 @@ def check_validate_stage_order(root: Path = ROOT) -> list[str]:
 
 def check_pr_template_claims(root: Path = ROOT) -> list[str]:
     contributing, template = root / "CONTRIBUTING.md", root / PR_TEMPLATE
-    if not contributing.is_file() or not template.is_file():
-        return []
+    problems = []
+    if not contributing.is_file():
+        problems.append("CONTRIBUTING.md: missing")
+    if not template.is_file():
+        problems.append(f"{PR_TEMPLATE}: missing")
+    if problems:
+        return problems
     claim = re.search(
         r"The \[PR template\].*?(?=\n## |\Z)", _read(contributing), re.DOTALL
     )
@@ -779,7 +811,6 @@ def check_pr_template_claims(root: Path = ROOT) -> list[str]:
 
     claim_text = _plain(claim.group(0))
     box_texts = [_plain(box) for box in boxes]
-    problems: list[str] = []
     for label, aliases in PR_GATE_TOKENS:
         if not any(alias in claim_text for alias in aliases):
             continue
@@ -844,7 +875,7 @@ def _mask_path_operands(line: str) -> str:
 def check_default_branch_refs(root: Path = ROOT) -> list[str]:
     skills = root / "skills"
     if not skills.is_dir():
-        return []
+        return ["skills/: missing (cannot cross-check shipped skills)"]
     problems: list[str] = []
     for path in sorted(skills.rglob("*.md")):
         # node_modules is a local install artifact (staged out of releases),
@@ -885,7 +916,12 @@ def check(root: Path = ROOT) -> tuple[int, list[str]]:
     lines: list[str] = [f"== check_docs.py ==\nroot: {root}"]
     problems: list[str] = []
     for label, fn in CHECKS:
-        found = fn(root)
+        try:
+            found = fn(root)
+        except Exception as exc:  # one bad check must not mask later checks
+            found = [f"{label}: check failed to run: {type(exc).__name__}: {exc}"]
+        if found is None:
+            found = [f"{label}: check returned no result"]
         if found:
             lines.append(f"  FAIL  {label}")
             lines.extend(f"        {item}" for item in found)

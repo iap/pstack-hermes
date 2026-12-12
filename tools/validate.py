@@ -115,7 +115,12 @@ def expected_principles(pkg: Path) -> int:
 LOADER_WHITELIST = {"$schema", "name", "version", "description", "author", "homepage",
                     "repository", "license", "keywords", "extensions"}
 # Filenames the encoding check touches even without a text suffix (dotfiles carry none).
-TEXT_NAMES = {".gitignore"}
+TEXT_NAMES = {".gitignore", ".gitattributes", "LICENSE"}
+# Extensionless shipped launchers: required text, never sniffed as binary.
+REQUIRED_TEXT_PATHS = {
+    "skills/poteto-mode/scripts/watch-pr/watch-pr",
+    "skills/statechart/scripts/statechart",
+}
 
 # Repo-owned text surfaces that are not installed package content. The package
 # predicate excludes them, which left the AGENTS.md encoding contract unenforced
@@ -124,7 +129,7 @@ HANDWRITTEN_ROOT_FILES = frozenset({
     "AGENTS.md", "CONTRIBUTING.md", "README.md", "SECURITY.md",
     "NOTICE.md", "CHANGELOG.md", "CLAUDE.md",
     # Hand-written tooling/config: a BOM here breaks tooling, not just diffs.
-    ".gitignore", "pyproject.toml",
+    ".gitignore", ".gitattributes", "pyproject.toml",
 })
 HANDWRITTEN_DIRS = frozenset({".github", "tools", "docs"})
 
@@ -386,9 +391,25 @@ def check_encoding(pkg: Path, rep: Report, tracked: set[str] | None = None) -> N
             continue
         if is_generated_dependency_path(rel):
             continue
-        if p.suffix.lower() not in TEXT_EXTS and p.name not in TEXT_NAMES:
+        suffix = p.suffix.lower()
+        # Shipped launchers are required text: a NUL (e.g. BOM-less UTF-16
+        # save) breaks their shebang and must fail, not sniff as binary.
+        if rel.as_posix() in REQUIRED_TEXT_PATHS:
+            data = p.read_bytes()
+            if b"\x00" in data:
+                utf8_files.append(rel.as_posix())
+                continue
+        elif suffix in TEXT_EXTS or p.name in TEXT_NAMES:
+            data = p.read_bytes()
+        elif suffix == "":
+            # Extensionless shipped text (the watch-pr/statechart launchers):
+            # sniff as dist_checkout_check.is_text_file does -- a NUL byte
+            # means binary, anything else is text the gate must judge.
+            data = p.read_bytes()
+            if b"\x00" in data:
+                continue
+        else:
             continue
-        data = p.read_bytes()
         checked += 1
         if data.startswith(b"\xef\xbb\xbf"):
             bom_files.append(rel.as_posix())
@@ -427,11 +448,10 @@ def check_layout(pkg: Path, rep: Report) -> None:
             rep.fail(f"missing: {label}")
     if (pkg / "plugin.yaml").exists():
         rep.fail("stray plugin.yaml present (agent plugins require plugin.json only)")
-    # LICENSE moved to the repo root (repo layout v2); either location satisfies.
+    # LICENSE must be in the package tree itself. A REPO_ROOT fallback let an
+    # explicit --package tree that is not the repo root pass without one.
     if (pkg / "LICENSE").exists():
         rep.ok("present: LICENSE (package)")
-    elif (REPO_ROOT / "LICENSE").exists():
-        rep.ok("present: LICENSE (repo root)")
     else:
         rep.fail("missing: LICENSE")
     if (pkg / "automations").exists():
@@ -651,7 +671,15 @@ def check_model_panel(pkg: Path, rep: Report, asset: Path | None = None) -> None
     if asset is None:
         asset = SCRIPT_DIR / "assets" / "model-panel.json"
     if not asset.is_file():
-        rep.note("no repo-owned model panel asset present; shipped config not compared")
+        # A missing panel means no comparison happened. For an explicit
+        # --package tree that is not the repo root that must fail loud, not
+        # note-only; the repo-root run keeps the note (its asset is present
+        # in a complete checkout, and absence there is a local incompleteness).
+        if pkg.resolve() != REPO_ROOT:
+            rep.fail(f"Stage-D: repo model panel asset missing ({asset}); "
+                     "shipped config not compared for non-repo package")
+        else:
+            rep.note("no repo-owned model panel asset present; shipped config not compared")
         return
     cfg = pkg / "config" / "models.json"
     if not cfg.is_file():
@@ -937,6 +965,14 @@ def main() -> int:
     gold_ok = load_ok = False
     if not pkg.is_dir():
         rep.fail(f"package dir not found: {pkg}")
+        for msg in rep.failed:
+            print(f"  FAIL  {msg}")
+        return resolve_exit_code(
+            static_failed=True,
+            loader_state=loader_state(gold, load),
+            loader_ok=False,
+            require_gold=args.require_gold,
+        )
     else:
         tracked = tracked_files(pkg)
         check_manifest(pkg, rep)

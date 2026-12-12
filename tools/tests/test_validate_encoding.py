@@ -166,3 +166,58 @@ def test_encoding_covers_root_gitignore(tmp_path):
 
     assert rep.failed
     assert any(".gitignore" in m for m in rep.failed)
+
+
+def test_encoding_flags_crlf_in_license(tmp_path):
+    (tmp_path / "LICENSE").write_bytes(b"MIT License\r\n")
+
+    rep = _rep(tmp_path)
+
+    assert rep.failed
+    assert any("CRLF" in m and "LICENSE" in m for m in rep.failed)
+
+
+def test_encoding_flags_crlf_in_gitattributes(tmp_path):
+    (tmp_path / ".gitattributes").write_bytes(b"* text=auto eol=lf\r\n")
+
+    rep = _rep(tmp_path)
+
+    assert rep.failed
+    assert any("CRLF" in m and ".gitattributes" in m for m in rep.failed)
+
+
+def test_encoding_flags_crlf_in_extensionless_launcher(tmp_path):
+    launcher = tmp_path / "skills" / "demo" / "scripts" / "demo-launcher"
+    launcher.parent.mkdir(parents=True)
+    launcher.write_bytes(b"#!/bin/sh\r\necho hi\r\n")
+
+    rep = _rep(tmp_path)
+
+    assert rep.failed
+    expected = (Path("skills") / "demo" / "scripts" / "demo-launcher").as_posix()
+    assert any("CRLF" in m and expected in m for m in rep.failed)
+
+
+def test_encoding_skips_extensionless_binary(tmp_path):
+    # The NUL sniff (dist_checkout_check.is_text_file) keeps a binary blob
+    # with CRLF bytes out of the text gate.
+    blob = tmp_path / "skills" / "demo" / "scripts" / "blob"
+    blob.parent.mkdir(parents=True)
+    blob.write_bytes(b"a\x00b\r\n")
+
+    rep = _rep(tmp_path)
+
+    assert not rep.failed
+
+
+def test_encoding_flags_utf16_at_required_launcher_path(tmp_path):
+    # A BOM-less UTF-16 save of a shipped launcher (NUL bytes everywhere)
+    # must fail, not sniff as binary and skip.
+    launcher = tmp_path / "skills" / "poteto-mode" / "scripts" / "watch-pr" / "watch-pr"
+    launcher.parent.mkdir(parents=True)
+    launcher.write_bytes("#!/bin/sh\necho hi\n".encode("utf-16-le"))
+
+    rep = _rep(tmp_path)
+
+    assert rep.failed
+    assert any("watch-pr" in m for m in rep.failed)
