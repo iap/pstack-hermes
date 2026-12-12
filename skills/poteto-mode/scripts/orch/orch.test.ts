@@ -171,6 +171,7 @@ async function withFakeGh<T>({
   pullRequests: readonly {
     readonly number: number;
     readonly headRefName: string;
+    readonly headRefOid: string;
     readonly baseRefName: string;
     readonly state: string;
   }[];
@@ -184,7 +185,7 @@ async function withFakeGh<T>({
     fake,
     `import { readFileSync } from "node:fs";
 const args = process.argv.slice(2).join(" ");
-if (args === "pr list --state all --json number,headRefName,baseRefName,state --limit 100") {
+if (args === "pr list --state all --json number,headRefName,baseRefName,state,headRefOid --limit 100") {
   process.stdout.write(readFileSync(${JSON.stringify(outputPath)}, "utf8"));
 } else if (args.startsWith("pr view ")) {
   const n = Number(args.split(" ")[2]);
@@ -541,18 +542,21 @@ describe("Store", () => {
         {
           number: 11,
           headRefName: "stack/open",
+          headRefOid: stack.openSha,
           baseRefName: "stack/closed",
           state: "OPEN",
         },
         {
           number: 10,
           headRefName: "stack/merged",
+          headRefOid: stack.mergedSha,
           baseRefName: "main",
           state: "MERGED",
         },
         {
           number: 13,
           headRefName: "stack/closed",
+          headRefOid: stack.closedSha,
           baseRefName: "stack/merged",
           state: "CLOSED",
         },
@@ -588,6 +592,44 @@ describe("Store", () => {
     });
   }, 120000);
 
+  it("uses GitHub head SHAs when local branches are missing or stale", async () => {
+    const { directory, store } = await initializedStore();
+    const stack = await makeGitStack(directory);
+    const rootSha = "a".repeat(40);
+    const childSha = "b".repeat(40);
+    await withFakeGh({
+      directory,
+      pullRequests: [
+        {
+          number: 21,
+          headRefName: "ghost/child",
+          headRefOid: childSha,
+          baseRefName: "ghost/root",
+          state: "OPEN",
+        },
+        {
+          number: 20,
+          headRefName: "ghost/root",
+          headRefOid: rootSha,
+          baseRefName: "main",
+          state: "OPEN",
+        },
+      ],
+      operation: async () => {
+        expect(
+          await store.frontier.set({ repo: stack.repo, provider: "github" })
+        ).toEqual({
+          generation: 1,
+          prs: [
+            { pr: 20, branches: "ghost/root", sha: rootSha, state: "OPEN" },
+            { pr: 21, branches: "ghost/child", sha: childSha, state: "OPEN" },
+          ],
+          lowestUnmerged: 20,
+        });
+      },
+    });
+  }, 120000);
+
   it("falls back from a mismatched Graphite pin to the pinned GitHub chain", async () => {
     const { directory, store } = await initializedStore();
     const stack = await makeGitStack(directory);
@@ -606,12 +648,14 @@ describe("Store", () => {
             {
               number: 10,
               headRefName: "stack/merged",
+              headRefOid: stack.mergedSha,
               baseRefName: "main",
               state: "MERGED",
             },
             {
               number: 11,
               headRefName: "stack/open",
+              headRefOid: stack.openSha,
               baseRefName: "stack/merged",
               state: "OPEN",
             },
@@ -643,24 +687,28 @@ describe("Store", () => {
         {
           number: 10,
           headRefName: "stack/merged",
+          headRefOid: stack.mergedSha,
           baseRefName: "main",
           state: "MERGED",
         },
         {
           number: 11,
           headRefName: "stack/open",
+          headRefOid: stack.openSha,
           baseRefName: "stack/merged",
           state: "OPEN",
         },
         {
           number: 99,
           headRefName: "stack/open",
+          headRefOid: stack.openSha,
           baseRefName: "main",
           state: "OPEN",
         },
         {
           number: 98,
           headRefName: "other-work",
+          headRefOid: stack.mergedSha,
           baseRefName: "main",
           state: "OPEN",
         },
@@ -679,6 +727,25 @@ describe("Store", () => {
             prs: [10, 77],
           })
         ).rejects.toThrow("gh pr view 77 failed");
+      },
+    });
+  }, 120000);
+
+  it("rejects an empty GitHub PR list instead of seeding an ambiguous frontier", async () => {
+    const { directory, store } = await initializedStore();
+    const stack = await makeGitStack(directory);
+    await withFakeGh({
+      directory,
+      pullRequests: [],
+      operation: async () => {
+        await expect(
+          store.frontier.set({ repo: stack.repo, provider: "github" })
+        ).rejects.toThrow("gh pr list did not return any pull requests");
+        expect(await store.frontier.show()).toEqual({
+          generation: 0,
+          prs: [],
+          lowestUnmerged: null,
+        });
       },
     });
   }, 120000);

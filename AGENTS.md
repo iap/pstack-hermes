@@ -64,8 +64,8 @@ Everything below follows from that rule.
 - Point hermes `skill_manage`, `/learn`, or background learning at **stock**
   plugin skills. Personal procedure → local skills, skill tap, or a fork.
 - Implement GitLab (`glab`).
-- Treat missing Graphite as a hard failure while GitHub fallback can satisfy
-  the task.
+- Require `gt` outside an explicit `graphite` stack. Missing Graphite
+  must never fail a `github` or `local` task that GitHub/git can satisfy.
 - Reintroduce a compatibility branch: the repository root is the package and
   Releases are the only published artifacts.
 - "Clean up" attribution, or re-add the excluded `benny` / `make-bot-ui`
@@ -118,7 +118,7 @@ bun run typecheck   # deps + tsc for both watch-pr and orch/bootstrap projects
 
 | Area | Decision |
 |---|---|
-| Stack provider | Preset in setup-pstack panel (`stack` field): `graphite` (`gt` default when available, `gh` fallback) / `github` (`gh` only) / `local` (git-native, explicit only); GitLab (`glab`) halted |
+| Stack provider | Preset in setup-pstack panel (`stack` field): `github` (`gh` only, default; absent field = `github`) / `graphite` (`gt` explicit opt-in only, deprecated - removal planned) / `local` (git-native, explicit only); GitLab (`glab`) halted |
 | Package identity | Plugin/repo name `pstack`; keep the `iap/pstack-hermes` repository — never create or rename one for an install alias (#100); update mechanics live in the package README |
 | Versioning | `plugin.json` version is locally owned since the standalone refactor (#156) |
 | Releases | Tooling releases recorded in `CHANGELOG.md`; never move an existing tag |

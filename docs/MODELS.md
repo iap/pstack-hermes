@@ -80,15 +80,17 @@ override every row.
 Only stacks whose tools were detected in the target profile are offered
 (`command -v`); the choice is stored as the panel's `stack` field.
 
-- **`graphite`** — `gt` owns topology/restacks when available, `gh` does
-  PR operations, never `gt` for merges/retargets. Missing `gt` degrades to
-  github behavior (restacks reported incomplete), never a hard failure.
-- **`github`** — `gh` chains and PR operations only; `gt` is never invoked.
+- **`github`** (default) — `gh` chains and PR operations only; `gt` is
+  never invoked.
+- **`graphite`** (explicit opt-in, deprecated; removal planned) — `gt`
+  owns topology/restacks when available, `gh` does PR operations, never
+  `gt` for merges/retargets. Missing `gt` degrades to github behavior
+  (restacks reported incomplete), never a hard failure.
 - **`local`** — git-native frontier (local branches), no forge PR
   operations. Gateway/tailnet access is manual user setup, never
   auto-installed.
 
-Absent `stack` field means graphite-with-fallback (the pre-preset default).
+Absent `stack` field means `github`.
 The canonical policy text lives in `docs/agent/portable-defaults.md`;
 playbooks carry the short form.
 
@@ -137,7 +139,7 @@ re-runs, so it stays idempotent. A minimal user panel looks like:
 
 ```json
 {
-  "stack": "graphite",
+  "stack": "github",
   "budget": "large",
   "roles": {
     "feature, refactoring": "anthropic/claude-opus-5.5",

@@ -1155,6 +1155,7 @@ function graphiteFrontier(repo: string): readonly GtFrontierEntry[] {
 interface GithubPr {
   readonly number: number;
   readonly headRefName: string;
+  readonly headRefOid: string;
   readonly baseRefName: string;
   readonly state: FrontierPrState;
 }
@@ -1165,6 +1166,7 @@ function parseGithubPr(value: unknown, index: number): GithubPr {
   }
   const number = value.number;
   const headRefName = value.headRefName;
+  const headRefOid = value.headRefOid;
   const baseRefName = value.baseRefName;
   const state = frontierPrStateOrNull(value.state);
   if (
@@ -1173,13 +1175,21 @@ function parseGithubPr(value: unknown, index: number): GithubPr {
     number < 1 ||
     typeof headRefName !== "string" ||
     headRefName.trim().length === 0 ||
+    typeof headRefOid !== "string" ||
+    !/^[0-9a-f]{40}$/i.test(headRefOid) ||
     typeof baseRefName !== "string" ||
     baseRefName.trim().length === 0 ||
     state === null
   ) {
     throw new UserError(`gh pr list row ${index + 1} has an invalid shape`);
   }
-  return { number, headRefName, baseRefName, state };
+  return {
+    number,
+    headRefName,
+    headRefOid: headRefOid.toLowerCase(),
+    baseRefName,
+    state,
+  };
 }
 
 function githubPullRequests(repo: string): readonly GithubPr[] {
@@ -1193,7 +1203,7 @@ function githubPullRequests(repo: string): readonly GithubPr[] {
         "--state",
         "all",
         "--json",
-        "number,headRefName,baseRefName,state",
+        "number,headRefName,baseRefName,state,headRefOid",
         "--limit",
         "100",
       ],
@@ -1232,7 +1242,7 @@ function githubPullRequestByNumber(
         "view",
         String(number),
         "--json",
-        "number,headRefName,baseRefName,state",
+        "number,headRefName,baseRefName,state,headRefOid",
       ],
       {
         cwd: repo,
@@ -1306,7 +1316,7 @@ function githubFrontier(
     result.push({
       pr: current.number,
       branches: current.headRefName,
-      sha: branchSha({ branch: current.headRefName, repo }),
+      sha: current.headRefOid,
       state: current.state,
     });
     const children = candidates.filter((row) => row.baseRefName === current?.headRefName);
