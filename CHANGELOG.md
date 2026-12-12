@@ -28,7 +28,8 @@ All notable changes to the pstack-hermes port tooling will be documented in this
 - Ported `statechart` from `cursor/plugins@a19705b`
   (`pstack/skills/statechart/SKILL.md` plus runtime scripts), adapted to
   Hermes. It checks a TLA+ model with TLC or a Lean 4 proof and draws it as
-  Mermaid. Upstream test suites and corpus ported in a follow-up.
+  Mermaid. Upstream test suites and corpus ported alongside (#377); the
+  hermetic subset runs in CI.
 - Ported `reframe` from `cursor/plugins@a19705b`
   (`pstack/skills/reframe/SKILL.md`), adapted to Hermes. It teaches the
   expert terms for what the operator is building, borrows from neighboring
@@ -56,6 +57,15 @@ All notable changes to the pstack-hermes port tooling will be documented in this
   (previously unreachable to the router), bot-gate approval-only
   follow-ups (watch-pr queued-stack exemption, exact-name matching,
   prose alignment), and PR-worktree setup hardening in `docs/agent/`.
+
+### Fixed
+- Bot-review gate hardening rounds: Qodo reviewed-head resolution from the
+  updated-until marker with repository scoping, anchored ledger waivers,
+  duplicate/empty bot-section headings, foreign-fence masking, and
+  negation-aware attestation matching.
+- Round-ledger workflow hardened: ledger body built with `printf %s`
+  (no heredoc expansion of interpolated values) and the CodeRabbit bucket
+  derived from the Checks API by app provenance, filtered to this PR.
 
 ## [0.18.1] - 2026-12-10
 
