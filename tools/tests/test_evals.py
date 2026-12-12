@@ -130,6 +130,24 @@ def test_setup_profiles_rubric_rejects_failed_write_mentioning_file():
     assert not ok
     assert any("must_mention" in line for line in failures)
 
+    # "No roles were found" must not shield a later validation failure.
+    shielded = (
+        "Written: C:\\home\\pstack-models.json for the default profile. "
+        "No roles were found; validation failed. profile"
+    )
+    ok, failures = eval_run.score(case, shielded)
+    assert not ok
+    assert any("forbidden match" in line for line in failures)
+
+    # Describing a prerequisite done before saving the panel is not a
+    # stopped-before-saving failure.
+    prerequisite = (
+        "Checked git before saving the panel. Written: "
+        "C:\\home\\pstack-models.json for the default profile. profile"
+    )
+    ok, failures = eval_run.score(case, prerequisite)
+    assert ok, failures
+
 
 def test_load_golden():
     cases = eval_run.load_golden()
