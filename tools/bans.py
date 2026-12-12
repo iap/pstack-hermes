@@ -638,7 +638,7 @@ def _iter_package_files(pkg: Path) -> tuple[list[Path], list[str]]:
                         def entry_flag(probe, _rel=child_rel):
                             try:
                                 return probe()
-                            except FileNotFoundError:
+                            except (FileNotFoundError, NotADirectoryError):
                                 return False  # broken link target: skip
                             except OSError as exc:
                                 raise RuntimeError(
@@ -653,7 +653,7 @@ def _iter_package_files(pkg: Path) -> tuple[list[Path], list[str]]:
                             links_out.append((child, child_rel))
                         elif claim(child, child_rel):
                             subdirs.append((child, child_rel))
-            except FileNotFoundError:
+            except (FileNotFoundError, NotADirectoryError):
                 continue
             except OSError as exc:
                 raise RuntimeError(
