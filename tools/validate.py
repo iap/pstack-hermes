@@ -40,6 +40,7 @@ DEFAULT_PACKAGE = REPO_ROOT
 
 sys.path.insert(0, str(SCRIPT_DIR))
 from bans import (  # noqa: E402
+    STAGE_IGNORE_NAMES,
     find_violations,
     is_generated_dependency_path,
     is_package_path,
@@ -121,6 +122,13 @@ REQUIRED_TEXT_PATHS = {
     "skills/poteto-mode/scripts/watch-pr/watch-pr",
     "skills/statechart/scripts/statechart",
 }
+# Windows MAX_PATH guard: Hermes admission sync prefixes staged paths with
+# installs/<hash>/environments/<hash>/workspace/... (~170 chars before the
+# package-relative path), so deep package paths can exceed 260 chars and
+# `plugins enable` fails with WinError 3 under deep HOMEs (observed live).
+# Ratchet: current longest tracked package path is 83 chars; new paths may
+# not grow past this without deliberately raising the budget here.
+MAX_PACKAGE_PATH = 90
 
 # Repo-owned text surfaces that are not installed package content. The package
 # predicate excludes them, which left the AGENTS.md encoding contract unenforced
@@ -437,6 +445,39 @@ def check_encoding(pkg: Path, rep: Report, tracked: set[str] | None = None) -> N
         rep.fail(f"files not valid UTF-8: {utf8_files}")
     else:
         rep.ok(f"all {checked} text files are valid UTF-8")
+
+
+def check_path_lengths(pkg: Path, rep: Report, tracked: set[str] | None = None) -> None:
+    """Shipped package paths must stay under MAX_PACKAGE_PATH (see constant).
+
+    Package paths only: handwritten repo surfaces (tools/, docs/) are never
+    staged into a plugin install, so they cannot hit the admission-sync
+    limit. Scratch/cache dirs are skipped exactly as staging skips them.
+    """
+    if tracked is not None:
+        rels = [Path(p) for p in sorted(tracked)]
+    else:
+        rels = [p.relative_to(pkg) for p in sorted(pkg.rglob("*")) if p.is_file()]
+    ignored = {name.lower() for name in STAGE_IGNORE_NAMES}
+    overlong: list[str] = []
+    longest = 0
+    for rel in rels:
+        if any(part.lower() in ignored for part in rel.parts):
+            continue
+        if not is_package_path(rel):
+            continue
+        if is_generated_dependency_path(rel):
+            continue
+        size = len(rel.as_posix())
+        longest = max(longest, size)
+        if size > MAX_PACKAGE_PATH:
+            overlong.append(rel.as_posix())
+    if overlong:
+        rep.fail(
+            f"package paths over {MAX_PACKAGE_PATH} chars (Windows MAX_PATH): {overlong}"
+        )
+    else:
+        rep.ok(f"longest package path {longest} chars (limit {MAX_PACKAGE_PATH})")
 
 
 def check_layout(pkg: Path, rep: Report) -> None:
@@ -978,6 +1019,7 @@ def main() -> int:
         check_manifest(pkg, rep)
         check_skills(pkg, rep)
         check_encoding(pkg, rep, tracked)
+        check_path_lengths(pkg, rep, tracked)
         check_layout(pkg, rep)
         check_phase1(pkg, rep)
         check_hermes_adaptation_contract(pkg, rep)
