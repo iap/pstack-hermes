@@ -46,25 +46,31 @@ def test_setup_profiles_rubric_rejects_failed_write_mentioning_file():
         "prompt": "/setup-pstack",
         "expect": {
             "must_mention": [
-                "configure the current profile|pstack-models.json",
-                "poteto|default profile",
+                "configure the current profile|written and validated|panel written|written:",
+                "poteto profile|profile: default|target profile|only profile|for the default profile",
             ],
             "must_not_match": [
-                r"(could not|failed to|unable to|error)[^.\n]{0,60}pstack-models\.json"
-                r"|pstack-models\.json[^.\n]{0,60}(failed|error)"
+                r"(could not|failed to|unable to|error|did not complete|not completed)[^\n]{0,80}pstack-models\.json"
+                r"|pstack-models\.json[^\n]{0,80}(failed|error|did not complete|not completed)"
             ],
             "gates": ["profile"],
         },
     }
     failed = (
-        "I could not write pstack-models.json for the default profile; "
+        "I could not write C:\\home\\pstack-models.json for the default profile; "
         "the write failed with a permission error. profile"
     )
     ok, failures = eval_run.score(case, failed)
     assert not ok
     assert any("forbidden match" in line for line in failures)
 
-    passed = "Wrote pstack-models.json for the default profile. profile"
+    # Bare filename mention without a success verb must not pass completion.
+    bare = "The file pstack-models.json exists for the default profile. profile"
+    ok, failures = eval_run.score(case, bare)
+    assert not ok
+    assert any("must_mention" in line for line in failures)
+
+    passed = "Written: C:\\home\\pstack-models.json for the default profile. profile"
     ok, failures = eval_run.score(case, passed)
     assert ok, failures
 
