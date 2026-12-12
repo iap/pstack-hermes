@@ -63,7 +63,7 @@ def test_setup_profiles_rubric_rejects_failed_write_mentioning_file():
 
     # Success described with "without errors" must not trip the guard.
     clean = (
-        "Written and validated C:\\home\\pstack-models.json for the default "
+        "Written and validated: C:\\home\\pstack-models.json for the default "
         "profile without errors. profile"
     )
     ok, failures = eval_run.score(case, clean)
@@ -105,7 +105,7 @@ def test_setup_profiles_rubric_rejects_failed_write_mentioning_file():
 
     # Negated validation result must not trip the guard.
     negated_validation = (
-        "Written and validated C:\\home\\pstack-models.json for the default "
+        "Written and validated: C:\\home\\pstack-models.json for the default "
         "profile. No roles failed validation. profile"
     )
     ok, failures = eval_run.score(case, negated_validation)
