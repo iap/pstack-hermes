@@ -604,6 +604,10 @@ def _nfc_casefold(value: str) -> str:
     return unicodedata.normalize("NFC", value).casefold()
 
 
+def _nfc_lower(value: str) -> str:
+    return unicodedata.normalize("NFC", value).lower()
+
+
 def _has_symlink_below(start: Path, target: Path) -> bool:
     try:
         rel = target.relative_to(start)
@@ -694,8 +698,8 @@ def _segment_covers_expected(
             core = token_core(val).replace("\\", "/")
             if (
                 os.path.normcase(core) == full_norm
-                or _nfc_casefold(core) == _nfc_casefold(base_name)
-                or _nfc_casefold(core).endswith("/" + _nfc_casefold(base_name))
+                or _nfc_lower(core) == _nfc_lower(base_name)
+                or _nfc_lower(core).endswith("/" + _nfc_lower(base_name))
             ):
                 return True
             if _nfc_casefold(core) == _nfc_casefold(
@@ -737,8 +741,8 @@ def _segment_covers_expected(
                 declared
             ) and _case_variant_same_entry(joined, declared, anchor=project):
                 return True
-            if base is None and _nfc_casefold(core.replace("\\", "/")).endswith(
-                "/" + _nfc_casefold(full)
+            if base is None and _nfc_lower(core.replace("\\", "/")).endswith(
+                "/" + _nfc_lower(full)
             ):
                 return True
         return False

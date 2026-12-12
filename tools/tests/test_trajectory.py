@@ -1453,6 +1453,17 @@ def test_binding_case_variant_alias_gets_no_credit(tmp_path):
     )
 
 
+def test_binding_ignore_casefold_collision_distinct_files(tmp_path):
+    # ß casefolds to ss: distinct files must not be conflated by ignore matching.
+    exp = ["test_straße.py"]
+    assert trajectory._segment_covers_expected(
+        "pytest -q --ignore=test_strasse.py ./test_straße.py",
+        exp,
+        tmp_path,
+        workdir=str(tmp_path),
+    )
+
+
 def test_binding_nested_case_variant_alias_gets_no_credit(tmp_path):
     real_sub = tmp_path / "Real" / "Sub"
     real_sub.mkdir(parents=True)
