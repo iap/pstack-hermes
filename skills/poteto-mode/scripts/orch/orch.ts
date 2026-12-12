@@ -108,15 +108,13 @@ function prList(value: string): readonly number[] {
 
 function stackProvider(value: string): StackProvider {
   if (
-    value === "auto" ||
-    value === "graphite" ||
     value === "github" ||
     value === "gitlab" ||
     value === "local"
   ) {
     return value;
   }
-  throw new InvalidArgumentError("must be auto, graphite, github, gitlab, or local");
+  throw new InvalidArgumentError("must be github, gitlab, or local");
 }
 
 function countLine(value: Counts): string {
@@ -184,11 +182,7 @@ function frontierLine(value: Frontier): string {
               `${row.branches}#${row.pr}@${row.sha}:${row.state}`
           )
           .join(",");
-  const fallback =
-    value.fallback !== undefined && value.fallback.length > 0
-      ? ` fallback=${value.fallback.join(",")}`
-      : "";
-  return `generation=${value.generation} prs=${prs} lowest-unmerged=${value.lowestUnmerged ?? "none"}${fallback}`;
+  return `generation=${value.generation} prs=${prs} lowest-unmerged=${value.lowestUnmerged ?? "none"}`;
 }
 
 function statusLines(report: StatusReport): string {
@@ -502,9 +496,9 @@ function createProgram(io: Io): Command {
     )
     .option(
       "--provider <provider>",
-      "stack provider: auto, graphite, github, gitlab, or local",
+      "stack provider: github, gitlab, or local",
       stackProvider,
-      "auto"
+      "github"
     )
     .option(
       "--prs <n,...>",
