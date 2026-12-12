@@ -474,13 +474,14 @@ def _write_after(calls: list[dict], index: int) -> str | None:
                 # Only a leading failure report counts as pre-write failure;
                 # a success diff echoing these words later is still a write.
                 leading = low.strip()[:120]
+                stripped = low.strip()
                 has_success = any(
-                    m in leading for m in ("success", "patched", "written", "applied")
+                    m in leading
+                    for m in ("success", "patched", "written successfully", "applied patch", "patch applied")
                 )
-                if not has_success and (
-                    low.strip().startswith(("error", "failed"))
-                    or any(m in leading for m in _WRITE_FAIL_MARKERS)
-                ):
+                if stripped.startswith(("error", "failed")):
+                    continue
+                if not has_success and any(m in leading for m in _WRITE_FAIL_MARKERS):
                     continue
             return "definite"
         if name == "execute_code" and _EXEC_WRITE.search(
