@@ -731,6 +731,25 @@ describe("Store", () => {
     });
   }, 120000);
 
+  it("rejects an empty GitHub PR list instead of seeding an ambiguous frontier", async () => {
+    const { directory, store } = await initializedStore();
+    const stack = await makeGitStack(directory);
+    await withFakeGh({
+      directory,
+      pullRequests: [],
+      operation: async () => {
+        await expect(
+          store.frontier.set({ repo: stack.repo, provider: "github" })
+        ).rejects.toThrow("gh pr list did not return any pull requests");
+        expect(await store.frontier.show()).toEqual({
+          generation: 0,
+          prs: [],
+          lowestUnmerged: null,
+        });
+      },
+    });
+  }, 120000);
+
   it("rejects unparseable Graphite output loudly", async () => {
     const { directory, store } = await initializedStore();
     const stack = await makeGitStack(directory);
