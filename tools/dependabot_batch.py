@@ -258,7 +258,7 @@ Superseded updates:
 
 ## Bot review (gate)
 - [ ] Qodo [bot] findings triaged (fixed or answered with evidence) on this head
-- [ ] CodeRabbit feedback triaged when a review ran (owner-optional; approval-only, no routine review)
+- [ ] CodeRabbit feedback triaged from the single standing review (ledger attests incremental vs full + run id, or documented exemption/disposition; automatic approval needs no attestation)
 - [ ] All Bot 1 + Bot 2 review threads resolved (per-bot triggers fired; cross-repo-conflict dismissals closed by maintainer resolution; `@coderabbitai resolve` as a whole comment after every CodeRabbit finding is fixed/answered)
 - [ ] Round ledger comment updated (round, head SHA, bot, open findings, action, status)
 """
