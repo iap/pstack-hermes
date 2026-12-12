@@ -2,7 +2,7 @@
 
 All notable changes to the pstack-hermes port tooling will be documented in this file.
 
-## [0.21.0] - 2026-12-12
+## [1.0.0] - 2026-12-12
 
 ### Removed
 - Graphite stack everywhere: the orch `auto`/`graphite` providers (#410),

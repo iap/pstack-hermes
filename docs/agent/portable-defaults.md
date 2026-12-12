@@ -33,7 +33,7 @@ archive without `docs/`); keep it identical here when the policy changes:
 > forge command; when a request has no local equivalent, stop and explain
 > which action is unavailable.
 
-Removal (0.21.0): `graphite`/`gt` are removed - `setup-pstack` no longer
+Removal (1.0.0): `graphite`/`gt` are removed - `setup-pstack` no longer
 offers `graphite`, the orch CLI dropped its `auto`/`graphite` providers
 (stage 1), and the playbook short form keeps only the saved-value
 migration sentence above. Saved `graphite` panels keep working as
