@@ -561,7 +561,8 @@ def _parse_test_segment(segment: str):
         tok = tokens[i]
         lower_tok = tok.lower()
         if lower_tok.startswith("--") and "=" in tok:
-            opt, _, val = lower_tok.partition("=")
+            opt = lower_tok.partition("=")[0]
+            val = tok.partition("=")[2]
             if opt in _NARROWING_OPTS:
                 narrowing = True
             if opt in _IGNORE_OPTS:
@@ -623,18 +624,23 @@ def _segment_covers_expected(
         return tok.split("::")[0].rstrip("/")
 
     def ignored(name: str) -> bool:
-        full = name.lower().replace("\\", "/")
+        full = name.replace("\\", "/")
         base_name = full.rsplit("/", 1)[-1]
+        full_norm = os.path.normcase(full)
         for val in ignore_values:
-            core = token_core(val)
-            if core == full or core == base_name or core.endswith("/" + base_name):
+            core = token_core(val).replace("\\", "/")
+            if (
+                os.path.normcase(core) == full_norm
+                or core.lower() == base_name.lower()
+                or core.lower().endswith("/" + base_name.lower())
+            ):
                 return True
         return False
 
     def covers(name: str) -> bool:
         if ignored(name):
             return False
-        full = name.lower().replace("\\", "/")
+        full = name.replace("\\", "/")
         base_name = full.rsplit("/", 1)[-1]
         declared = _norm_joined(project, full)
         for tok in positionals:
@@ -645,7 +651,9 @@ def _segment_covers_expected(
                 continue
             if _norm_joined(base, core) == declared:
                 return True
-            if base is None and core.endswith("/" + full):
+            if base is None and os.path.normcase(core.replace("\\", "/")).endswith(
+                "/" + os.path.normcase(full)
+            ):
                 return True
         return False
 

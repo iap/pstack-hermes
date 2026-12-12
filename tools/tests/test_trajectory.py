@@ -1397,6 +1397,27 @@ def test_binding_respects_foreign_workdir(tmp_path):
     )
 
 
+def test_binding_mixed_case_declared_path(tmp_path):
+    exp = ["Tests/test_payments.py"]
+    # Exact mixed-case positional paths cover (absolute and project-relative).
+    assert trajectory._segment_covers_expected(
+        f"pytest -q {tmp_path}/Tests/test_payments.py", exp, tmp_path,
+        workdir=str(tmp_path),
+    )
+    assert trajectory._segment_covers_expected(
+        "pytest -q Tests/test_payments.py", exp, tmp_path
+    )
+    # Both --ignore spellings exclude a mixed-case declared path.
+    assert not trajectory._segment_covers_expected(
+        "pytest -q --ignore Tests/test_payments.py Tests/test_payments.py", exp, tmp_path
+    )
+    assert not trajectory._segment_covers_expected(
+        "pytest -q --ignore=Tests/test_payments.py Tests/test_payments.py", exp, tmp_path
+    )
+    # Slashless basename matching stays case-insensitive (no-project assumption).
+    assert trajectory._segment_covers_expected("pytest -q TEST_PAYMENTS.PY", exp)
+
+
 def test_freshness_benign_post_test_commands_do_not_downgrade():
     for command in (
         "pip install -e .",
