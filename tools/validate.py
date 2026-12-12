@@ -116,6 +116,11 @@ LOADER_WHITELIST = {"$schema", "name", "version", "description", "author", "home
                     "repository", "license", "keywords", "extensions"}
 # Filenames the encoding check touches even without a text suffix (dotfiles carry none).
 TEXT_NAMES = {".gitignore", ".gitattributes", "LICENSE"}
+# Extensionless shipped launchers: required text, never sniffed as binary.
+REQUIRED_TEXT_PATHS = {
+    "skills/poteto-mode/scripts/watch-pr/watch-pr",
+    "skills/statechart/scripts/statechart",
+}
 
 # Repo-owned text surfaces that are not installed package content. The package
 # predicate excludes them, which left the AGENTS.md encoding contract unenforced
@@ -387,7 +392,14 @@ def check_encoding(pkg: Path, rep: Report, tracked: set[str] | None = None) -> N
         if is_generated_dependency_path(rel):
             continue
         suffix = p.suffix.lower()
-        if suffix in TEXT_EXTS or p.name in TEXT_NAMES:
+        # Shipped launchers are required text: a NUL (e.g. BOM-less UTF-16
+        # save) breaks their shebang and must fail, not sniff as binary.
+        if rel.as_posix() in REQUIRED_TEXT_PATHS:
+            data = p.read_bytes()
+            if b"\x00" in data:
+                utf8_files.append(rel.as_posix())
+                continue
+        elif suffix in TEXT_EXTS or p.name in TEXT_NAMES:
             data = p.read_bytes()
         elif suffix == "":
             # Extensionless shipped text (the watch-pr/statechart launchers):

@@ -208,3 +208,16 @@ def test_encoding_skips_extensionless_binary(tmp_path):
     rep = _rep(tmp_path)
 
     assert not rep.failed
+
+
+def test_encoding_flags_utf16_at_required_launcher_path(tmp_path):
+    # A BOM-less UTF-16 save of a shipped launcher (NUL bytes everywhere)
+    # must fail, not sniff as binary and skip.
+    launcher = tmp_path / "skills" / "poteto-mode" / "scripts" / "watch-pr" / "watch-pr"
+    launcher.parent.mkdir(parents=True)
+    launcher.write_bytes("#!/bin/sh\necho hi\n".encode("utf-16-le"))
+
+    rep = _rep(tmp_path)
+
+    assert rep.failed
+    assert any("watch-pr" in m for m in rep.failed)

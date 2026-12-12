@@ -451,6 +451,12 @@ def check_model_map(root: Path = ROOT) -> list[str]:
         if isinstance(value, str):
             expected = {value}
         elif isinstance(value, (list, set, tuple)):
+            bad = [i for i, entry in enumerate(value) if not isinstance(entry, str)]
+            if bad:
+                problems.append(
+                    f"{MODEL_PANEL}: role {role!r} entries must be strings (bad indexes {bad})"
+                )
+                continue
             expected = set(value)
         else:
             problems.append(f"{MODEL_PANEL}: role {role!r} has invalid shape: {type(value).__name__}")

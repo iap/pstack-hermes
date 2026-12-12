@@ -1147,3 +1147,17 @@ def test_model_map_reports_invalid_role_shape_without_raising(tmp_path):
     _write(tmp_path / "docs/MODELS.md", "## The shipped panel\n\n| Role | Model |\n|---|---|\n| r | `x` |\n")
     problems = check_docs.check_model_map(tmp_path)
     assert any("invalid shape" in p for p in problems), problems
+
+
+def test_model_map_reports_nested_role_entry_and_keeps_other_diagnostics(tmp_path):
+    _write(
+        tmp_path / "tools/assets/model-panel.json",
+        '{"roles": {"bad": [["nested"]], "other": "slug-a"}}',
+    )
+    _write(
+        tmp_path / "docs/MODELS.md",
+        "## The shipped panel\n\n| Role | Model |\n|---|---|\n| bad | `x` |\n| other | `slug-b` |\n",
+    )
+    problems = check_docs.check_model_map(tmp_path)
+    assert any("entries must be strings" in p and "'bad'" in p for p in problems), problems
+    assert any("role 'other'" in p for p in problems), problems
