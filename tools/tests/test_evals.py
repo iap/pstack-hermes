@@ -1375,35 +1375,44 @@ def test_main_threads_per_rep_trace_dests_into_json_records(monkeypatch, tmp_pat
     assert code == 0
     assert len(payload["records"]) == 4
     expected_traces = {
-        str(traces_dir / "poteto-routing__skill__rep1"),
-        str(traces_dir / "poteto-routing__skill__rep2"),
-        str(traces_dir / "poteto-routing__baseline__rep1"),
-        str(traces_dir / "poteto-routing__baseline__rep2"),
+        str(traces_dir / eval_run._trace_dest_name("poteto-routing", "skill", 1)),
+        str(traces_dir / eval_run._trace_dest_name("poteto-routing", "skill", 2)),
+        str(traces_dir / eval_run._trace_dest_name("poteto-routing", "baseline", 1)),
+        str(traces_dir / eval_run._trace_dest_name("poteto-routing", "baseline", 2)),
     }
     assert {r["trace"] for r in payload["records"]} == expected_traces
     assert len({r["trace"] for r in payload["records"]}) == 4
     assert {str(t) for _case_id, _arm, t in seen} == expected_traces
     for record in payload["records"]:
         assert record["trace"] == str(
-            traces_dir / f"{record['case']}__{record['arm']}__rep{record['rep']}"
+            traces_dir / eval_run._trace_dest_name(record["case"], record["arm"], record["rep"])
         )
         assert set(record["evidence"]) == {"child_model", "child_provider", "child_route"}
         assert "trace_dir" not in record["evidence"]
 
 
 def test_trace_dest_name_sanitizes_weird_case_ids():
-    assert eval_run._trace_dest_name("a/b c:d*e", "skill", 1) == "a_b_c_d_e__skill__rep1"
-    assert (
-        eval_run._trace_dest_name("demo-1.2_x", "baseline", 12)
-        == "demo-1.2_x__baseline__rep12"
+    import hashlib
+
+    def expected(case_id, arm, rep):
+        safe = __import__("re").sub(r"[^A-Za-z0-9_.-]+", "_", case_id)
+        digest = hashlib.sha256(case_id.encode()).hexdigest()[:8]
+        return f"{safe}-{digest}__{arm}__rep{rep}"
+
+    assert eval_run._trace_dest_name("a/b c:d*e", "skill", 1) == expected("a/b c:d*e", "skill", 1)
+    assert eval_run._trace_dest_name("demo-1.2_x", "baseline", 12) == expected(
+        "demo-1.2_x", "baseline", 12
     )
-    assert (
-        eval_run._trace_dest_name("weird  id//with??symbols", "skill", 2)
-        == "weird_id_with_symbols__skill__rep2"
-    )
+    assert eval_run._trace_dest_name(
+        "weird  id//with??symbols", "skill", 2
+    ) == expected("weird  id//with??symbols", "skill", 2)
     dest_name = eval_run._trace_dest_name("../escape\\id", "skill", 1)
     assert "/" not in dest_name
     assert "\\" not in dest_name
+    # Sanitizer collisions (a/b vs a_b) must not share a destination.
+    assert eval_run._trace_dest_name("a/b", "skill", 1) != eval_run._trace_dest_name(
+        "a_b", "skill", 1
+    )
 
 
 def test_retain_trace_refuses_a_dest_inside_the_temp_tree(tmp_path):
@@ -1456,7 +1465,7 @@ def test_retain_trace_skips_hardlinked_credential_copies(tmp_path):
 def test_retain_trace_refuses_project_root_link(tmp_path):
     td = tmp_path / "td"
     (td / "home").mkdir(parents=True)
-    (td / "home" / "state.db").write_bytes(b"db")
+    _make_real_db(td / "home" / "state.db")
     (td / "home" / ".env").write_text("SECRET", encoding="utf-8")
     try:
         (td / "project").symlink_to(td / "home", target_is_directory=True)
@@ -1469,5 +1478,68 @@ def test_retain_trace_refuses_project_root_link(tmp_path):
     kept = eval_run._retain_trace(td, dest)
 
     assert kept is not None  # the real DB is retained from home itself
-    assert (dest / "state.db").read_bytes() == b"db"
+    assert eval_run.sqlite3.connect(dest / "state.db").execute(
+        "SELECT count(*) FROM t"
+    ).fetchone()[0] == 1
     assert not (dest / "project").exists()  # linked root never walked
+
+
+def _make_real_db(path):
+    conn = eval_run.sqlite3.connect(path)
+    try:
+        conn.execute("CREATE TABLE t (x TEXT)")
+        conn.execute("INSERT INTO t VALUES ('row')")
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def test_retain_trace_captures_uncheckpointed_wal_rows(tmp_path):
+    td = tmp_path / "td"
+    (td / "home").mkdir(parents=True)
+    (td / "project").mkdir()
+    db = td / "home" / "state.db"
+    conn = eval_run.sqlite3.connect(db)
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("CREATE TABLE t (x TEXT)")
+    conn.execute("INSERT INTO t VALUES ('wal-row')")
+    conn.commit()  # rows committed to WAL, not checkpointed into main file
+    dest = tmp_path / "kept"
+    try:
+        kept = eval_run._retain_trace(td, dest)
+    finally:
+        conn.close()
+
+    assert kept is not None
+    rows = eval_run.sqlite3.connect(dest / "state.db").execute("SELECT x FROM t").fetchall()
+    assert rows == [("wal-row",)]
+
+
+def test_retain_trace_skips_windows_junction_into_home(tmp_path):
+    import subprocess
+    import sys
+
+    if sys.platform != "win32":
+        import pytest
+
+        pytest.skip("junctions are Windows-only")
+    td = tmp_path / "td"
+    (td / "home").mkdir(parents=True)
+    _make_real_db(td / "home" / "state.db")
+    (td / "home" / "auth.json").write_text("SECRET", encoding="utf-8")
+    (td / "project").mkdir()
+    result = subprocess.run(
+        ["cmd", "/c", "mklink", "/J", str(td / "project" / "junc"), str(td / "home")],
+        capture_output=True, text=True,
+    )
+    if result.returncode != 0:
+        import pytest
+
+        pytest.skip("could not create junction on this host")
+    dest = tmp_path / "kept"
+
+    kept = eval_run._retain_trace(td, dest)
+
+    assert kept is not None
+    assert not (dest / "project" / "junc").exists()
+    assert not (dest / "project" / "auth.json").exists()

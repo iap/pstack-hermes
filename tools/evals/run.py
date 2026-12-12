@@ -25,11 +25,13 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import hashlib
 import json
 import os
 import re
 import shutil
 import sqlite3
+import stat
 import subprocess
 import sys
 import tempfile
@@ -253,11 +255,20 @@ def cleanup(path: Path, attempts: int = 3) -> bool:
 
 
 def _is_link(path: Path) -> bool:
-    """True for symlinks and Windows junctions (is_symlink misses junctions)."""
+    """True for symlinks and Windows junctions/reparse points.
+
+    `Path.is_junction()` is 3.12+ and the repo pins 3.11, where
+    `is_symlink()` is False for junctions; mirror `tools/bans.py` and
+    check the reparse attribute via lstat directly.
+    """
     if path.is_symlink():
         return True
-    is_junction = getattr(path, "is_junction", None)
-    return bool(is_junction and is_junction())
+    try:
+        attrs = os.lstat(path).st_file_attributes  # type: ignore[attr-defined]
+    except (OSError, AttributeError):
+        return False
+    reparse = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x0400)
+    return bool(attrs & reparse)
 
 
 def _is_plain_file(path: Path) -> bool:
@@ -270,89 +281,162 @@ def _is_plain_file(path: Path) -> bool:
         st = path.lstat()
     except OSError:
         return False
-    import stat as _stat
+    return stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and not _is_link(path)
 
-    return _stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and not _is_link(path)
+
+def _copy_plain_file(src: Path, dst: Path) -> bool:
+    """Copy *src* to *dst* through an open handle verified by fstat.
+
+    The handle (not the pathname) is what gets read, so a link swapped
+    in after inspection cannot redirect the copy; fstat re-checks type,
+    link count, and reparse bits on the opened file.     Parent-directory
+    swaps during the walk remain a documented residual (the walk is
+    pathname-based above the leaf).
+    """
+    if not _is_plain_file(src):
+        return False
+    try:
+        handle = open(src, "rb")
+    except OSError:
+        return False
+    with handle:
+        try:
+            st = os.fstat(handle.fileno())
+        except OSError:
+            return False
+        if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
+            return False
+        attrs = getattr(st, "st_file_attributes", 0)
+        if attrs & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x0400):
+            return False
+        with open(dst, "wb") as out:
+            shutil.copyfileobj(handle, out)
+    if os.name == "posix":
+        try:
+            dst.chmod(0o600)
+        except OSError:
+            pass
+    return True
+
+
+def _restrict_directory(path: Path) -> None:
+    if os.name == "posix":
+        try:
+            path.chmod(0o700)
+        except OSError:
+            pass
 
 
 def _retain_trace(td: Path, dest: Path) -> str | None:
-    """Copy one run's diagnostic trace to *dest*; return its path or None.
+    """Retain one run's diagnostic trace at *dest*; return its path or None.
 
-    Allowlist only: home/state.db(+wal/shm/journal, plain regular files,
-    never symlinks/junctions/hardlinks) and the project tree (linked or
-    hardlinked files skipped, never followed; linked/hardlinked roots
-    refused). Credentials (config.yaml/.env/auth.json), the installs/
-    runtime symlink, and the skills snapshot are never copied. Refuses
-    when dest is itself a link, resolves inside the temp tree being
-    retained, or already holds files (a harvested trace is never
-    silently overwritten). Diagnostic-only: callers swallow failures so
-    retention can never mask a run result.
+    The destination slot is claimed exclusively (mkdir) and populated
+    under owner-only directory modes on POSIX. The session DB is taken
+    with SQLite's online backup API from a read-only source connection,
+    so WAL-committed rows are captured consistently even if the live
+    writer checkpoints mid-copy; a failed or unverifiable backup declines
+    retention rather than publishing a partial trace. Project files are
+    copied through verified handles (see `_copy_plain_file`); linked,
+    hardlinked, or non-regular entries are skipped, linked roots
+    refused. Credentials, the installs/ symlink, and the skills snapshot
+    are never copied. On any failure the claimed slot is removed so a
+    retry is not blocked. Diagnostic-only: callers swallow failures.
     """
     if dest.name in ("", ".", "..") or _is_link(dest) or (dest.exists() and not dest.is_dir()):
         print("evals: trace retention refused: destination is not a plain directory slot", file=sys.stderr)
         return None
-    dest_resolved = dest.resolve()
-    if dest_resolved.is_relative_to(td.resolve()):
+    if dest.resolve().is_relative_to(td.resolve()):
         print("evals: trace retention refused: destination inside the temp run tree", file=sys.stderr)
         return None
     if dest.exists() and any(dest.iterdir()):
         print(f"evals: trace retention refused: {dest} already holds files", file=sys.stderr)
         return None
-    dest.mkdir(parents=True, exist_ok=True)
+    # Exclusive claim: remove a pre-existing empty dir, then mkdir once.
+    try:
+        if dest.exists():
+            dest.rmdir()
+        dest.mkdir(parents=True)
+    except (FileExistsError, OSError) as exc:
+        print(f"evals: trace retention refused: cannot claim {dest}: {exc}", file=sys.stderr)
+        return None
+    _restrict_directory(dest)
     copied = 0
     skipped = 0
-    home = td / "home"
-    if not _is_link(home):
-        for name in ("state.db", "state.db-wal", "state.db-shm", "state.db-journal"):
-            src = home / name
-            if _is_plain_file(src):
-                shutil.copy2(src, dest / name)
+    try:
+        home = td / "home"
+        src_db = home / "state.db"
+        if _is_link(home) or not src_db.exists():
+            skipped += 1
+        elif not _is_plain_file(src_db):
+            skipped += 1
+        else:
+            staging_db = dest / "state.db-staging"
+            src = sqlite3.connect(f"file:{src_db}?mode=ro", uri=True)
+            try:
+                dst_conn = sqlite3.connect(staging_db)
                 try:
-                    (dest / name).chmod(0o600)
+                    src.backup(dst_conn)
+                finally:
+                    dst_conn.close()
+            except sqlite3.Error:
+                src.close()
+                print("evals: trace retention declined: session DB backup failed", file=sys.stderr)
+                shutil.rmtree(dest, ignore_errors=True)
+                return None
+            src.close()
+            # Verify the snapshot is a readable database before publishing.
+            try:
+                check = sqlite3.connect(f"file:{staging_db}?mode=ro", uri=True)
+                try:
+                    row = check.execute(
+                        "SELECT count(*) FROM sqlite_master WHERE type='table'"
+                    ).fetchone()
+                finally:
+                    check.close()
+            except sqlite3.Error:
+                print("evals: trace retention declined: retained DB unverifiable", file=sys.stderr)
+                shutil.rmtree(dest, ignore_errors=True)
+                return None
+            if not row or row[0] == 0:
+                print("evals: trace retention declined: retained DB has no tables", file=sys.stderr)
+                shutil.rmtree(dest, ignore_errors=True)
+                return None
+            staging_db.replace(dest / "state.db")
+            if os.name == "posix":
+                try:
+                    (dest / "state.db").chmod(0o600)
                 except OSError:
                     pass
-                copied += 1
-            elif src.exists():
-                skipped += 1
-    else:
-        skipped += 1
-    # Fold the WAL into the retained main file: a lingering gateway child
-    # may not checkpoint before the run returns, leaving copied rows
-    # invisible to read-only reopen (observed live on this host). Best
-    # effort on the copy only; the source tree is deleted right after.
-    retained_db = dest / "state.db"
-    if retained_db.is_file():
-        try:
-            conn = sqlite3.connect(retained_db)
-            try:
-                conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-            finally:
-                conn.close()
-        except sqlite3.Error:
-            pass
-    project_src = td / "project"
-    if _is_link(project_src):
-        skipped += 1
-        print("evals: trace retention skipped project tree: root is a link", file=sys.stderr)
-    elif project_src.is_dir():
-        for dirpath, dirnames, filenames in os.walk(project_src, followlinks=False):
-            keep = []
-            for d in dirnames:
-                if _is_link(Path(dirpath) / d):
-                    skipped += 1
-                else:
-                    keep.append(d)
-            dirnames[:] = keep
-            rel_dir = Path(dirpath).relative_to(project_src)
-            for filename in filenames:
-                src = Path(dirpath) / filename
-                if not _is_plain_file(src):
-                    skipped += 1
-                    continue
-                target = dest / "project" / rel_dir / filename
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(src, target)
-                copied += 1
+            copied += 1
+
+        project_src = td / "project"
+        if _is_link(project_src):
+            skipped += 1
+            print("evals: trace retention skipped project tree: root is a link", file=sys.stderr)
+        elif project_src.is_dir():
+            for dirpath, dirnames, filenames in os.walk(project_src, followlinks=False):
+                keep = []
+                for d in dirnames:
+                    if _is_link(Path(dirpath) / d):
+                        skipped += 1
+                    else:
+                        keep.append(d)
+                dirnames[:] = keep
+                rel_dir = Path(dirpath).relative_to(project_src)
+                out_dir = dest / "project" / rel_dir
+                out_dir.mkdir(parents=True, exist_ok=True)
+                _restrict_directory(out_dir)
+                for filename in filenames:
+                    src_file = Path(dirpath) / filename
+                    target = out_dir / filename
+                    if _copy_plain_file(src_file, target):
+                        copied += 1
+                    else:
+                        skipped += 1
+    except Exception:
+        # Never publish a partial trace or leave the slot claimed.
+        shutil.rmtree(dest, ignore_errors=True)
+        raise
     if skipped:
         print(f"evals: trace retention skipped {skipped} linked/non-plain file(s) or tree(s)", file=sys.stderr)
     if copied == 0:
@@ -363,7 +447,8 @@ def _retain_trace(td: Path, dest: Path) -> str | None:
 
 def _trace_dest_name(case_id: str, arm: str, rep: int) -> str:
     safe = re.sub(r"[^A-Za-z0-9_.-]+", "_", case_id)
-    return f"{safe}__{arm}__rep{rep}"
+    digest = hashlib.sha256(case_id.encode("utf-8")).hexdigest()[:8]
+    return f"{safe}-{digest}__{arm}__rep{rep}"
 
 
 def preflight(hermes: str = "hermes", timeout: float = 60.0) -> tuple[bool, str]:

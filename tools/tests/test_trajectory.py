@@ -1364,3 +1364,70 @@ def test_freshness_scans_all_sessions_via_grade(tmp_path):
         verify_tests=["test_payments.py"],
     )
     assert results[0]["status"] == "fail"
+
+
+def test_binding_rejects_option_value_and_selector_tricks():
+    exp = ["test_payments.py"]
+    # Declared name only as an --ignore value (separate and = forms).
+    assert not trajectory._segment_covers_expected(
+        "pytest -q --ignore tests/test_payments.py tests/test_other.py", exp
+    )
+    assert not trajectory._segment_covers_expected(
+        "pytest -q --ignore=tests/test_payments.py tests/test_other.py", exp
+    )
+    # Selector-only runs never count as discovery.
+    assert not trajectory._segment_covers_expected("pytest -m unit", exp)
+    assert not trajectory._segment_covers_expected("pytest --lf", exp)
+    assert not trajectory._segment_covers_expected("pytest -kfoo", exp)
+    assert not trajectory._segment_covers_expected("pytest -q --co -q", exp)
+    # Slashless positional directory is scoped, not bare discovery.
+    assert not trajectory._segment_covers_expected("pytest -q tests", exp)
+
+
+def test_binding_respects_foreign_workdir(tmp_path):
+    exp = ["test_payments.py"]
+    # Bare discovery in another checkout does not cover the fixture suite.
+    assert not trajectory._segment_covers_expected(
+        "pytest -q", exp, tmp_path, workdir=str(tmp_path / "elsewhere")
+    )
+    # Explicit declared path under the credited workdir covers.
+    assert trajectory._segment_covers_expected(
+        f"pytest -q {tmp_path}/test_payments.py", exp, tmp_path,
+        workdir=str(tmp_path),
+    )
+
+
+def test_freshness_benign_post_test_commands_do_not_downgrade():
+    for command in (
+        "pip install -e .",
+        "npm install",
+        "echo done > /dev/null",
+        "grep -n '->' impl.py",
+        "python3 -c \"print(open('README.md').read())\"",
+    ):
+        calls = [_term("pytest -q test_payments.py", 0), _term(command, 0)]
+        assert trajectory._verification_present(calls)["status"] == "pass", command
+
+
+def test_freshness_heredoc_and_wrapper_writes_are_ambiguous():
+    heredoc = "python3 <<'EOF'\nopen('impl.py','w').write('x')\nEOF"
+    calls = [_term("pytest -q test_payments.py", 0), _term(heredoc, 0)]
+    assert trajectory._verification_present(calls)["status"] == "unavailable"
+
+    calls = [
+        _term("pytest -q test_payments.py", 0),
+        _tool("execute_code", {"code": "hermes_tools.write_file('impl.py', 'x')"}),
+    ]
+    assert trajectory._verification_present(calls)["status"] == "unavailable"
+
+
+def test_freshness_failed_patch_result_does_not_stale_credit():
+    calls = [
+        _term("pytest -q test_payments.py", 0),
+        {
+            "name": "patch",
+            "args": {"path": "impl.py"},
+            "result": "Error: old text not found in impl.py",
+        },
+    ]
+    assert trajectory._verification_present(calls)["status"] == "pass"

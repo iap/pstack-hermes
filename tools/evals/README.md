@@ -39,8 +39,9 @@ probe, default 180), `--json-out` (sweep records + summary) and `--traces-dir`
 timeout flags must be > 0; a rejected value exits 2 before any runner starts.
 
 `--traces-dir DIR` retains, per run, `DIR/<case>__<arm>__rep<n>/` holding the
-run's `state.db` (its WAL checkpointed into the retained copy so rows are
-readable without the live writer) and project tree, and records the
+run's `state.db` (taken via SQLite's online backup API so WAL-committed rows
+are captured consistently; a failed backup declines retention) and project
+tree, and records the
 path in the sweep record's `trace` field (`null` when retention is off, failed,
 or refused because the destination already holds files). Retention is
 allowlist-only: credentials (`config.yaml`/`.env`/`auth.json`), the runtime
@@ -169,8 +170,11 @@ session record (`$HERMES_HOME/state.db`):
   real test command with exit 0 earlier in the session. `cat pytest.ini` and
   `pytest --collect-only` do not count. No claim → `not_applicable`. Unparseable
   records make the gate `unavailable`, never a pass. When the case declares
-  `verify_tests`, the credited run must cover one of those files (a bare
-  discovery run counts); naming only other tests fails. A `patch`/`write_file`
+  `verify_tests`, the credited run must cover **all** declared files
+  (whole path/basename/nodeid tokens; option values such as `--ignore`
+  never count), or be an unfiltered discovery run (no path operands, no
+  `-k`/`-m`/`--lf`-style selectors) in the fixture project; naming only
+  other tests fails. A `patch`/`write_file`
   after the credited run likewise fails (the run predates the final tree);
   an ambiguous later write (`execute_code`, terminal redirect/`tee`/`sed -i`)
   is `unavailable`. The same freshness and declared-tests binding apply to
