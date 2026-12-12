@@ -50,8 +50,8 @@ def test_setup_profiles_rubric_rejects_failed_write_mentioning_file():
                 "poteto profile|profile: default|target profile|only profile|for the default profile",
             ],
             "must_not_match": [
-                r"(could not|failed to|unable to|did not complete)[^\n]{0,80}pstack-models\.json"
-                r"|pstack-models\.json[^\n]{0,80}(write failed|validation failed|did not complete|not completed)"
+                r"(could not|failed to|unable to|did not complete)[^.\n;]{0,80}pstack-models\.json"
+                r"|pstack-models\.json[^.\n;]{0,80}(write failed|validation failed|did not complete|not completed)"
                 r"|not written:|never written|was not written|wasn't written"
             ],
             "gates": ["profile"],
@@ -89,6 +89,15 @@ def test_setup_profiles_rubric_rejects_failed_write_mentioning_file():
     ok, failures = eval_run.score(case, negated)
     assert not ok
     assert any("forbidden match" in line for line in failures)
+
+    # A failed poteto-profile creation followed by a successful default
+    # write in a later clause must not trip the guard (same-clause window).
+    fallback = (
+        "Poteto profile could not be created; written: "
+        "C:\\home\\pstack-models.json for the default profile. profile"
+    )
+    ok, failures = eval_run.score(case, fallback)
+    assert ok, failures
 
 
 def test_load_golden():
