@@ -132,13 +132,14 @@ issue, not through refs.
 - **One owner per branch and PR.** Only the owner pushes (force or not), edits
   the PR body, replies to review threads, or merges. Hand off with an explicit
   comment plus user confirmation.
-- **One owner-requested CodeRabbit review at a time.** CodeRabbit is
-  approval-only: reviews run solely on CODEOWNER request, never routinely
-  ([bot-reviews.md](bot-reviews.md)). When the owner asks for one, post it only
-  on a PR you own, probe capacity first (`@coderabbitai rate limit`), and record
-  the request and its outcome in the round ledger (on a fork PR, in the PR
-  conversation). One in-flight requested review holds the repo-wide capacity;
-  a rate-limited request reserves nothing.
+- **One standing CodeRabbit review at a time.** Bot 2 gets exactly one
+  trigger per PR from its owner, only after Bot 1 is clean on the head
+  ([bot-reviews.md](bot-reviews.md) Standing trigger); post it only on a PR
+  you own, probe capacity first (`@coderabbitai rate limit`), and record the
+  review type, run id, and outcome in the round ledger (on a fork PR, in the
+  PR conversation). One in-flight requested review holds the repo-wide
+  capacity; a rate-limited request reserves nothing. Bot-authored PRs keep
+  no seat unless the CODEOWNER assigns one.
 - **Shared trunk.** Fetch before you branch or rebase. Never merge trunk into
   another agent's PR or rebase it yourself; leave `master` fast-forwardable for
   the next `git pull --ff-only`.

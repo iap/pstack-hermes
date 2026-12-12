@@ -35,17 +35,18 @@ Everything below follows from that rule.
   other worktrees you did not create. Report what you found and work around it.
   Details: [docs/agent/dev-ops.md](docs/agent/dev-ops.md).
 - **Claim before you start; one owner per PR.** Post a claim on the issue,
-  keep at most one owner-requested CodeRabbit review in flight across devices
-  (approval-only; Qodo reviews every PR automatically), and never push to,
-  retarget, or merge another agent's PR.
+  keep at most one standing CodeRabbit review in flight across devices
+  (triggered once per PR by its owner after Bot 1 is clean; Qodo reviews
+  every PR automatically), and never push to, retarget, or merge another
+  agent's PR.
   Details: [docs/agent/dev-ops.md](docs/agent/dev-ops.md).
 
 ## Do not
 
 - Merge a PR while any check is `pending`/failed, or with an unchecked box
   in the PR body's bot-review section. A `skipping` CodeRabbit check is never
-  a clean verdict: it does not block by itself when no review was requested,
-  but a requested review that skipped follows the recovery path in
+  a clean verdict: before the single standing trigger it is simply not yet
+  triggered; after triggering, a skipped result follows the recovery path in
   [docs/agent/bot-reviews.md](docs/agent/bot-reviews.md).
   Run `python tools/pr_merge_gate.py <n>` first — green CI alone is not the
   merge gate.
@@ -143,7 +144,7 @@ bun run typecheck   # deps + tsc for both watch-pr and orch/bootstrap projects
 Follow [docs/agent/bot-reviews.md](docs/agent/bot-reviews.md). Verify every
 finding against the contract and current code before changing behavior, reply
 in the same thread with evidence, and never resolve threads yourself.
-Gate order: Qodo first (auto), triage its findings; CodeRabbit is
-approval-only - reviews run solely on CODEOWNER request (`@coderabbitai
-review`), never routinely.
+Gate order: Qodo first (auto), triage its findings; then exactly one
+CodeRabbit review per PR from its owner (incremental, or full review only
+on a release PR), never re-triggered.
 <!-- /coderabbit-ai-generated:v1 -->

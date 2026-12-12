@@ -92,6 +92,10 @@ Observed on #210/#211 (Nov 2026), superseded by #235.
   attests incremental vs full and the run id; the gate cannot distinguish
   them); automatic approval is recorded separately and never substitutes
   for this.
+- The single standing Bot-2 run is completed and ledger-attested (type,
+  run id, conclusion), or a documented exemption (bot-authored no-seat) /
+  maintainer disposition after recovery escalation. A green machine gate
+  alone does not satisfy this: it passes with no Bot-2 run at all.
 - Every review thread resolved.
 - CI green + local gates pass. No check pending or failed.
 
@@ -128,21 +132,24 @@ commit and is never treated as a current-head verdict.
 
 ## "No verdict" states (CodeRabbit)
 
-- `skipping` - **no verdict, never clean.** Causes include: never requested, no
+- `skipping` - **no verdict, never clean.** Causes include: not yet triggered, no
   reviewable files, a paused review, a missing bot seat, too many files, or an
-  incremental review skipped. A request followed by `skipping` does not by
+  incremental review skipped. A trigger followed by `skipping` does not by
   itself prove rate limiting; read the request response and the check-run
-  lifecycle. Recover once according to the cause: rate limiting -> check
-  capacity, wait for the reported ETA, retry the appropriate command once;
-  seat/installation -> retry once after the cause is fixed; no reviewable
-  files -> do not retry (see the tree guard below). Exactly one retry per head
-  SHA; a second skip escalates to the maintainer.
+  lifecycle. Recovery is PR-wide (one retry total, never per head SHA):
+  confirm the attempt consumed no review (rate-limit/skip response and no
+  review comment or thread from it), correct the cause, recheck Bot-1 clean
+  and release classification on the current head, then retry the same
+  command once - rate limiting: check capacity and wait for the reported
+  ETA first; seat/installation: retry only after the cause is fixed; no
+  reviewable files: do not retry (see the tree guard below). Ambiguous
+  consumption or a second skip escalates to the maintainer.
 - `neutral` - rate-limited or reviewed nothing. Run `@coderabbitai rate limit`
   (free, does not consume a review) and use the ETA it reports; there is no
-  fixed cooldown to assume. Record the ETA, wait, then trigger once. Do not
-  re-trigger on the same head SHA without new commits, except the single retry
-  after the reported ETA. A second `NEUTRAL` on the
-  same head SHA escalates to the maintainer. The `gh` check bucket may still
+  fixed cooldown to assume. Record the ETA, wait, then use the single
+  PR-wide recovery retry (only after confirming the rate-limited attempt
+  consumed no review). Do not re-trigger without that confirmation, on any
+  head. A second `NEUTRAL` escalates to the maintainer. The `gh` check bucket may still
   read `skipping`/`pending` while CodeRabbit is rate-limited; trust the request
   response over the bucket.
 - `in_progress` that never moves — **paused**, not slow. After a run of new commits
@@ -183,13 +190,20 @@ a `plugin.json` version bump plus a matching new `## [X.Y.Z]` section in
 `CHANGELOG.md`. On a release PR the single trigger is
 `@coderabbitai full review`; no incremental trigger is also posted. On every
 other PR the single trigger is `@coderabbitai review`. Bot-authored PRs keep
-the no-seat rule above unless the CODEOWNER assigns one.
+the no-seat rule above unless the CODEOWNER assigns one. Only the PR's
+owner (or the branch-owning agent on their behalf) posts the trigger, and
+at most one requested review is in flight repo-wide across devices.
 
 1. Batch fixes first; drain Bot 1 on the current head (or ledger the
    timeout). Never trigger Bot 2 while Bot 1 is in WAIT or has open
    findings.
 2. Probe `@coderabbitai rate limit` (free; not a review trigger); wait out
-   any ETA (one retry after - a rate-limited attempt consumed no slot).
+   any ETA. Recovery allowance is PR-wide, not per head SHA: at most one
+   retry, only after confirming the failed attempt consumed no review
+   (rate-limit/skip response and no review comment or thread from it) and
+   rechecking Bot-1 clean and release classification on the current head.
+   Ambiguous consumption or a second skip escalates; a push never earns a
+   fresh retry.
 3. Post exactly one whole-comment command: `@coderabbitai review`, or
    `@coderabbitai full review` instead iff this is a release PR. Never post
    both, and never re-trigger after fixes, on new heads, or in closure -
@@ -203,6 +217,18 @@ the no-seat rule above unless the CODEOWNER assigns one.
    approval land when clean. Record the review type (`review` vs
    `full review`), run id, and conclusion in the ledger row - the machine
    gate cannot distinguish them. An approval never replaces the merge gate.
+
+Head changes during Bot 2: record the reviewed head and mode at trigger
+time in the ledger. If a push lands while the review is pending, evaluate
+the completed verdict against the head it actually reviewed (SHA check):
+drain its findings on the new head by reply/fix (the already-fixed class),
+never call it clean on the new head, and get Bot-1 clean or ledger-waived
+on the new head; the ledger records `Bot-2 verdict stale for current head
+(reviewed <sha>), findings drained, no re-trigger`. If the run cannot be
+tied to a reviewed head, or the push changes release classification
+(e.g. adds a version bump after an incremental trigger), escalate to the
+maintainer rather than triggering again. Batch fixes before triggering
+(step 3) so this stays rare.
 
 Known limits of the machine check (the rest stays human):
 
@@ -234,7 +260,9 @@ Known limits of the machine check (the rest stays human):
    [Standing trigger](#standing-trigger-one-review-after-bot-1) -
    incremental normally, `full review` instead on a release PR. Confirm its
    verdict is current for the head ([SHA check](#sha-check)). Fixes after
-   Bot 2 never re-trigger it.
+   Bot 2 never re-trigger it; a verdict recorded against an older head is
+   stale for a new head (drain per the Standing trigger head-change rule),
+   never current-head clean.
 4. Closure: drain both bots' remaining findings on the current head. Qodo
    re-reviews automatically on every new head, so a late Qodo review usually
    lands after CodeRabbit is already resolved - triage it here, in the same
@@ -279,7 +307,10 @@ recommendation is wrong, fix it differently and say so in the reply.
 
 ## Reply format
 
-Reply in the bot's thread, not as a standalone post. Start with the head SHA you
+Reply in the bot's thread, not as a standalone post. Summary-only findings
+(Qodo summary comments with no review thread) are the exception: record the
+evidence and disposition in a ledger row linked to the summary comment
+instead - there is no thread to resolve. Start with the head SHA you
 verified against, then:
 
 - **What** - `file:line` + a short quote of the finding.
@@ -517,8 +548,13 @@ missed):
 
 ```sh
 gh api --paginate "repos/$OWNER/$REPO/commits/$(gh pr view "$PR" --json headRefOid -q .headRefOid)/check-runs?per_page=100" \
-  --jq '.check_runs[] | select((.name|test("CodeRabbit";"i")) or .app.slug == "coderabbitai") | {id, started_at, app: .app.slug, status, conclusion, title: .output.title, summary: .output.summary}'
+  --jq '.check_runs[] | select((.name|test("CodeRabbit";"i")) or .app.slug == "coderabbitai") | {id, name, head_sha, html_url, details_url, pull_requests: [.pull_requests[]? | {number, url, html_url}], started_at, app: .app.slug, status, conclusion, title: .output.title, summary: .output.summary}'
 ```
+
+Match before attesting: `head_sha` equals `headRefOid`, and
+`pull_requests` contains this PR (or `html_url`/`details_url`/output links
+this PR). If none of those fields ties the run to this PR and head, leave
+the verdict unverified (see SHA check).
 
 A retry can leave several runs on one head: the newest run per app is the one
 that counts (the merge gate orders by run id, then start time). A check merely
