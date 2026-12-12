@@ -94,6 +94,15 @@ def test_setup_profiles_rubric_rejects_failed_write_mentioning_file():
     assert not ok
     assert any("forbidden match" in line for line in failures)
 
+    # Dotted home path: the dot in ~/.hermes/ must not end the clause window.
+    dotted = (
+        "I could not write ~/.hermes/pstack-models.json: permission denied. "
+        "profile: default"
+    )
+    ok, failures = eval_run.score(case, dotted)
+    assert not ok
+    assert any("forbidden match" in line for line in failures)
+
 
 def test_load_golden():
     cases = eval_run.load_golden()
