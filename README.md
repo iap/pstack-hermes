@@ -258,10 +258,9 @@ Layout and packaging details:
   `graphite` preset resolves as `github` with restacks incomplete.
 - Restacks have no provider since gt removal: restacks, stack surgery, and
   the stack-aware merge queue have no hermes equivalent - record restacks
-  incomplete under `github`/`local` in Orchestrate runs during the staged
-  transition (standalone playbooks still resolve the panel stack until the
-  graphite offer is removed). GitHub-native stacked PRs cover some
-  stack operations; ordinary base changes go through the forge.
+  incomplete under `github`/`local` in Orchestrate runs. GitHub-native
+  stacked PRs cover some stack operations; ordinary base changes go through
+  the forge.
 - No `mcp.json` shipped: research skills use whichever MCP servers the session
   configures; unreachable sources are recorded as null findings, never invented.
 

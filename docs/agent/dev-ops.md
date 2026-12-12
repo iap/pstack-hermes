@@ -143,9 +143,9 @@ issue, not through refs.
 - **Shared trunk.** Fetch before you branch or rebase. Never merge trunk into
   another agent's PR or rebase it yourself; leave `master` fast-forwardable for
   the next `git pull --ff-only`.
-- **One owner per stack.** `gt` restacks rewrite shared branches: only the
-  stack owner runs `gt` restack/submit, and independent issues do not stack at
-  all - a single branch is the default.
+- **One owner per stack.** A stack's branches are shared state: only the
+  stack owner pushes to or restacks them, and independent issues do not stack
+  at all - a single branch is the default.
 - **Different environments.** Agents may run different OSes: never assume
   paths, `bash`, or line endings ([portable-defaults.md](portable-defaults.md)).
   Concrete hazards: (1) the repo is LF-only (`.gitattributes` pins `* text=auto

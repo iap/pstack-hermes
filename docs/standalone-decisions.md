@@ -19,7 +19,7 @@ Decisions locked before the standalone refactor touches code. Each entry states 
 > [!IMPORTANT]
 > The install noun stays `pstack`. `plugin.json` `name` remains `"pstack"`; directory, `hermes plugins doctor pstack`, and existing installs are unaffected.
 
-Rationale: renaming the package now would churn every install, doc reference, and the `dist` channel for zero user benefit. Revisit only if the project later wants to field its own brand — at that point both `plugin.json` and the `dist` channel move together.
+Rationale: renaming the package now would churn every install and doc reference for zero user benefit. Revisit only if the project later wants to field its own brand — at that point `plugin.json` moves.
 
 **Manifest URLs.** `plugin.json` `homepage` and `repository` point at
 `https://github.com/iap/pstack-hermes`. The earlier decision kept them on
@@ -90,6 +90,9 @@ the Release is the only published artifact. The only change is that no step in t
 
 **Pin checker (required, part of the drop plan).** CI runs `tools/check_pins.py`, which fails when the `UPSTREAM_PIN` declarations are absent. The drop PR must therefore update `tools/check_pins.py` in the same change — remove the upstream lockstep check so the standalone change does not block CI, while preserving the checker's separate Hermes pin and notice checks as appropriate.
 
-## 8. Workflow — `gt` stack for development
+## 8. Workflow — forge-native branches
 
-Development uses `gt` / `gt` stack; `gh` is fallback-only. That is the maintainer's local workflow and does not change any decision in this file.
+Development uses ordinary `git` branches with `gh` for pull requests. Graphite
+(`gt`) was removed from the product in 1.0.0; a saved `graphite` panel value
+resolves as `github` with restacks incomplete. That is the maintainer's local
+workflow and does not change any decision in this file.

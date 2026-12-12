@@ -55,7 +55,7 @@ distribution of this package.
   automations/benny/ and skills/make-bot-ui/ are not shipped.
   The make-bot-ui slot is filled by the Hermes-native hermesbot
   skill (skills/hermesbot/SKILL.md).
-- Stack tooling referenced by the skills (Graphite `gt`, GitHub `gh`)
+- Stack tooling referenced by the skills (GitHub `gh`)
   is external and not bundled. Graphite and GitHub are trademarks
   of their respective owners.
 
