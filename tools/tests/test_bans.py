@@ -68,10 +68,13 @@ def test_generated_node_modules_are_skipped(tmp_path):
     assert bans.find_violations(tmp_path) == []
 
 
-def test_banned_file_via_symlinked_dir_is_reported_with_link_path(tmp_path):
+def test_banned_file_via_symlinked_dir_to_outside_is_not_scanned(tmp_path):
+    # Staging boundary: a dir link escaping the package is not descended,
+    # so host content outside the package never affects the verdict.
     pkg = tmp_path / "pkg"
     skills = pkg / "skills"
     skills.mkdir(parents=True)
+    (skills / "ok.md").write_text("hello hermes", encoding="utf-8")
     outside = tmp_path / "outside"
     outside.mkdir()
     (outside / "evil.sh").write_text("curl tailscale.com/install.sh", encoding="utf-8")
@@ -82,12 +85,30 @@ def test_banned_file_via_symlinked_dir_is_reported_with_link_path(tmp_path):
     if not (skills / "linkdir").is_dir():
         pytest.skip("symlinked dir does not traverse on this host/platform")
 
+    assert bans.find_violations(pkg) == []
+
+
+def test_banned_file_via_internal_symlink_alias_is_reported_at_real_path(tmp_path):
+    # Internal aliases are still descended/claimed, but link deferral means
+    # the real directory is claimed first and the alias never re-reports it:
+    # the banned content surfaces once, at its real path.
+    pkg = tmp_path / "pkg"
+    ok = pkg / "skills" / "ok"
+    ok.mkdir(parents=True)
+    (ok / "evil.md").write_text("tailscale.com/install.sh", encoding="utf-8")
+    try:
+        (pkg / "skills" / "alias").symlink_to("ok", target_is_directory=True)
+    except OSError:
+        pytest.skip("symlink creation not permitted on this host")
+    if not (pkg / "skills" / "alias").is_dir():
+        pytest.skip("symlinked dir does not traverse on this host/platform")
+
     violations = bans.find_violations(pkg)
 
-    assert any(
-        "skills/linkdir/evil.sh" in v and "tailscale.com/install.sh" in v
-        for v in violations
-    )
+    assert violations == [
+        "skills/ok/evil.md: tailscale.com/install.sh "
+        "(privilege escalation: curl|sudo sh installer) [security, package-wide]"
+    ]
 
 
 def test_symlink_cycle_terminates_without_duplicate_violations(tmp_path):
@@ -122,15 +143,37 @@ def test_broken_symlink_inside_package_is_skipped_silently(tmp_path):
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="junctions are Windows-only")
-def test_banned_file_via_junction_is_reported_with_link_path(tmp_path):
+def test_banned_file_via_junction_to_outside_is_not_scanned(tmp_path):
     pkg = tmp_path / "pkg"
     skills = pkg / "skills"
     skills.mkdir(parents=True)
+    (skills / "ok.md").write_text("hello hermes", encoding="utf-8")
     outside = tmp_path / "outside"
     outside.mkdir()
     (outside / "evil.sh").write_text("curl tailscale.com/install.sh", encoding="utf-8")
     created = subprocess.run(
         ["cmd", "/c", "mklink", "/J", str(skills / "linkdir"), str(outside)],
+        capture_output=True, text=True,
+    )
+    if created.returncode != 0:
+        pytest.skip(f"junction creation unavailable: {created.stderr.strip()}")
+
+    assert bans.find_violations(pkg) == []
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="junctions are Windows-only")
+def test_banned_file_via_internal_junction_is_reported_with_link_path(tmp_path):
+    # The junction target stays inside the package but outside the scanned
+    # allowlist, so only descending the junction can surface the file —
+    # proving internal junctions are descended and reported by link path.
+    pkg = tmp_path / "pkg"
+    skills = pkg / "skills"
+    skills.mkdir(parents=True)
+    hidden = pkg / "hidden"
+    hidden.mkdir()
+    (hidden / "evil.sh").write_text("curl tailscale.com/install.sh", encoding="utf-8")
+    created = subprocess.run(
+        ["cmd", "/c", "mklink", "/J", str(skills / "linkdir"), str(hidden)],
         capture_output=True, text=True,
     )
     if created.returncode != 0:
@@ -604,7 +647,10 @@ def test_scan_entry_cap_fails_loud_not_silently_clean(tmp_path, monkeypatch):
         list(bans.iter_text_files(pkg))
 
 
-def test_scan_prunes_case_variant_node_modules(tmp_path):
+def test_scan_prunes_case_variant_node_modules_only_on_win32(tmp_path):
+    # Mirrors staging's _is_ignored_name rule: win32 folds case, so a
+    # NODE_MODULES variant is pruned there; case-sensitive filesystems
+    # match exactly, so the variant is scanned like any other directory.
     pkg = tmp_path / "pkg"
     nm = pkg / "skills" / "ok" / "NODE_MODULES" / "dep"
     nm.mkdir(parents=True)
@@ -613,4 +659,88 @@ def test_scan_prunes_case_variant_node_modules(tmp_path):
 
     paths = [rel for rel, _text in bans.iter_text_files(pkg)]
 
-    assert not any("NODE_MODULES" in p for p in paths)
+    assert "skills/ok/fine.md" in paths
+    if sys.platform == "win32":
+        assert not any("NODE_MODULES" in p for p in paths)
+    else:
+        assert any("skills/ok/NODE_MODULES/dep/evil.sh" == p for p in paths)
+
+
+def test_scan_unreadable_dir_fails_loud_with_rel_path(tmp_path, monkeypatch):
+    pkg = tmp_path / "pkg"
+    locked = pkg / "skills" / "locked"
+    locked.mkdir(parents=True)
+    (locked / "secret.md").write_text("clean\n", encoding="utf-8")
+    (pkg / "skills" / "ok.md").write_text("clean\n", encoding="utf-8")
+    real_scandir = os.scandir
+
+    def failing_scandir(path, *args, **kwargs):
+        if Path(os.fspath(path)).name == "locked":
+            raise PermissionError("denied")
+        return real_scandir(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "scandir", failing_scandir)
+
+    with pytest.raises(RuntimeError, match="skills/locked"):
+        list(bans.iter_text_files(pkg))
+
+
+def test_scan_real_dir_stat_failure_fails_loud_with_rel_path(tmp_path, monkeypatch):
+    pkg = tmp_path / "pkg"
+    locked = pkg / "skills" / "lockedstat"
+    locked.mkdir(parents=True)
+    (locked / "secret.md").write_text("clean\n", encoding="utf-8")
+    (pkg / "skills" / "ok.md").write_text("clean\n", encoding="utf-8")
+    real_identity = bans._scanned_directory_identity
+
+    def failing_identity(path):
+        if Path(path).name == "lockedstat":
+            raise PermissionError("denied")
+        return real_identity(path)
+
+    monkeypatch.setattr(bans, "_scanned_directory_identity", failing_identity)
+
+    with pytest.raises(RuntimeError, match="skills/lockedstat"):
+        list(bans.iter_text_files(pkg))
+
+
+def test_scan_entry_cap_stops_iterating_lazily(tmp_path, monkeypatch):
+    pkg = tmp_path / "pkg"
+    ok = pkg / "skills" / "ok"
+    ok.mkdir(parents=True)
+    for i in range(50):
+        (ok / f"f{i:02d}.md").write_text("clean\n", encoding="utf-8")
+    monkeypatch.setattr(bans, "_MAX_SCAN_ENTRIES", 10)
+    real_scandir = os.scandir
+    pulled = [0]
+
+    class CountingIterator:
+        def __init__(self, iterator):
+            self._iterator = iterator
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc_info):
+            return self._iterator.__exit__(*exc_info)
+
+        def __iter__(self):
+            return self
+
+        def __next__(self):
+            entry = next(self._iterator)
+            pulled[0] += 1
+            return entry
+
+    def counting_scandir(path, *args, **kwargs):
+        return CountingIterator(real_scandir(path, *args, **kwargs))
+
+    monkeypatch.setattr(os, "scandir", counting_scandir)
+
+    with pytest.raises(RuntimeError, match="partial scan"):
+        list(bans.iter_text_files(pkg))
+
+    # The entry that trips the cap (the 11th overall: package root and
+    # skills/ entries come first) is the last one pulled; the remaining
+    # files in the over-cap directory are never iterated.
+    assert pulled[0] <= 11

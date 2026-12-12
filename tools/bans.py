@@ -522,18 +522,28 @@ def is_generated_dependency_path(path: Path) -> bool:
 _MAX_SCAN_ENTRIES = 1_000_000
 
 
-def _scanned_directory_identity(path: Path) -> tuple[int, int, str] | None:
+def _is_scanned_node_modules_name(name: str) -> bool:
+    """True when *name* is pruned as ``node_modules`` by the scanner walk.
+
+    Shares staging's platform case rule via `_is_ignored_name`: pruned
+    case-insensitively on win32 (where the filesystem folds case) and by
+    exact name elsewhere, so a ``NODE_MODULES`` directory is scanned on
+    case-sensitive filesystems.
+    """
+    return name.lower() == "node_modules" and _is_ignored_name(name)
+
+
+def _scanned_directory_identity(path: Path) -> tuple[int, int, str]:
     """Identity of the directory *path* resolves to, following links.
 
     `os.stat` follows symlinks and junctions, so a link and its target
     share an identity. Filesystems that report no inode fall back to the
     realpath, which likewise names the same target for a link and the
-    directory it points at.
+    directory it points at. Raises OSError to the caller, which decides
+    whether the directory is a skippable broken link or a failure to
+    report loudly.
     """
-    try:
-        st = os.stat(path)
-    except OSError:
-        return None
+    st = os.stat(path)
     if st.st_ino:
         return (st.st_dev, st.st_ino, "")
     return (st.st_dev, 0, os.path.realpath(path))
@@ -544,24 +554,47 @@ def _iter_package_files(pkg: Path) -> list[Path]:
 
     `Path.rglob` does not descend into symlinked directories, so banned
     content reachable only through a directory link (e.g. ``skills/linkdir``
-    pointing outside the tree) passed the scanner silently. This walk
-    follows symlinked directories and Windows junctions, including targets
-    outside *pkg*, but reports the lexical link path so users can find the
-    entry. Visited directory identities are never revisited, so a link back
-    to an ancestor terminates instead of looping or duplicating reports.
-    Link directories are deferred until every real directory reachable
-    without crossing a link has been claimed, so an internal alias never
-    shadows the real path of the same directory. Non-package top-level
-    entries and ``node_modules`` are pruned exactly as the filters in
-    `iter_text_files` drop them; every other name is scanned as before.
+    pointing at a sibling directory) passed the scanner silently. This walk
+    follows symlinked directories and Windows junctions whose resolved
+    target stays inside *pkg* — the same boundary staging enforces — but
+    never descends a link escaping *pkg*, so results do not depend on host
+    directories outside the package. Reports use the lexical link path so
+    users can find the entry. Visited directory identities are never
+    revisited, so a link back to an ancestor terminates instead of looping
+    or duplicating reports. Link directories are deferred until every real
+    directory reachable without crossing a link has been claimed, so an
+    internal alias never shadows the real path of the same directory.
+    Non-package top-level entries and ``node_modules`` (pruned under
+    staging's platform case rule; see `_is_scanned_node_modules_name`) are
+    pruned exactly as the filters in `iter_text_files` drop them; every
+    other name is scanned as before. An unreadable directory raises
+    RuntimeError naming its package-relative path rather than reporting a
+    partial scan as clean; a broken link target (FileNotFoundError) is
+    silently skipped. The entry cap is charged lazily per scandir entry,
+    before the entry is buffered, so an over-cap directory raises without
+    being read to the end.
     """
     visited: set[tuple[int, int, str]] = set()
     files: list[Path] = []
     entries_seen = 0
 
-    def claim(path: Path) -> bool:
-        identity = _scanned_directory_identity(path)
-        if identity is None or identity in visited:
+    def rel_display(rel: tuple[str, ...]) -> str:
+        return "/".join(rel) if rel else "."
+
+    def claim(path: Path, rel: tuple[str, ...], *, is_link: bool = False) -> bool:
+        try:
+            identity = _scanned_directory_identity(path)
+        except FileNotFoundError as exc:
+            if is_link:
+                return False
+            raise RuntimeError(
+                f"package scan cannot stat directory {rel_display(rel)}: {exc}"
+            ) from exc
+        except OSError as exc:
+            raise RuntimeError(
+                f"package scan cannot stat directory {rel_display(rel)}: {exc}"
+            ) from exc
+        if identity in visited:
             return False
         visited.add(identity)
         return True
@@ -575,54 +608,78 @@ def _iter_package_files(pkg: Path) -> list[Path]:
         stack: list[tuple[Path, tuple[str, ...]]] = [(start, start_rel)]
         while stack:
             current, rel = stack.pop()
-            try:
-                entries = sorted(os.scandir(current), key=lambda entry: entry.name)
-            except OSError:
-                continue
             subdirs: list[tuple[Path, tuple[str, ...]]] = []
-            for entry in entries:
-                entries_seen += 1
-                if entries_seen > _MAX_SCAN_ENTRIES:
-                    raise RuntimeError(
-                        f"package scan exceeded {_MAX_SCAN_ENTRIES} entries; "
-                        "refusing to report a partial scan as clean"
-                    )
-                name = entry.name
-                if rel == () and name not in PACKAGE_TOP_LEVEL:
-                    continue
-                if name.lower() == "node_modules":
-                    continue
-                child = current / name
-                child_rel = rel + (name,)
-                try:
-                    is_dir = entry.is_dir()
-                except OSError:
-                    continue
-                if not is_dir:
-                    try:
-                        if entry.is_file():
-                            files.append(child)
-                    except OSError:
-                        continue
-                    continue
-                if entry.is_symlink() or _is_junction(child):
-                    links_out.append((child, child_rel))
-                elif claim(child):
-                    subdirs.append((child, child_rel))
+            try:
+                with os.scandir(current) as entries_iter:
+                    # Charge the cap per entry as it arrives, before
+                    # buffering it, so an over-cap directory raises the
+                    # moment the cap is exceeded instead of after its
+                    # whole listing has been read. Buffering (then sorting
+                    # by name) preserves the previous claiming order.
+                    buffered = []
+                    for entry in entries_iter:
+                        entries_seen += 1
+                        if entries_seen > _MAX_SCAN_ENTRIES:
+                            raise RuntimeError(
+                                f"package scan exceeded {_MAX_SCAN_ENTRIES} entries; "
+                                "refusing to report a partial scan as clean"
+                            )
+                        buffered.append(entry)
+                    buffered.sort(key=lambda entry: entry.name)
+                    for entry in buffered:
+                        name = entry.name
+                        if rel == () and name not in PACKAGE_TOP_LEVEL:
+                            continue
+                        if _is_scanned_node_modules_name(name):
+                            continue
+                        child = current / name
+                        child_rel = rel + (name,)
+                        try:
+                            is_dir = entry.is_dir()
+                        except OSError:
+                            continue
+                        if not is_dir:
+                            try:
+                                if entry.is_file():
+                                    files.append(child)
+                            except OSError:
+                                continue
+                            continue
+                        try:
+                            is_link_dir = entry.is_symlink() or _is_junction(child)
+                        except OSError:
+                            continue
+                        if is_link_dir:
+                            links_out.append((child, child_rel))
+                        elif claim(child, child_rel):
+                            subdirs.append((child, child_rel))
+            except FileNotFoundError:
+                continue
+            except OSError as exc:
+                raise RuntimeError(
+                    f"package scan cannot read directory {rel_display(rel)}: {exc}"
+                ) from exc
             stack.extend(reversed(subdirs))
 
-    claim(pkg)
+    claim(pkg, ())
+    try:
+        pkg_resolved = pkg.resolve()
+    except (OSError, RuntimeError):
+        pkg_resolved = Path(os.path.realpath(pkg))
     links: list[tuple[Path, tuple[str, ...]]] = []
     walk(pkg, (), links)
     while links:
         next_links: list[tuple[Path, tuple[str, ...]]] = []
         for link, link_rel in sorted(links, key=lambda item: item[0]):
-            if entries_seen > _MAX_SCAN_ENTRIES:
-                raise RuntimeError(
-                    f"package scan exceeded {_MAX_SCAN_ENTRIES} entries; "
-                    "refusing to report a partial scan as clean"
-                )
-            if claim(link):
+            # Staging boundary: never descend a link whose resolved
+            # target escapes the package; internal aliases are descended.
+            try:
+                resolved = link.resolve()
+            except (OSError, RuntimeError):
+                continue
+            if resolved != pkg_resolved and not resolved.is_relative_to(pkg_resolved):
+                continue
+            if claim(link, link_rel, is_link=True):
                 walk(link, link_rel, next_links)
         links = next_links
     return sorted(files)
