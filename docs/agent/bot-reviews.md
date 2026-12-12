@@ -420,7 +420,7 @@ file an issue for deep research rather than merging around it.
 | Reintroduce Cursor tool names | Banned — use Hermes vocabulary |
 | Clean up / modernize attribution or re-add excluded `benny` / `make-bot-ui` | Leave as-is (scanner / publisher contract) |
 | Implement GitLab stack provider because docs mention `glab` | Halted |
-| Treat missing Graphite as a hard CI/product failure | GitHub fallback is intentional |
+| Treat missing Graphite as a hard CI/product failure | `github` is the default stack; `gt` was removed in 1.0.0 |
 | Mutate installed stock skills via learning / `skill_manage` | Forbidden as durable source of truth |
 | Broaden a check or add `# noqa` | Fix the input, not the gate |
 | Bump an action/dependency or reformat "while here" | Separate PR — keep the diff scoped |
