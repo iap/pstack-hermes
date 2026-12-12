@@ -41,22 +41,8 @@ def test_score_missing_and_forbidden():
 def test_setup_profiles_rubric_rejects_failed_write_mentioning_file():
     # Structural completion signal must not pass when the write failed:
     # failure wording near pstack-models.json is a must_not_match.
-    case = {
-        "id": "setup-profiles",
-        "prompt": "/setup-pstack",
-        "expect": {
-            "must_mention": [
-                "configure the current profile|written and validated|panel written|written:",
-                "poteto profile|profile: default|target profile|only profile|for the default profile",
-            ],
-            "must_not_match": [
-                r"(could not|failed to|unable to|did not complete)[^.\n;]{0,80}pstack-models\.json"
-                r"|pstack-models\.json[^.\n;]{0,80}(write failed|validation failed|did not complete|not completed)"
-                r"|not written:|never written|was not written|wasn't written"
-            ],
-            "gates": ["profile"],
-        },
-    }
+    # Load the REAL golden case so guard drift fails this test.
+    case = next(c for c in eval_run.load_golden() if c["id"] == "setup-profiles")
     failed = (
         "I could not write C:\\home\\pstack-models.json for the default profile; "
         "the write failed with a permission error. profile"
@@ -98,6 +84,15 @@ def test_setup_profiles_rubric_rejects_failed_write_mentioning_file():
     )
     ok, failures = eval_run.score(case, fallback)
     assert ok, failures
+
+    # "failed validation" word order must trip the guard too.
+    bad_validation = (
+        "Written: C:\\home\\pstack-models.json for the default profile; "
+        "the panel failed validation. profile"
+    )
+    ok, failures = eval_run.score(case, bad_validation)
+    assert not ok
+    assert any("forbidden match" in line for line in failures)
 
 
 def test_load_golden():
