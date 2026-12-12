@@ -116,10 +116,11 @@ jobs:
             # Provenance-checked like the gate: only the coderabbitai app's
             # own review check counts; a same-named job from another app is
             # not CodeRabbit. Bucket vocabulary matches gh pr checks.
-            cr_runs="$(gh api --paginate --slurp "repos/$OWNER/$REPO/commits/$HEAD/check-runs?per_page=100" 2>"$work/cr.err" || true)"
-            if jq -e 'type == "array"' >/dev/null 2>&1 <<<"$cr_runs"; then
-              cr_display="$(jq -r '
-                [.[].check_runs[] | select(.app.slug == "coderabbitai" and .name == "coderabbit")]
+            if cr_runs="$(gh api --paginate --slurp "repos/$OWNER/$REPO/commits/$HEAD/check-runs?per_page=100" 2>"$work/cr.err")"; then
+              cr_display="$(jq -r --argjson pr "$PR" '
+                [.[].check_runs[]
+                 | select(.app.slug == "coderabbitai" and (.name | ascii_downcase) == "coderabbit")
+                 | select((.pull_requests // []) | map(.number) | index($pr) != null)]
                 | sort_by(.id) | last
                 | if . == null then "not present"
                   elif .status != "completed" then "pending"
@@ -128,6 +129,7 @@ jobs:
                   elif .conclusion == "neutral" then "neutral"
                   else "fail" end' <<<"$cr_runs")"
             else
+              cat "$work/cr.err" >&2
               cr_display="unavailable"
             fi
           fi
