@@ -28,6 +28,7 @@ export interface CheckOverrides {
   readonly appSlug?: string;
   readonly startedAt?: string;
   readonly databaseId?: number;
+  readonly provenanceAttempted?: boolean;
 }
 
 export function passingCheck(name = "ci", overrides: CheckOverrides = {}): Check {
@@ -45,6 +46,9 @@ export function passingCheck(name = "ci", overrides: CheckOverrides = {}): Check
     ...(overrides.databaseId === undefined
       ? {}
       : { databaseId: overrides.databaseId }),
+    ...(overrides.provenanceAttempted === undefined
+      ? {}
+      : { provenanceAttempted: overrides.provenanceAttempted }),
   };
 }
 
@@ -63,6 +67,9 @@ export function pendingCheck(name = "ci", overrides: CheckOverrides = {}): Check
     ...(overrides.databaseId === undefined
       ? {}
       : { databaseId: overrides.databaseId }),
+    ...(overrides.provenanceAttempted === undefined
+      ? {}
+      : { provenanceAttempted: overrides.provenanceAttempted }),
   };
 }
 
@@ -81,6 +88,9 @@ export function skippedCheck(name = "review-bot", overrides: CheckOverrides = {}
     ...(overrides.databaseId === undefined
       ? {}
       : { databaseId: overrides.databaseId }),
+    ...(overrides.provenanceAttempted === undefined
+      ? {}
+      : { provenanceAttempted: overrides.provenanceAttempted }),
   };
 }
 
@@ -99,6 +109,9 @@ export function failedCheck(name = "ci", overrides: CheckOverrides = {}): Check 
     ...(overrides.databaseId === undefined
       ? {}
       : { databaseId: overrides.databaseId }),
+    ...(overrides.provenanceAttempted === undefined
+      ? {}
+      : { provenanceAttempted: overrides.provenanceAttempted }),
   };
 }
 

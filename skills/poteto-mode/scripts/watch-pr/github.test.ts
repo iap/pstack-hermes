@@ -106,7 +106,7 @@ describe("fast-path CodeRabbit augmentation from the GraphQL rollup", () => {
       startedAt: "2026-01-01T00:00:00Z",
     });
 
-  it("borrows appSlug, description, startedAt, and databaseId from GraphQL", async () => {
+  it("takes appSlug, description, startedAt, and databaseId from the authoritative GraphQL run", async () => {
     const reader = fakeReader({
       fastPath: {
         kind: "checks",
@@ -146,7 +146,7 @@ describe("fast-path CodeRabbit augmentation from the GraphQL rollup", () => {
     ).toBeUndefined();
   });
 
-  it("matches a rollup run by name when the fast path has no startedAt", async () => {
+  it("replaces a fast coderabbit entry with the GraphQL run when the fast path has no startedAt", async () => {
     const fast = parseFastCheck({
       name: "coderabbit-fake",
       state: "SUCCESS",
@@ -189,6 +189,9 @@ describe("fast-path CodeRabbit augmentation from the GraphQL rollup", () => {
     });
     expect(read.checks[0].appSlug).toBeUndefined();
     expect(read.checks[0].description).toBe("");
+    // Augmentation was attempted and failed: marked unverified, other
+    // fields unchanged.
+    expect(read.checks[0].provenanceAttempted).toBe(true);
   });
 
   it("keeps fast-path entries unchanged when the rollup is empty", async () => {
@@ -199,6 +202,269 @@ describe("fast-path CodeRabbit augmentation from the GraphQL rollup", () => {
     const read = await resolveChecks(reader, context);
     expect(read.checks[0].appSlug).toBeUndefined();
     expect(read.checks[0].startedAt).toBe("2026-01-01T00:00:00Z");
+    // Empty rollup is still an attempted augmentation: marked, fields
+    // otherwise unchanged.
+    expect(read.checks[0].provenanceAttempted).toBe(true);
+  });
+
+  it("uses GraphQL coderabbit runs as authoritative, including GraphQL-only reruns", async () => {
+    const fakeNode = mapRollupNode({
+      __typename: "CheckRun",
+      name: "coderabbit-fake",
+      status: "COMPLETED",
+      conclusion: "SUCCESS",
+      startedAt: "2026-01-01T00:06:00Z",
+      databaseId: 100,
+      title: "fake run",
+      checkSuite: { app: { slug: "github-actions" } },
+    });
+    if (fakeNode === null) throw new Error("expected a rollup check");
+    const reader = fakeReader({
+      fastPath: {
+        kind: "checks",
+        checks: [passingCheck("ci"), fastCoderabbit()],
+      },
+      rollupPages: [
+        {
+          checks: [
+            rollupNode({
+              conclusion: "SKIPPED",
+              startedAt: "2026-01-01T00:05:00Z",
+              databaseId: 99,
+              title: "Rerun skipped",
+              checkSuite: { app: { slug: "coderabbitai" } },
+            }),
+            fakeNode,
+          ],
+          endCursor: null,
+        },
+      ],
+    });
+    const read = await resolveChecks(reader, context);
+    expect(read.checks.map((check) => check.name)).toEqual([
+      "ci",
+      "CodeRabbit",
+      "coderabbit-fake",
+    ]);
+    const exact = read.checks.find((check) => check.name === "CodeRabbit");
+    expect(exact).toMatchObject({
+      kind: "skipped",
+      appSlug: "coderabbitai",
+      databaseId: 99,
+      provenanceAttempted: true,
+    });
+    expect(exact?.description).toContain("Rerun skipped");
+    // The fast-path pass for the exact name is gone: GraphQL replaced it.
+    expect(read.checks.filter((check) => check.name === "CodeRabbit")).toHaveLength(1);
+    expect(read.checks.find((check) => check.name === "coderabbit-fake")).toMatchObject({
+      appSlug: "github-actions",
+      databaseId: 100,
+      provenanceAttempted: true,
+    });
+    expect(
+      read.checks.find((check) => check.name === "ci")?.provenanceAttempted
+    ).toBeUndefined();
+  });
+
+  it("drops unmatched fast coderabbit checks when the rollup succeeds", async () => {
+    const fakeNode = mapRollupNode({
+      __typename: "CheckRun",
+      name: "coderabbit-fake",
+      status: "COMPLETED",
+      conclusion: "SUCCESS",
+      startedAt: "2026-01-01T00:02:00Z",
+      databaseId: 8,
+      checkSuite: { app: { slug: "github-actions" } },
+    });
+    if (fakeNode === null) throw new Error("expected a rollup check");
+    const reader = fakeReader({
+      fastPath: {
+        kind: "checks",
+        checks: [passingCheck("ci"), fastCoderabbit()],
+      },
+      rollupPages: [{ checks: [fakeNode], endCursor: null }],
+    });
+    const read = await resolveChecks(reader, context);
+    expect(read.checks.map((check) => check.name)).toEqual([
+      "ci",
+      "coderabbit-fake",
+    ]);
+  });
+
+  it("does not borrow slug or description across coderabbit runs with different apps, names, or timestamps", async () => {
+    const fastFake = parseFastCheck({
+      name: "coderabbit-fake",
+      state: "SUCCESS",
+      bucket: "pass",
+      description: "",
+      link: "",
+      workflow: "",
+      startedAt: "2026-01-01T00:00:00Z",
+    });
+    const githubNode = rollupNode({
+      startedAt: "2026-01-01T00:02:00Z",
+      databaseId: 20,
+      title: "github run",
+      checkSuite: { app: { slug: "github-actions" } },
+    });
+    const genuineFakeNode = mapRollupNode({
+      __typename: "CheckRun",
+      name: "coderabbit-fake",
+      status: "COMPLETED",
+      conclusion: "SUCCESS",
+      startedAt: "2026-01-01T00:03:00Z",
+      databaseId: 21,
+      title: "genuine run",
+      checkSuite: { app: { slug: "coderabbitai" } },
+    });
+    if (genuineFakeNode === null) throw new Error("expected a rollup check");
+    const reader = fakeReader({
+      fastPath: {
+        kind: "checks",
+        checks: [fastCoderabbit(), fastFake],
+      },
+      rollupPages: [
+        { checks: [githubNode, genuineFakeNode], endCursor: null },
+      ],
+    });
+    const read = await resolveChecks(reader, context);
+    expect(read.checks).toHaveLength(2);
+    expect(read.checks.find((check) => check.databaseId === 20)).toMatchObject({
+      name: "CodeRabbit",
+      appSlug: "github-actions",
+      provenanceAttempted: true,
+    });
+    expect(
+      read.checks.find((check) => check.databaseId === 20)?.description
+    ).toContain("github run");
+    expect(read.checks.find((check) => check.databaseId === 21)).toMatchObject({
+      name: "coderabbit-fake",
+      appSlug: "coderabbitai",
+      provenanceAttempted: true,
+    });
+    expect(
+      read.checks.find((check) => check.databaseId === 21)?.description
+    ).toContain("genuine run");
+  });
+
+  it("does not borrow across runs sharing a timestamp", async () => {
+    const shared = "2026-01-01T00:00:00Z";
+    const fakeNode = mapRollupNode({
+      __typename: "CheckRun",
+      name: "coderabbit-fake",
+      status: "COMPLETED",
+      conclusion: "SUCCESS",
+      startedAt: shared,
+      databaseId: 31,
+      title: "fake shared",
+      checkSuite: { app: { slug: "github-actions" } },
+    });
+    if (fakeNode === null) throw new Error("expected a rollup check");
+    const reader = fakeReader({
+      fastPath: {
+        kind: "checks",
+        checks: [passingCheck("ci"), fastCoderabbit()],
+      },
+      rollupPages: [
+        {
+          checks: [
+            fakeNode,
+            rollupNode({
+              startedAt: shared,
+              databaseId: 30,
+              title: "exact shared",
+              checkSuite: { app: { slug: "coderabbitai" } },
+            }),
+          ],
+          endCursor: null,
+        },
+      ],
+    });
+    const read = await resolveChecks(reader, context);
+    expect(read.checks.find((check) => check.databaseId === 30)).toMatchObject({
+      name: "CodeRabbit",
+      appSlug: "coderabbitai",
+    });
+    expect(
+      read.checks.find((check) => check.databaseId === 30)?.description
+    ).toContain("exact shared");
+    expect(read.checks.find((check) => check.databaseId === 31)).toMatchObject({
+      name: "coderabbit-fake",
+      appSlug: "github-actions",
+    });
+    expect(
+      read.checks.find((check) => check.databaseId === 31)?.description
+    ).toContain("fake shared");
+  });
+
+  it("marks provenanceAttempted on fast coderabbit checks when the rollup fails", async () => {
+    const base = fakeReader({
+      fastPath: {
+        kind: "checks",
+        checks: [passingCheck("ci"), fastCoderabbit()],
+      },
+    });
+    const reader = {
+      ...base,
+      async checkRollupPage() {
+        throw new Error("graphql unavailable");
+      },
+    };
+    const read = await resolveChecks(reader, context);
+    expect(
+      read.checks.find((check) => check.name === "CodeRabbit")
+    ).toMatchObject({ provenanceAttempted: true });
+    expect(
+      read.checks.find((check) => check.name === "ci")?.provenanceAttempted
+    ).toBeUndefined();
+  });
+
+  it("marks provenanceAttempted on fast coderabbit checks when the rollup is empty", async () => {
+    const reader = fakeReader({
+      fastPath: {
+        kind: "checks",
+        checks: [passingCheck("ci"), fastCoderabbit()],
+      },
+      rollupPages: [{ checks: [], endCursor: null }],
+    });
+    const read = await resolveChecks(reader, context);
+    expect(
+      read.checks.find((check) => check.name === "CodeRabbit")
+    ).toMatchObject({ provenanceAttempted: true });
+  });
+
+  it("does not mark provenanceAttempted when no augmentation is attempted", async () => {
+    const reader = fakeReader({
+      fastPath: { kind: "checks", checks: [passingCheck("fast")] },
+    });
+    const read = await resolveChecks(reader, context);
+    expect(reader.calls).toEqual(["checksFastPath"]);
+    expect(read.checks[0].provenanceAttempted).toBeUndefined();
+  });
+
+  it("marks provenanceAttempted on coderabbit-identity checks from the GraphQL fallback", async () => {
+    const reader = fakeReader({
+      fastPath: { kind: "unusable", exitCode: 8, stderr: "" },
+      rollupPages: [
+        {
+          checks: [
+            rollupNode({
+              checkSuite: { app: { slug: "coderabbitai" } },
+            }),
+            passingCheck("ci"),
+          ],
+          endCursor: null,
+        },
+      ],
+    });
+    const read = await resolveChecks(reader, context);
+    expect(read.source).toBe("graphql-rollup");
+    expect(
+      read.checks.find((check) => check.name === "CodeRabbit")
+    ).toMatchObject({ provenanceAttempted: true });
+    expect(
+      read.checks.find((check) => check.name === "ci")?.provenanceAttempted
+    ).toBeUndefined();
   });
 
   it("requests only schema-real fields in the rollup query", () => {

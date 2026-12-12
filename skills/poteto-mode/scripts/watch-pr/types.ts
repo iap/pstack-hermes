@@ -78,6 +78,10 @@ interface CheckDetails {
   readonly appSlug?: string;
   readonly startedAt?: string;
   readonly databaseId?: number;
+  // True when coderabbit provenance augmentation was attempted for this
+  // check (GraphQL rollup success or failure). Absent on the CLI-only
+  // back-compat path, where absence of appSlug alone proves nothing.
+  readonly provenanceAttempted?: boolean;
 }
 export type Check =
   | (CheckDetails & { readonly kind: "passed" })

@@ -292,6 +292,7 @@ function pendingOrGate(
     readonly appSlug?: string;
     readonly startedAt?: string;
     readonly databaseId?: number;
+    readonly provenanceAttempted?: boolean;
   },
   reportedState: string
 ): T.Check {
@@ -776,57 +777,54 @@ async function fetchRollupChecks(
   } while (after !== null);
   return checks;
 }
-const isCoderabbitNamed = (check: T.Check): boolean =>
-  check.name.toLowerCase().includes("coderabbit");
+// Keep in sync with CODERABBIT_APP_SLUG in policy.ts.
+const CODERABBIT_APP_SLUG = "coderabbitai";
+// CodeRabbit identity: the name claims it, or the app provenance proves
+// it. Mirrors policy.ts so a slug-only identity also triggers (and is
+// replaced by) the authoritative GraphQL runs.
+const isCoderabbitIdentity = (check: T.Check): boolean =>
+  check.name.toLowerCase().includes("coderabbit") ||
+  check.appSlug === CODERABBIT_APP_SLUG;
+// Augmentation was attempted for these checks: provenanceAttempted marks
+// that an absent/wrong appSlug is unverified, not the CLI-only
+// back-compat case where the attempt never happened.
+const markProvenanceAttempted = (check: T.Check): T.Check =>
+  isCoderabbitIdentity(check)
+    ? { ...check, provenanceAttempted: true }
+    : check;
+const markProvenanceAttemptedAll = (
+  checks: readonly T.Check[]
+): readonly T.Check[] => checks.map(markProvenanceAttempted);
 // The fast path (`gh pr checks`) carries no app field and an empty
 // description for CheckRuns, so a CodeRabbit fast-path entry alone can
-// prove neither provenance nor a NOOP summary. When the fast path names
-// a CodeRabbit check, borrow those fields from the GraphQL rollup entry
-// for the same run (matched by startedAt when both stamps are present,
-// else by name, else by coderabbit order). A failed or empty rollup
-// leaves the fast-path entries untouched (back-compat, appSlug absent).
+// prove neither provenance nor a NOOP summary. When a GraphQL rollup
+// read succeeds (non-empty), its coderabbit-identity runs are
+// authoritative: fast coderabbit-identity entries are dropped and the
+// GraphQL runs are inserted as mapped (including GraphQL-only reruns
+// the fast path never listed), while non-coderabbit fast entries are
+// kept. No join is performed, so slug/description can never be borrowed
+// across runs or products. A failed or empty rollup is the fallback:
+// fast entries are kept, marked provenanceAttempted (see resolveChecks
+// for the failure path).
 function augmentCoderabbitChecks(
   fast: T.NonEmpty<T.Check>,
   rollup: readonly T.Check[]
 ): T.NonEmpty<T.Check> {
-  const pool = rollup.filter(isCoderabbitNamed);
-  if (pool.length === 0) return fast;
-  const used = new Set<number>();
-  const take = (predicate: (check: T.Check) => boolean): T.Check | null => {
-    const index = pool.findIndex(
-      (check, i) => !used.has(i) && predicate(check)
-    );
-    if (index === -1) return null;
-    used.add(index);
-    return pool[index] ?? null;
-  };
-  const augmented = fast.map((check) => {
-    if (!isCoderabbitNamed(check)) return check;
-    const match =
-      (check.startedAt === undefined
-        ? null
-        : take((candidate) => candidate.startedAt === check.startedAt)) ??
-      take(
-        (candidate) =>
-          candidate.name.toLowerCase() === check.name.toLowerCase()
-      ) ??
-      take(() => true);
-    if (match === null) return check;
-    return {
-      ...check,
-      ...(match.description !== ""
-        ? { description: match.description }
-        : {}),
-      ...(match.appSlug === undefined ? {} : { appSlug: match.appSlug }),
-      ...(match.startedAt === undefined
-        ? {}
-        : { startedAt: match.startedAt }),
-      ...(match.databaseId === undefined
-        ? {}
-        : { databaseId: match.databaseId }),
-    };
-  });
-  return nonEmpty(augmented) ?? fast;
+  if (rollup.length === 0)
+    return nonEmpty(markProvenanceAttemptedAll(fast)) ?? fast;
+  const graphqlCoderabbit = rollup
+    .filter(isCoderabbitIdentity)
+    .map(markProvenanceAttempted);
+  const keptFast = fast.filter((check) => !isCoderabbitIdentity(check));
+  const merged = nonEmpty([...keptFast, ...graphqlCoderabbit]);
+  if (merged !== null) return merged;
+  // Rollup succeeded but neither side contributed a kept check (fast had
+  // only coderabbit entries and GraphQL has none): the authoritative
+  // rollup evidence itself is the NonEmpty result.
+  return (
+    nonEmpty(markProvenanceAttemptedAll(rollup)) ??
+    (nonEmpty(markProvenanceAttemptedAll(fast)) ?? fast)
+  );
 }
 export async function resolveChecks(
   reader: T.GitHubReader,
@@ -835,7 +833,7 @@ export async function resolveChecks(
   const fast = await reader.checksFastPath(context);
   const direct = fast.kind === "checks" ? nonEmpty(fast.checks) : null;
   if (direct !== null) {
-    if (!direct.some(isCoderabbitNamed))
+    if (!direct.some(isCoderabbitIdentity))
       return { source: "gh-pr-checks", checks: direct };
     try {
       const rollup = await fetchRollupChecks(reader, context);
@@ -843,12 +841,21 @@ export async function resolveChecks(
         source: "gh-pr-checks",
         checks: augmentCoderabbitChecks(direct, rollup),
       };
-    } catch {
-      return { source: "gh-pr-checks", checks: direct };
+    } catch (error) {
+      const detail =
+        error instanceof Error ? error.message : String(error);
+      console.error(
+        `watch-pr: coderabbit provenance rollup failed: ${firstLine(detail)}`
+      );
+      return {
+        source: "gh-pr-checks",
+        checks:
+          nonEmpty(markProvenanceAttemptedAll(direct)) ?? direct,
+      };
     }
   }
   const checks = await fetchRollupChecks(reader, context);
-  const fallback = nonEmpty(checks);
+  const fallback = nonEmpty(markProvenanceAttemptedAll(checks));
   if (fallback !== null) return { source: "graphql-rollup", checks: fallback };
   const suffix =
     fast.kind === "unusable"

@@ -80,9 +80,34 @@ const isCoderabbitForgery = (check: T.Check): boolean =>
   isCoderabbitIdentity(check) &&
   check.appSlug !== undefined &&
   check.appSlug !== CODERABBIT_APP_SLUG;
+// App bucket for identity grouping: verified coderabbitai, a forgery's
+// present-but-wrong slug, or no slug at all.
+type CoderabbitAppBucket = "verified" | "present-other" | "absent";
+const coderabbitAppBucket = (check: T.Check): CoderabbitAppBucket =>
+  check.appSlug === CODERABBIT_APP_SLUG
+    ? "verified"
+    : check.appSlug === undefined
+      ? "absent"
+      : "present-other";
+// Augmentation was attempted (GraphQL success or failure) yet provenance
+// is not coderabbitai - rollup-failure CLI results, unmatched GraphQL
+// nodes, and app-less legacy StatusContexts are all unverified here.
+// Without the attempt (CLI-only), an absent slug keeps back-compat.
+const isUnverifiedCoderabbit = (check: T.Check): boolean =>
+  isCoderabbitIdentity(check) &&
+  check.provenanceAttempted === true &&
+  check.appSlug !== CODERABBIT_APP_SLUG;
+// The optional exemption clears only the exact-name identity, and only
+// when verified (coderabbitai) or absent-provenance CLI-only (never
+// attempted). Lookalikes, forgeries, and unverified attempts never clear.
+const canExemptCoderabbit = (check: T.Check): boolean =>
+  isExactCoderabbit(check) &&
+  (check.appSlug === CODERABBIT_APP_SLUG ||
+    (check.appSlug === undefined && check.provenanceAttempted !== true));
 // The kind a CodeRabbit check counts as in skippedReviewBot: a forged
-// CodeRabbit pass and a NOOP CodeRabbit pass count as skipped, not
-// passed. Pending/failed/skipped runs keep their own kind - a forged
+// or unverified (attempted, not coderabbitai) CodeRabbit pass and a
+// NOOP CodeRabbit pass count as skipped, not passed.
+// Pending/failed/skipped runs keep their own kind - a forged
 // pending run is unfinished (the watcher waits on pending CI), not a
 // conclusive skip. Other bots never go through here.
 const effectiveCoderabbitKind = (check: T.Check): T.Check["kind"] => {
@@ -90,6 +115,7 @@ const effectiveCoderabbitKind = (check: T.Check): T.Check["kind"] => {
     check.kind === "passed" || check.reportedState === "SUCCESS";
   if (!passedLike) return check.kind;
   if (isCoderabbitForgery(check)) return "skipped";
+  if (isUnverifiedCoderabbit(check)) return "skipped";
   if (
     isCoderabbitIdentity(check) &&
     CODERABBIT_NOOP_RE.test(check.description ?? "")
@@ -97,20 +123,35 @@ const effectiveCoderabbitKind = (check: T.Check): T.Check["kind"] => {
     return "skipped";
   return "passed";
 };
-const CODERABBIT_GROUP = "\u0000coderabbit";
-const latestByStartedAt = (
+const CODERABBIT_GROUP_PREFIX = "\u0000coderabbit:";
+// Latest-run ordering: databaseId (creation order) when both runs have
+// it, else startedAt, else array order. An unstarted queued rerun (no
+// startedAt, high databaseId) therefore outranks an older timestamped
+// run, and equal timestamps are decided by databaseId, not position.
+const latestCheck = (
   group: readonly T.Check[]
 ): { readonly check: T.Check; readonly index: number } | null => {
   let latest: { readonly check: T.Check; readonly index: number } | null =
     null;
   group.forEach((check, index) => {
-    if (
-      latest === null ||
-      (check.startedAt ?? "") > (latest.check.startedAt ?? "") ||
-      ((check.startedAt ?? "") === (latest.check.startedAt ?? "") &&
-        index > latest.index)
-    )
+    if (latest === null) {
       latest = { check, index };
+      return;
+    }
+    const current = latest.check;
+    let candidateLater: boolean;
+    if (
+      check.databaseId !== undefined &&
+      current.databaseId !== undefined &&
+      check.databaseId !== current.databaseId
+    ) {
+      candidateLater = check.databaseId > current.databaseId;
+    } else if ((check.startedAt ?? "") !== (current.startedAt ?? "")) {
+      candidateLater = (check.startedAt ?? "") > (current.startedAt ?? "");
+    } else {
+      candidateLater = index > latest.index;
+    }
+    if (candidateLater) latest = { check, index };
   });
   return latest;
 };
@@ -121,29 +162,29 @@ const skippedReviewBot = (
   if (row.kind !== "open") return false;
   const groups = new Map<string, T.Check[]>();
   for (const check of row.ci.all) {
-    // CodeRabbit-identity runs share one group regardless of the exact
-    // name casing/spelling; every other check groups by name as before.
-    const key = isCoderabbitIdentity(check) ? CODERABBIT_GROUP : check.name;
+    // Latest-run semantics are per CodeRabbit IDENTITY (normalized name
+    // + app bucket), so a newer pass under a different identity - a
+    // lookalike/pre-merge name, or a forged app bucket - can never mask
+    // the exact identity's latest skipped run. Every other check
+    // groups by name as before.
+    const key = isCoderabbitIdentity(check)
+      ? `${CODERABBIT_GROUP_PREFIX}${check.name.trim().toLowerCase()}|${coderabbitAppBucket(check)}`
+      : check.name;
     groups.set(key, [...(groups.get(key) ?? []), check]);
   }
   return [...groups.entries()].some(([key, group]) => {
-    if (key === CODERABBIT_GROUP) {
-      // Latest-run semantics apply ONLY here: max by (startedAt ?? "",
-      // array index) decides, so a newer skipped supersedes an older
-      // pass, an older skipped never hides a newer pass, and a run
-      // listed out of order cannot win on position alone.
-      const latest = latestByStartedAt(group)?.check;
+    if (key.startsWith(CODERABBIT_GROUP_PREFIX)) {
+      // Latest per identity decides for this group only: a newer
+      // skipped supersedes an older pass within the same identity, an
+      // older skipped never hides a newer pass, and a run listed out
+      // of order cannot win on position alone (see latestCheck).
+      const latest = latestCheck(group)?.check;
       if (latest === undefined) return false;
       if (effectiveCoderabbitKind(latest) !== "skipped") return false;
-      // Exact-name, provenance-ok exemption only: a lookalike check
-      // merely containing "coderabbit" in its name, or a forgery from
-      // another app, must not clear the watcher.
-      if (
-        coderabbitOptional &&
-        isExactCoderabbit(latest) &&
-        !isCoderabbitForgery(latest)
-      )
-        return false;
+      // Optional clears ONLY this exact-name identity when verified or
+      // CLI-only (see canExemptCoderabbit); other identities in the
+      // same snapshot are still evaluated separately by .some below.
+      if (coderabbitOptional && canExemptCoderabbit(latest)) return false;
       return true;
     }
     // Other review bots keep the previous any-pass/any-pending logic
