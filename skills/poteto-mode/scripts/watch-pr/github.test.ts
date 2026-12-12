@@ -266,7 +266,7 @@ describe("fast-path CodeRabbit augmentation from the GraphQL rollup", () => {
     ).toBeUndefined();
   });
 
-  it("drops unmatched fast coderabbit checks when the rollup succeeds", async () => {
+  it("keeps unmatched fast coderabbit checks as unverified when the rollup succeeds", async () => {
     const fakeNode = mapRollupNode({
       __typename: "CheckRun",
       name: "coderabbit-fake",
@@ -285,10 +285,15 @@ describe("fast-path CodeRabbit augmentation from the GraphQL rollup", () => {
       rollupPages: [{ checks: [fakeNode], endCursor: null }],
     });
     const read = await resolveChecks(reader, context);
+    // The fast exact-name pass has no GraphQL counterpart: kept, but marked
+    // provenance-attempted (unverified -> skipped in policy), never dropped.
     expect(read.checks.map((check) => check.name)).toEqual([
       "ci",
+      "CodeRabbit",
       "coderabbit-fake",
     ]);
+    const kept = read.checks.find((c) => c.name === "CodeRabbit");
+    expect(kept?.provenanceAttempted).toBe(true);
   });
 
   it("does not borrow slug or description across coderabbit runs with different apps, names, or timestamps", async () => {

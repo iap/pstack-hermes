@@ -815,8 +815,29 @@ function augmentCoderabbitChecks(
   const graphqlCoderabbit = rollup
     .filter(isCoderabbitIdentity)
     .map(markProvenanceAttempted);
-  const keptFast = fast.filter((check) => !isCoderabbitIdentity(check));
-  const merged = nonEmpty([...keptFast, ...graphqlCoderabbit]);
+  // Fast coderabbit entries with a UNIQUE same-name GraphQL counterpart
+  // are replaced by it wholesale (conclusion+slug+text all from GraphQL —
+  // no cross-run borrowing). Ambiguous or unmatched fast entries are KEPT
+  // and marked provenance-attempted (unverified -> skipped), never
+  // silently dropped: a skip the CLI saw but the rollup missed must still
+  // block, fail-safe.
+  const norm = (n: string) => n.trim().toLowerCase();
+  const keptFast = fast.filter((check) => {
+    if (!isCoderabbitIdentity(check)) return true;
+    const sameNameFast = fast.filter(
+      (c) => norm(c.name) === norm(check.name)
+    ).length;
+    const candidates = graphqlCoderabbit.filter(
+      (g) => norm(g.name) === norm(check.name)
+    );
+    return !(sameNameFast === 1 && candidates.length === 1);
+  });
+  const merged = nonEmpty([
+    ...keptFast.map((check) =>
+      isCoderabbitIdentity(check) ? markProvenanceAttempted(check) : check
+    ),
+    ...graphqlCoderabbit,
+  ]);
   if (merged !== null) return merged;
   // Rollup succeeded but neither side contributed a kept check (fast had
   // only coderabbit entries and GraphQL has none): the authoritative
