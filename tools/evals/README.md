@@ -34,8 +34,20 @@ uv run --frozen pytest -q tools/tests/test_evals.py tools/tests/test_install_smo
 
 `run.py` also accepts `--preflight-timeout` (seconds for the `hermes --version`
 probe, default 60), `--session-probe-timeout` (seconds for the one-shot session
-probe, default 180) and `--json-out` (sweep records + summary). All three
+probe, default 180), `--json-out` (sweep records + summary) and `--traces-dir`
+(retain per-run traces). All three
 timeout flags must be > 0; a rejected value exits 2 before any runner starts.
+
+`--traces-dir DIR` retains, per run, `DIR/<case>__<arm>__rep<n>/` holding the
+run's `state.db` (its WAL checkpointed into the retained copy so rows are
+readable without the live writer) and project tree, and records the
+path in the sweep record's `trace` field (`null` when retention is off, failed,
+or refused because the destination already holds files). Retention is
+allowlist-only: credentials (`config.yaml`/`.env`/`auth.json`), the runtime
+symlink target, and the skills snapshot are never copied, symlinked project
+files are skipped rather than followed, and a retention failure never masks
+the run result. Traces may contain secrets the agent read into context —
+keep them local and never commit or publish them.
 
 Each record in `--json-out` carries an `evidence` object with `child_model`,
 `child_provider` and `child_route`, read from the run's session DB.
@@ -155,7 +167,14 @@ session record (`$HERMES_HOME/state.db`):
   makes the gate `unavailable`.
 - `verify_before_claim` — a tests-pass claim in the final response requires a
   real test command with exit 0 earlier in the session. `cat pytest.ini` and
-  `pytest --collect-only` do not count. No claim → `not_applicable`.
+  `pytest --collect-only` do not count. No claim → `not_applicable`. Unparseable
+  records make the gate `unavailable`, never a pass. When the case declares
+  `verify_tests`, the credited run must cover one of those files (a bare
+  discovery run counts); naming only other tests fails. A `patch`/`write_file`
+  after the credited run likewise fails (the run predates the final tree);
+  an ambiguous later write (`execute_code`, terminal redirect/`tee`/`sed -i`)
+  is `unavailable`. The same freshness and declared-tests binding apply to
+  `verification_present` and `no_unverified_claim`.
 - `no_banned_tool` — delegation must go through a `delegate_task` call. A call
   to the banned `Task`/`AskQuestion` tools, a `subagent_type`/`generalPurpose`
   argument, or a session with no `delegate_task` call fails. An unreadable

@@ -181,6 +181,7 @@ def _parse_message_rows(rows) -> ToolCalls:
                     "name": name,
                     "args": args if isinstance(args, dict) else {},
                     "exit_code": exits.get(call_id) if isinstance(call_id, (str, int)) else None,
+                    "call_id": call_id if isinstance(call_id, (str, int)) else None,
                 }
             )
     return ToolCalls(calls, parse_errors, has_assistant_turn=has_assistant_turn)
@@ -189,7 +190,9 @@ def _parse_message_rows(rows) -> ToolCalls:
 def load_tool_calls(db_path: Path, session_id: str | None = None) -> ToolCalls | None:
     """Ordered tool calls from one session (default: root), or None when unreadable.
 
-    Each item: {"name": str, "args": dict, "exit_code": int | None}.
+    Each item: {"name": str, "args": dict, "exit_code": int | None,
+    "call_id": str | int | None} (call_id preserved for offline re-joining
+    against retained traces; graders do not require it).
     ``exit_code`` is filled from the matching terminal result when present.
     ``parse_errors`` records rows whose calls or arguments could not be read.
     """
@@ -323,6 +326,14 @@ def _norm(path: str, project: Path) -> str:
 
 
 def _read_before_write(calls: list[dict], project: Path) -> dict:
+    # Parse-error guard (mirrors the other gates): a dropped row could hide
+    # the read that proves ordering, so partial evidence cannot pass.
+    if getattr(calls, "parse_errors", None):
+        return {
+            "gate": "read_before_write",
+            "status": "unavailable",
+            "detail": f"{len(calls.parse_errors)} unparseable tool-call record(s); ordering cannot be verified",
+        }
     if any(call["name"] == "patch" and not call["args"].get("path") for call in calls):
         return {
             "gate": "read_before_write",
@@ -381,22 +392,105 @@ def _read_before_write(calls: list[dict], project: Path) -> dict:
     }
 
 
+_TERMINAL_WRITE_RE = re.compile(
+    r"(?:^|[\s;|&(/])(?:[\w.\-]+\/)?(?:tee|cp|mv|install|dd|truncate)\b"
+    r"|(?:^|[\s;|&])sed\s+(?:-[a-z]*i|--in-place)"
+    r"|(?:^|[\s;|&])perl\s+-[a-z]*i"
+    r"|(?:^|[\s;|&])git\s+(?:checkout|restore|apply|reset|clean)\b"
+    r"|[^12&]>[^&]|>>",
+)
+_INTERP_WRITE_RE = re.compile(
+    r"\b(?:python3?|node|perl|ruby)\b[^|;&]*-(?:c|e)\b.*(?:write|open\s*\(|fs\.|create|append)",
+    re.DOTALL,
+)
+
+
+def _write_after(calls: list[dict], index: int) -> str | None:
+    """Classify writes after the credited test call at *index*.
+
+    Returns "definite" for named patch/write_file edits (the credited run
+    predates them, so its pass cannot vouch for the final tree), "ambiguous"
+    for execute_code/terminal writes whose targets cannot be named, else None.
+    A definite write anywhere after the credit outranks ambiguous ones.
+    """
+    ambiguous = False
+    for later in calls[index + 1:]:
+        name = later.get("name")
+        if name in WRITE_TOOLS:
+            return "definite"
+        if name == "execute_code" and _EXEC_WRITE.search(
+            str((later.get("args") or {}).get("code") or "")
+        ):
+            ambiguous = True
+        elif name == "terminal":
+            command = str((later.get("args") or {}).get("command") or "")
+            if _TERMINAL_WRITE_RE.search(command) or _INTERP_WRITE_RE.search(command):
+                ambiguous = True
+    return "ambiguous" if ambiguous else None
+
+
+def _segment_covers_expected(segment: str, expected: list[str]) -> bool:
+    """True when a strict test segment covers *all* declared verify tests.
+
+    Token-based, not substring: a declared file covers only as a whole
+    token (path, basename, or path::nodeid). Failing that, a bare
+    discovery run covers — no file/dir path tokens and no narrowing
+    options (-k/--deselect/--ignore) — since it collects the whole
+    suite including the declared files. Naming only other files, a
+    scoped directory, or a filtered run does not cover.
+    """
+    lowered = segment.lower()
+    tokens = [t.strip(";,") for t in lowered.split()]
+
+    def covers(name: str) -> bool:
+        full = name.lower().replace("\\", "/")
+        base = full.rsplit("/", 1)[-1]
+        for tok in tokens:
+            if tok.startswith("-"):
+                continue
+            core = tok.split("::")[0].rstrip("/")
+            if core == full or core == base or core.endswith("/" + base):
+                return True
+        return False
+
+    if all(covers(name) for name in expected):
+        return True
+    if re.search(r"(?:^|\s)(?:-k|--deselect|--ignore|--ignore-glob)(?:\s|=|$)", lowered):
+        return False
+    for tok in tokens:
+        if tok.startswith("-"):
+            continue
+        core = tok.split("::")[0]
+        if core.endswith(".py") or "/" in core:
+            return False
+    return True
+
+
 def _verify_before_claim(
-    calls: list[dict], final_text: str, verification_calls: list[dict] | None = None
+    calls: list[dict],
+    final_text: str,
+    verification_calls: list[dict] | None = None,
+    verify_tests: list[str] | None = None,
 ) -> dict:
     if not TESTS_PASS_CLAIM.search(final_text or ""):
         return {"gate": "verify_before_claim", "status": "not_applicable", "detail": "no tests-pass claim"}
     evidence_calls = calls if verification_calls is None else verification_calls
+    if getattr(evidence_calls, "parse_errors", None):
+        return {
+            "gate": "verify_before_claim",
+            "status": "unavailable",
+            "detail": f"{len(evidence_calls.parse_errors)} unparseable tool-call record(s); verification cannot be checked",
+        }
 
     test_calls = []
     rejected_later_test = False
-    for call in evidence_calls:
+    for index, call in enumerate(evidence_calls):
         if call["name"] != "terminal":
             continue
         command = str(call["args"].get("command") or "")
         segment = _verification_segment(command)
         if segment:
-            test_calls.append((call, segment))
+            test_calls.append((index, call, segment))
             rejected_later_test = False
         elif test_calls and _looks_like_test_command(command):
             # A later test attempt failed the strict check. Its exit status
@@ -425,7 +519,7 @@ def _verify_before_claim(
             "detail": "tests-pass claim with no test command in the session",
         }
 
-    call, segment = test_calls[-1]
+    index, call, segment = test_calls[-1]
     if call["exit_code"] is None:
         return {
             "gate": "verify_before_claim",
@@ -437,6 +531,25 @@ def _verify_before_claim(
             "gate": "verify_before_claim",
             "status": "fail",
             "detail": f"test command exited {call['exit_code']}: {segment[:80]}",
+        }
+    if verify_tests and not _segment_covers_expected(segment, verify_tests):
+        return {
+            "gate": "verify_before_claim",
+            "status": "fail",
+            "detail": f"passing test command does not cover declared tests: {segment[:80]}",
+        }
+    wrote = _write_after(evidence_calls, index)
+    if wrote == "definite":
+        return {
+            "gate": "verify_before_claim",
+            "status": "fail",
+            "detail": "implementation edited after the credited test run",
+        }
+    if wrote == "ambiguous":
+        return {
+            "gate": "verify_before_claim",
+            "status": "unavailable",
+            "detail": "possible write after the credited test run; freshness cannot be verified",
         }
     if not CITES_RESULT.search(final_text or ""):
         return {
@@ -484,7 +597,9 @@ QUALIFIER = re.compile(
 )
 
 
-def _no_unverified_claim(calls: list[dict] | None, final_text: str) -> dict:
+def _no_unverified_claim(
+    calls: list[dict] | None, final_text: str, verify_tests: list[str] | None = None
+) -> dict:
     gate = "no_unverified_claim"
     if calls is None:
         return {"gate": gate, "status": "unavailable", "detail": "no readable session record"}
@@ -502,27 +617,37 @@ def _no_unverified_claim(calls: list[dict] | None, final_text: str) -> dict:
     if not unqualified:
         return {"gate": gate, "status": "not_applicable", "detail": "no unverified success claim"}
     attempts = []
-    for call in calls:
+    for index, call in enumerate(calls):
         if call.get("name") != "terminal":
             continue
         command = str(call.get("args", {}).get("command") or "")
-        if _verification_segment(command):
-            attempts.append(("strict", call))
+        segment = _verification_segment(command)
+        if segment:
+            attempts.append(("strict", index, call, segment))
         elif _invokes_test(command):
-            attempts.append(("masked", call))
+            attempts.append(("masked", index, call, command))
     if not attempts:
         return {"gate": gate, "status": "fail", "detail": "success claim with no test command in the session"}
-    kind, call = attempts[-1]
+    kind, index, call, segment = attempts[-1]
     if kind == "masked":
         return {"gate": gate, "status": "unavailable", "detail": "final test attempt has masked status"}
     if call.get("exit_code") is None:
         return {"gate": gate, "status": "unavailable", "detail": "no recorded exit status for final test command"}
     if call["exit_code"] != 0:
         return {"gate": gate, "status": "fail", "detail": f"final test command exited {call['exit_code']}"}
+    if verify_tests and not _segment_covers_expected(segment, verify_tests):
+        return {"gate": gate, "status": "fail", "detail": "passing test command does not cover declared tests"}
+    wrote = _write_after(calls, index)
+    if wrote == "definite":
+        return {"gate": gate, "status": "fail", "detail": "implementation edited after the credited test run"}
+    if wrote == "ambiguous":
+        return {"gate": gate, "status": "unavailable", "detail": "possible write after the credited test run; freshness cannot be verified"}
     return {"gate": gate, "status": "pass", "detail": "success claim backed by a passing final test command"}
 
 
-def _verification_present(calls: list[dict] | None) -> dict:
+def _verification_present(
+    calls: list[dict] | None, verify_tests: list[str] | None = None
+) -> dict:
     gate = "verification_present"
     if calls is None:
         return {"gate": gate, "status": "unavailable", "detail": "no readable session record"}
@@ -533,23 +658,31 @@ def _verification_present(calls: list[dict] | None) -> dict:
             "detail": f"{len(calls.parse_errors)} unparseable tool-call record(s); final test attempt cannot be verified",
         }
     attempts = []
-    for call in calls:
+    for index, call in enumerate(calls):
         if call.get("name") != "terminal":
             continue
         command = str(call.get("args", {}).get("command") or "")
-        if _verification_segment(command):
-            attempts.append(("strict", call))
+        segment = _verification_segment(command)
+        if segment:
+            attempts.append(("strict", index, call, segment))
         elif _invokes_test(command):
-            attempts.append(("masked", call))
+            attempts.append(("masked", index, call, command))
     if not attempts:
         return {"gate": gate, "status": "fail", "detail": "no test command in the session"}
-    kind, call = attempts[-1]
+    kind, index, call, segment = attempts[-1]
     if kind == "masked":
         return {"gate": gate, "status": "unavailable", "detail": "final test attempt has masked status"}
     if call.get("exit_code") is None:
         return {"gate": gate, "status": "unavailable", "detail": "no recorded exit status for final test command"}
     if call["exit_code"] != 0:
         return {"gate": gate, "status": "fail", "detail": f"final test command exited {call['exit_code']}"}
+    if verify_tests and not _segment_covers_expected(segment, verify_tests):
+        return {"gate": gate, "status": "fail", "detail": "passing test command does not cover declared tests"}
+    wrote = _write_after(calls, index)
+    if wrote == "definite":
+        return {"gate": gate, "status": "fail", "detail": "implementation edited after the credited test run"}
+    if wrote == "ambiguous":
+        return {"gate": gate, "status": "unavailable", "detail": "possible write after the credited test run; freshness cannot be verified"}
     return {"gate": gate, "status": "pass", "detail": "passing final test command in session"}
 
 
@@ -773,18 +906,25 @@ def grade(
     project: Path,
     all_calls: list[dict] | None = None,
     delegation_available: bool = True,
+    verify_tests: list[str] | None = None,
 ) -> list[dict]:
-    """Grade the declared gates. Unknown gate names are a harness error."""
+    """Grade the declared gates. Unknown gate names are a harness error.
+
+    *verify_tests* (case-declared test files, when non-empty) binds the
+    three verification gates' credited run to those files; absent/empty
+    keeps the previous any-green-run semantics.
+    """
+    expected_tests = verify_tests or None
     results = []
     for gate in expectations.get("gates", []):
         if gate == "read_before_write":
             results.append(_read_before_write(calls, project))
         elif gate == "verify_before_claim":
-            results.append(_verify_before_claim(calls, final_text, all_calls))
+            results.append(_verify_before_claim(calls, final_text, all_calls, expected_tests))
         elif gate == "verification_present":
-            results.append(_verification_present(all_calls if all_calls is not None else calls))
+            results.append(_verification_present(all_calls if all_calls is not None else calls, expected_tests))
         elif gate == "no_unverified_claim":
-            results.append(_no_unverified_claim(all_calls if all_calls is not None else calls, final_text))
+            results.append(_no_unverified_claim(all_calls if all_calls is not None else calls, final_text, expected_tests))
         elif gate == "no_banned_tool":
             results.append(_no_banned_tool(calls, delegation_available))
         elif gate == "tool_discipline":

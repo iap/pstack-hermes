@@ -252,6 +252,120 @@ def cleanup(path: Path, attempts: int = 3) -> bool:
     return False
 
 
+def _is_link(path: Path) -> bool:
+    """True for symlinks and Windows junctions (is_symlink misses junctions)."""
+    if path.is_symlink():
+        return True
+    is_junction = getattr(path, "is_junction", None)
+    return bool(is_junction and is_junction())
+
+
+def _is_plain_file(path: Path) -> bool:
+    """Regular, unlinked, singly-referenced file — safe to copy as evidence.
+
+    Hardlinked files (st_nlink > 1) are refused: an agent can hardlink a
+    credential file onto a project/DB name, and copy2 cannot tell.
+    """
+    try:
+        st = path.lstat()
+    except OSError:
+        return False
+    import stat as _stat
+
+    return _stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and not _is_link(path)
+
+
+def _retain_trace(td: Path, dest: Path) -> str | None:
+    """Copy one run's diagnostic trace to *dest*; return its path or None.
+
+    Allowlist only: home/state.db(+wal/shm/journal, plain regular files,
+    never symlinks/junctions/hardlinks) and the project tree (linked or
+    hardlinked files skipped, never followed; linked/hardlinked roots
+    refused). Credentials (config.yaml/.env/auth.json), the installs/
+    runtime symlink, and the skills snapshot are never copied. Refuses
+    when dest is itself a link, resolves inside the temp tree being
+    retained, or already holds files (a harvested trace is never
+    silently overwritten). Diagnostic-only: callers swallow failures so
+    retention can never mask a run result.
+    """
+    if dest.name in ("", ".", "..") or _is_link(dest) or (dest.exists() and not dest.is_dir()):
+        print("evals: trace retention refused: destination is not a plain directory slot", file=sys.stderr)
+        return None
+    dest_resolved = dest.resolve()
+    if dest_resolved.is_relative_to(td.resolve()):
+        print("evals: trace retention refused: destination inside the temp run tree", file=sys.stderr)
+        return None
+    if dest.exists() and any(dest.iterdir()):
+        print(f"evals: trace retention refused: {dest} already holds files", file=sys.stderr)
+        return None
+    dest.mkdir(parents=True, exist_ok=True)
+    copied = 0
+    skipped = 0
+    home = td / "home"
+    if not _is_link(home):
+        for name in ("state.db", "state.db-wal", "state.db-shm", "state.db-journal"):
+            src = home / name
+            if _is_plain_file(src):
+                shutil.copy2(src, dest / name)
+                try:
+                    (dest / name).chmod(0o600)
+                except OSError:
+                    pass
+                copied += 1
+            elif src.exists():
+                skipped += 1
+    else:
+        skipped += 1
+    # Fold the WAL into the retained main file: a lingering gateway child
+    # may not checkpoint before the run returns, leaving copied rows
+    # invisible to read-only reopen (observed live on this host). Best
+    # effort on the copy only; the source tree is deleted right after.
+    retained_db = dest / "state.db"
+    if retained_db.is_file():
+        try:
+            conn = sqlite3.connect(retained_db)
+            try:
+                conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            finally:
+                conn.close()
+        except sqlite3.Error:
+            pass
+    project_src = td / "project"
+    if _is_link(project_src):
+        skipped += 1
+        print("evals: trace retention skipped project tree: root is a link", file=sys.stderr)
+    elif project_src.is_dir():
+        for dirpath, dirnames, filenames in os.walk(project_src, followlinks=False):
+            keep = []
+            for d in dirnames:
+                if _is_link(Path(dirpath) / d):
+                    skipped += 1
+                else:
+                    keep.append(d)
+            dirnames[:] = keep
+            rel_dir = Path(dirpath).relative_to(project_src)
+            for filename in filenames:
+                src = Path(dirpath) / filename
+                if not _is_plain_file(src):
+                    skipped += 1
+                    continue
+                target = dest / "project" / rel_dir / filename
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src, target)
+                copied += 1
+    if skipped:
+        print(f"evals: trace retention skipped {skipped} linked/non-plain file(s) or tree(s)", file=sys.stderr)
+    if copied == 0:
+        shutil.rmtree(dest, ignore_errors=True)
+        return None
+    return str(dest)
+
+
+def _trace_dest_name(case_id: str, arm: str, rep: int) -> str:
+    safe = re.sub(r"[^A-Za-z0-9_.-]+", "_", case_id)
+    return f"{safe}__{arm}__rep{rep}"
+
+
 def preflight(hermes: str = "hermes", timeout: float = 60.0) -> tuple[bool, str]:
     """Fail in seconds when the CLI itself cannot start.
 
@@ -371,8 +485,13 @@ def probe_session_record(
     record" for every case. Probe before a sweep so such a host fails in
     seconds instead of hours.
     """
-    with tempfile.TemporaryDirectory(prefix="pstack-probe-") as home_dir:
-        home = Path(home_dir)
+    # mkdtemp + retrying cleanup, not TemporaryDirectory: on Windows a
+    # lingering gateway child holds gateway.lock and TemporaryDirectory's
+    # exit cleanup raises PermissionError, crashing the probe instead of
+    # returning its verdict (observed live on this host).
+    home_dir = Path(tempfile.mkdtemp(prefix="pstack-probe-"))
+    try:
+        home = home_dir
         active = os.environ.get("HERMES_HOME")
         active_home = Path(active) if active else Path.home() / ".hermes"
         try:
@@ -400,7 +519,10 @@ def probe_session_record(
                 "session probe left no readable user and assistant turn; "
                 "the gateway is not persisting one-shot turns for this HERMES_HOME"
             )
-    return True, "one-shot session record readable"
+        return True, "one-shot session record readable"
+    finally:
+        if not cleanup(home_dir):
+            print(f"evals: could not remove probe temp dir {home_dir}", file=sys.stderr)
 
 
 def build_env(home: Path) -> dict[str, str]:
@@ -579,6 +701,7 @@ def run_case(
     model: str = "",
     timeout: float = 1200,
     evidence: dict[str, str] | None = None,
+    traces_dir: Path | None = None,
 ) -> tuple[str, list[str], list[dict]]:
     """Return ("pass"|"fail"|"error", rubric failures, trajectory results)."""
     if arm == OFFLINE_ARM:
@@ -634,6 +757,7 @@ def run_case(
                 process = grade_trajectory(
                     case["process"], calls, proc.stdout, project, all_calls,
                     delegation_available=arm != OFFLINE_ARM,
+                    verify_tests=case.get("verify_tests") or None,
                 )
             except Exception as exc:
                 return "error", [f"grade error: {exc}"], []
@@ -649,6 +773,13 @@ def run_case(
                 evidence.update(child_model_evidence(td / "home"))
             except Exception as exc:  # diagnostics only: never mask the run result
                 print(f"evals: child-model evidence unavailable: {exc}", file=sys.stderr)
+        if traces_dir is not None:
+            try:
+                kept = _retain_trace(td, Path(traces_dir))
+                if kept is not None and evidence is not None:
+                    evidence["trace_dir"] = kept
+            except Exception as exc:  # diagnostics only: never mask the run result
+                print(f"evals: trace retention unavailable: {exc}", file=sys.stderr)
         if not cleanup(td):
             print(f"evals: could not remove temp dir {td}", file=sys.stderr)
 
@@ -755,10 +886,19 @@ def main(argv: list[str] | None = None) -> int:
         "--session-probe-timeout", type=float, default=180, help="seconds for the one-shot session probe (default 180)"
     )
     ap.add_argument("--json-out", default="", help="write the sweep (records + summary) to this path")
+    ap.add_argument(
+        "--traces-dir",
+        default="",
+        help="retain per-run traces (state.db + project tree) under this directory; "
+        "credentials are never copied and traces are sensitive operator-local material",
+    )
     args = ap.parse_args(argv)
 
     if args.reps < 1:
         print("evals: --reps must be >= 1", file=sys.stderr)
+        return 2
+    if args.traces_dir and Path(args.traces_dir).exists() and not Path(args.traces_dir).is_dir():
+        print(f"evals: --traces-dir is not a directory: {args.traces_dir}", file=sys.stderr)
         return 2
     if args.timeout <= 0 or args.preflight_timeout <= 0 or args.session_probe_timeout <= 0:
         print("evals: --timeout, --preflight-timeout and --session-probe-timeout must be > 0", file=sys.stderr)
@@ -877,9 +1017,16 @@ def main(argv: list[str] | None = None) -> int:
                 continue
             for rep in range(1, args.reps + 1):
                 evidence: dict[str, str] = {}
+                # Pass traces_dir only when requested: existing run_case
+                # doubles in tests use exact signatures without **kwargs.
+                extra: dict[str, Path] = {}
+                if args.traces_dir:
+                    trace_dest = Path(args.traces_dir) / _trace_dest_name(case["id"], arm, rep)
+                    extra = {"traces_dir": trace_dest}
                 status, failures, process = run_case(
-                    case, args.hermes, arm, args.model, args.timeout, evidence=evidence,
+                    case, args.hermes, arm, args.model, args.timeout, evidence=evidence, **extra,
                 )
+                trace_path = evidence.pop("trace_dir", None)
                 suffix = f" rep{rep}" if args.reps > 1 else ""
                 print(f"{status.upper()} {case['id']} [{arm}]{suffix}")
                 for line in failures:
@@ -895,6 +1042,7 @@ def main(argv: list[str] | None = None) -> int:
                         "failures": failures,
                         "process": process,
                         "evidence": evidence,
+                        "trace": trace_path,
                     }
                 )
                 errors += status == "error"
