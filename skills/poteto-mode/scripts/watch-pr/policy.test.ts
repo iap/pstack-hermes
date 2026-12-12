@@ -766,7 +766,7 @@ describe("CodeRabbit cross-identity, provenanceAttempted, and databaseId orderin
     );
   });
 
-  it("does not clear an exact-name pass when provenance was attempted and unverified", async () => {
+  it("propagates a rollup outage as a retryable query error, not a terminal skipped gate", async () => {
     const base = fakeReader({
       fastPath: {
         kind: "checks",
@@ -782,14 +782,20 @@ describe("CodeRabbit cross-identity, provenanceAttempted, and databaseId orderin
         throw new Error("graphql unavailable");
       },
     };
-    const snapshot = await readSnapshot({
-      reader,
-      context: context(17),
-      pendingHistory: "include",
-      allowDraft: false,
-    });
-    expect(classifyPr(snapshot)).toMatchObject(skippedBlocker);
-    expect(classifyPr(snapshot, false, true)).toMatchObject(skippedBlocker);
+    let caught: unknown;
+    try {
+      await readSnapshot({
+        reader,
+        context: context(17),
+        pendingHistory: "include",
+        allowDraft: false,
+      });
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(WatcherQueryError);
+    if (!(caught instanceof WatcherQueryError)) throw caught;
+    expect(caught.failure.retryable).toBe(true);
   });
 
   it("treats provenanceAttempted app-less checks as unverified but keeps CLI-only behaviour", () => {

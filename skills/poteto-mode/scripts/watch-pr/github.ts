@@ -11,8 +11,15 @@ export const PR_COMMIT_STATUS_QUERY =
 // invented field would fail the whole rollup query, so the fragments below
 // use only fields the schema actually exposes. The parser additionally
 // accepts the synthetic output{} / startedAt shapes defensively.
+// Mixed-commit pinning is not plumbed: this query selects no commit oid
+// (the CheckRun/StatusContext context nodes carry none), RollupPage has
+// no oid field, and each page re-resolves commits(last: 1) - so a push
+// between the fast-path read and a later rollup page cannot be detected
+// here (Commit.oid itself is real, see PR_COMMIT_STATUS_QUERY). Pinning
+// would require selecting it on the parent commit, carrying it on
+// RollupPage, and comparing it against an expected headRefOid.
 export const PR_CHECK_ROLLUP_QUERY =
-  "\nquery PrCheckRollup($owner: String!, $repo: String!, $pr: Int!, $after: String) {\n  repository(owner: $owner, name: $repo) {\n    pullRequest(number: $pr) {\n      commits(last: 1) {\n        nodes {\n          commit {\n            statusCheckRollup {\n              contexts(first: 100, after: $after) {\n                pageInfo {\n                  hasNextPage\n                  endCursor\n                }\n                nodes {\n                  __typename\n                  ... on CheckRun {\n                    name\n                    status\n                    conclusion\n                    detailsUrl\n                    startedAt\n                    databaseId\n                    title\n                    summary\n                    checkSuite { app { slug } }\n                  }\n                  ... on StatusContext {\n                    context\n                    state\n                    targetUrl\n                    description\n                    createdAt\n                  }\n                }\n              }\n            }\n          }\n        }\n      }\n    }\n  }\n}\n";
+  "\nquery PrCheckRollup($owner: String!, $repo: String!, $pr: Int!, $after: String) {\n  repository(owner: $owner, name: $repo) {\n    pullRequest(number: $pr) {\n      commits(last: 1) {\n        nodes {\n          commit {\n            oid\n            statusCheckRollup {\n              contexts(first: 100, after: $after) {\n                pageInfo {\n                  hasNextPage\n                  endCursor\n                }\n                nodes {\n                  __typename\n                  ... on CheckRun {\n                    name\n                    status\n                    conclusion\n                    detailsUrl\n                    startedAt\n                    databaseId\n                    title\n                    summary\n                    checkSuite { app { slug } }\n                  }\n                  ... on StatusContext {\n                    context\n                    state\n                    targetUrl\n                    description\n                    createdAt\n                  }\n                }\n              }\n            }\n          }\n        }\n      }\n    }\n  }\n}\n";
 
 interface CommandResult {
   readonly code: number;
@@ -660,13 +667,15 @@ export class GhGitHubReader implements T.GitHubReader {
       at(value, ["data", "repository", "pullRequest", "commits", "nodes"]),
       "commits.nodes"
     );
-    if (commits.length === 0) return { checks: [], endCursor: null };
+    if (commits.length === 0) return { checks: [], endCursor: null, headOid: null };
     const commit = record(
       at(commits[commits.length - 1], ["commit"]),
       "commit"
     );
+    const headOid =
+      typeof commit.oid === "string" && commit.oid !== "" ? commit.oid : null;
     if (commit.statusCheckRollup === null)
-      return { checks: [], endCursor: null };
+      return { checks: [], endCursor: null, headOid };
     const contexts = record(
       at(commit, ["statusCheckRollup", "contexts"]),
       "contexts"
@@ -674,7 +683,11 @@ export class GhGitHubReader implements T.GitHubReader {
     const checks = list(contexts.nodes, "contexts.nodes")
       .map(mapRollupNode)
       .filter((check): check is T.Check => check !== null);
-    return { checks, endCursor: pageCursor(contexts.pageInfo, "contexts.pageInfo") };
+    return {
+      checks,
+      endCursor: pageCursor(contexts.pageInfo, "contexts.pageInfo"),
+      headOid,
+    };
   }
   async reviewThreads(
     context: T.PrContext
@@ -764,13 +777,37 @@ export async function paginateReviewThreads(
 
 async function fetchRollupChecks(
   reader: T.GitHubReader,
-  context: T.PrContext
+  context: T.PrContext,
+  expectedHeadOid?: string | null
 ): Promise<readonly T.Check[]> {
   const checks: T.Check[] = [];
   const seen = new Set<string>();
   let after: string | null = null;
+  let pinnedOid: string | null = null;
   do {
     const page = await reader.checkRollupPage(context, after);
+    // Head pinning: every page re-resolves commits(last: 1); a push
+    // mid-pagination (or since the caller's facts read) must surface as a
+    // retryable error, never mixed-commit evidence.
+    if (page.headOid != null) {
+      if (pinnedOid === null) pinnedOid = page.headOid;
+      if (page.headOid !== pinnedOid)
+        throw new WatcherQueryError({
+          kind: "checks-unavailable",
+          retryable: true,
+          detail: `check rollup head changed during pagination (${pinnedOid} -> ${page.headOid})`,
+        });
+      if (
+        expectedHeadOid !== undefined &&
+        expectedHeadOid !== null &&
+        page.headOid !== expectedHeadOid
+      )
+        throw new WatcherQueryError({
+          kind: "checks-unavailable",
+          retryable: true,
+          detail: `check rollup head ${page.headOid} != expected ${expectedHeadOid}`,
+        });
+    }
     checks.push(...page.checks);
     after = page.endCursor;
     trackCursor(after, seen, "contexts.pageInfo.endCursor");
@@ -795,6 +832,52 @@ const markProvenanceAttempted = (check: T.Check): T.Check =>
 const markProvenanceAttemptedAll = (
   checks: readonly T.Check[]
 ): readonly T.Check[] => checks.map(markProvenanceAttempted);
+const coderabbitNormName = (name: string): string =>
+  name.trim().toLowerCase();
+// App bucket mirrors policy.ts coderabbitAppBucket (verified / absent /
+// present-other) so dedup identity matches policy's grouping exactly.
+const coderabbitAppBucket = (check: T.Check): string =>
+  check.appSlug === CODERABBIT_APP_SLUG
+    ? "verified"
+    : check.appSlug === undefined
+      ? "absent"
+      : "present-other";
+// Latest GraphQL coderabbit run per identity (normalized name + app
+// bucket): databaseId desc, then startedAt desc, then rollup order.
+// Older superseded runs are dropped here so they never enter ci.all
+// and cannot feed failed/pending classification forever. Winners are
+// returned in rollup order.
+function latestCoderabbitPerIdentity(
+  graphql: readonly T.Check[]
+): readonly T.Check[] {
+  const byIdentity = new Map<
+    string,
+    { readonly check: T.Check; readonly index: number }
+  >();
+  graphql.forEach((check, index) => {
+    const key = `${coderabbitNormName(check.name)}|${coderabbitAppBucket(check)}`;
+    const current = byIdentity.get(key);
+    if (current === undefined) {
+      byIdentity.set(key, { check, index });
+      return;
+    }
+    const candidateId = check.databaseId ?? Number.NEGATIVE_INFINITY;
+    const currentId =
+      current.check.databaseId ?? Number.NEGATIVE_INFINITY;
+    let candidateLater: boolean;
+    if (candidateId !== currentId) {
+      candidateLater = candidateId > currentId;
+    } else if ((check.startedAt ?? "") !== (current.check.startedAt ?? "")) {
+      candidateLater = (check.startedAt ?? "") > (current.check.startedAt ?? "");
+    } else {
+      candidateLater = index > current.index;
+    }
+    if (candidateLater) byIdentity.set(key, { check, index });
+  });
+  return [...byIdentity.values()]
+    .sort((a, b) => a.index - b.index)
+    .map((entry) => entry.check);
+}
 // The fast path (`gh pr checks`) carries no app field and an empty
 // description for CheckRuns, so a CodeRabbit fast-path entry alone can
 // prove neither provenance nor a NOOP summary. When a GraphQL rollup
@@ -803,32 +886,32 @@ const markProvenanceAttemptedAll = (
 // GraphQL runs are inserted as mapped (including GraphQL-only reruns
 // the fast path never listed), while non-coderabbit fast entries are
 // kept. No join is performed, so slug/description can never be borrowed
-// across runs or products. A failed or empty rollup is the fallback:
-// fast entries are kept, marked provenanceAttempted (see resolveChecks
-// for the failure path).
+// across runs or products. An empty rollup keeps the fast entries,
+// marked provenanceAttempted. A failed rollup never reaches here:
+// resolveChecks propagates it as a retryable WatcherQueryError so
+// polling retries instead of blocking terminally.
 function augmentCoderabbitChecks(
   fast: T.NonEmpty<T.Check>,
   rollup: readonly T.Check[]
 ): T.NonEmpty<T.Check> {
   if (rollup.length === 0)
     return nonEmpty(markProvenanceAttemptedAll(fast)) ?? fast;
-  const graphqlCoderabbit = rollup
-    .filter(isCoderabbitIdentity)
-    .map(markProvenanceAttempted);
+  const graphqlCoderabbit = latestCoderabbitPerIdentity(
+    rollup.filter(isCoderabbitIdentity).map(markProvenanceAttempted)
+  );
   // Fast coderabbit entries with a UNIQUE same-name GraphQL counterpart
   // are replaced by it wholesale (conclusion+slug+text all from GraphQL —
   // no cross-run borrowing). Ambiguous or unmatched fast entries are KEPT
   // and marked provenance-attempted (unverified -> skipped), never
   // silently dropped: a skip the CLI saw but the rollup missed must still
   // block, fail-safe.
-  const norm = (n: string) => n.trim().toLowerCase();
   const keptFast = fast.filter((check) => {
     if (!isCoderabbitIdentity(check)) return true;
     const sameNameFast = fast.filter(
-      (c) => norm(c.name) === norm(check.name)
+      (c) => coderabbitNormName(c.name) === coderabbitNormName(check.name)
     ).length;
     const candidates = graphqlCoderabbit.filter(
-      (g) => norm(g.name) === norm(check.name)
+      (g) => coderabbitNormName(g.name) === coderabbitNormName(check.name)
     );
     return !(sameNameFast === 1 && candidates.length === 1);
   });
@@ -849,7 +932,8 @@ function augmentCoderabbitChecks(
 }
 export async function resolveChecks(
   reader: T.GitHubReader,
-  context: T.PrContext
+  context: T.PrContext,
+  expectedHeadOid?: string | null
 ): Promise<T.CheckRead> {
   const fast = await reader.checksFastPath(context);
   const direct = fast.kind === "checks" ? nonEmpty(fast.checks) : null;
@@ -857,22 +941,29 @@ export async function resolveChecks(
     if (!direct.some(isCoderabbitIdentity))
       return { source: "gh-pr-checks", checks: direct };
     try {
-      const rollup = await fetchRollupChecks(reader, context);
+      const rollup = await fetchRollupChecks(reader, context, expectedHeadOid);
       return {
         source: "gh-pr-checks",
         checks: augmentCoderabbitChecks(direct, rollup),
       };
     } catch (error) {
+      // A thrown rollup fetch is a lookup outage, not evidence: returning
+      // provenanceAttempted-marked fast checks would turn it into the
+      // terminal review-automation-skipped blocker. Propagate a retryable
+      // WatcherQueryError instead (polling retries); log first. An
+      // empty-but-successful rollup is not an error and keeps the
+      // attempted-marking semantics in augmentCoderabbitChecks.
       const detail =
         error instanceof Error ? error.message : String(error);
       console.error(
         `watch-pr: coderabbit provenance rollup failed: ${firstLine(detail)}`
       );
-      return {
-        source: "gh-pr-checks",
-        checks:
-          nonEmpty(markProvenanceAttemptedAll(direct)) ?? direct,
-      };
+      if (error instanceof WatcherQueryError) throw error;
+      throw new WatcherQueryError({
+        kind: "checks-unavailable",
+        retryable: true,
+        detail: `coderabbit provenance rollup failed: ${firstLine(detail) || detail}`,
+      });
     }
   }
   const checks = await fetchRollupChecks(reader, context);

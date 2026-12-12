@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import {
   ChecksUnavailable,
+  GhGitHubReader,
   PR_CHECK_ROLLUP_QUERY,
   WatcherQueryError,
   mapRollupNode,
@@ -171,7 +172,7 @@ describe("fast-path CodeRabbit augmentation from the GraphQL rollup", () => {
     expect(read.checks[0]).toMatchObject({ appSlug: "github-actions" });
   });
 
-  it("keeps fast-path entries unchanged when augmentation fails", async () => {
+  it("propagates a retryable WatcherQueryError when augmentation fails", async () => {
     const base = fakeReader({
       fastPath: { kind: "checks", checks: [fastCoderabbit()] },
     });
@@ -181,17 +182,21 @@ describe("fast-path CodeRabbit augmentation from the GraphQL rollup", () => {
         throw new Error("graphql unavailable");
       },
     };
-    const read = await resolveChecks(reader, context);
-    expect(read.source).toBe("gh-pr-checks");
-    expect(read.checks[0]).toMatchObject({
-      name: "CodeRabbit",
-      startedAt: "2026-01-01T00:00:00Z",
+    // A thrown rollup fetch is retryable, not provenanceAttempted-marked
+    // fast checks (which policy would turn into a terminal blocker).
+    let caught: unknown;
+    try {
+      await resolveChecks(reader, context);
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(WatcherQueryError);
+    if (!(caught instanceof WatcherQueryError)) throw caught;
+    expect(caught.failure).toMatchObject({
+      kind: "checks-unavailable",
+      retryable: true,
     });
-    expect(read.checks[0].appSlug).toBeUndefined();
-    expect(read.checks[0].description).toBe("");
-    // Augmentation was attempted and failed: marked unverified, other
-    // fields unchanged.
-    expect(read.checks[0].provenanceAttempted).toBe(true);
+    expect(caught.failure.detail).toContain("graphql unavailable");
   });
 
   it("keeps fast-path entries unchanged when the rollup is empty", async () => {
@@ -402,7 +407,13 @@ describe("fast-path CodeRabbit augmentation from the GraphQL rollup", () => {
     ).toContain("fake shared");
   });
 
-  it("marks provenanceAttempted on fast coderabbit checks when the rollup fails", async () => {
+  it("preserves an existing retryable WatcherQueryError when the rollup fails", async () => {
+    const failure = new WatcherQueryError({
+      kind: "command-exit",
+      code: 1,
+      retryable: true,
+      detail: "graphql unavailable",
+    });
     const base = fakeReader({
       fastPath: {
         kind: "checks",
@@ -412,16 +423,10 @@ describe("fast-path CodeRabbit augmentation from the GraphQL rollup", () => {
     const reader = {
       ...base,
       async checkRollupPage() {
-        throw new Error("graphql unavailable");
+        throw failure;
       },
     };
-    const read = await resolveChecks(reader, context);
-    expect(
-      read.checks.find((check) => check.name === "CodeRabbit")
-    ).toMatchObject({ provenanceAttempted: true });
-    expect(
-      read.checks.find((check) => check.name === "ci")?.provenanceAttempted
-    ).toBeUndefined();
+    await expect(resolveChecks(reader, context)).rejects.toBe(failure);
   });
 
   it("marks provenanceAttempted on fast coderabbit checks when the rollup is empty", async () => {
@@ -472,6 +477,182 @@ describe("fast-path CodeRabbit augmentation from the GraphQL rollup", () => {
     ).toBeUndefined();
   });
 
+  it("inserts only the latest GraphQL coderabbit run per identity", async () => {
+    const oldFailed = mapRollupNode({
+      __typename: "CheckRun",
+      name: "coderabbit",
+      status: "COMPLETED",
+      conclusion: "FAILURE",
+      startedAt: "2026-01-01T00:01:00Z",
+      databaseId: 1,
+      title: "old failed run",
+      checkSuite: { app: { slug: "coderabbitai" } },
+    });
+    if (oldFailed === null) throw new Error("expected a rollup check");
+    const reader = fakeReader({
+      fastPath: {
+        kind: "checks",
+        checks: [passingCheck("ci"), fastCoderabbit()],
+      },
+      rollupPages: [
+        {
+          checks: [
+            oldFailed,
+            rollupNode({
+              conclusion: "SUCCESS",
+              startedAt: "2026-01-01T00:05:00Z",
+              databaseId: 9,
+              title: "latest pass",
+              checkSuite: { app: { slug: "coderabbitai" } },
+            }),
+          ],
+          endCursor: null,
+        },
+      ],
+    });
+    const read = await resolveChecks(reader, context);
+    // Normalized name + verified bucket: the older failed run (name
+    // "coderabbit") is superseded by the latest "CodeRabbit" run and
+    // must not enter the result (it would feed failed classification).
+    expect(read.checks.map((check) => check.name)).toEqual([
+      "ci",
+      "CodeRabbit",
+    ]);
+    expect(read.checks.some((check) => check.kind === "failed")).toBe(false);
+    expect(
+      read.checks.find((check) => check.name === "CodeRabbit")
+    ).toMatchObject({ kind: "passed", databaseId: 9 });
+    expect(
+      read.checks.find((check) => check.name === "CodeRabbit")?.description
+    ).toContain("latest pass");
+  });
+
+  it("selects the latest GraphQL coderabbit run by databaseId desc, then startedAt desc, then rollup order", async () => {
+    const node = (extra: Record<string, unknown>) => {
+      const mapped = mapRollupNode({
+        __typename: "CheckRun",
+        name: "CodeRabbit",
+        status: "COMPLETED",
+        conclusion: "SUCCESS",
+        title: "run",
+        checkSuite: { app: { slug: "coderabbitai" } },
+        ...extra,
+      });
+      if (mapped === null) throw new Error("expected a rollup check");
+      return mapped;
+    };
+    const winnerDescription = async (
+      rollupChecks: readonly ReturnType<typeof node>[]
+    ) => {
+      const reader = fakeReader({
+        fastPath: {
+          kind: "checks",
+          checks: [passingCheck("ci"), fastCoderabbit()],
+        },
+        rollupPages: [{ checks: rollupChecks, endCursor: null }],
+      });
+      const read = await resolveChecks(reader, context);
+      const coderabbit = read.checks.filter(
+        (check) => check.name === "CodeRabbit"
+      );
+      expect(coderabbit).toHaveLength(1);
+      return coderabbit[0].description;
+    };
+    // databaseId desc wins over startedAt and rollup position.
+    expect(
+      await winnerDescription([
+        node({
+          databaseId: 99,
+          startedAt: "2026-01-01T00:01:00Z",
+          title: "high-id",
+        }),
+        node({
+          databaseId: 2,
+          startedAt: "2026-01-01T00:09:00Z",
+          title: "late-start-low-id",
+          conclusion: "FAILURE",
+        }),
+      ])
+    ).toContain("high-id");
+    // No databaseIds: startedAt desc wins over rollup position.
+    expect(
+      await winnerDescription([
+        node({
+          databaseId: undefined,
+          startedAt: "2026-01-01T00:09:00Z",
+          title: "late-start",
+        }),
+        node({
+          databaseId: undefined,
+          startedAt: "2026-01-01T00:01:00Z",
+          title: "early-start",
+        }),
+      ])
+    ).toContain("late-start");
+    // Neither: later rollup order wins.
+    expect(
+      await winnerDescription([
+        node({
+          databaseId: undefined,
+          startedAt: "2026-01-01T00:01:00Z",
+          title: "first",
+        }),
+        node({
+          databaseId: undefined,
+          startedAt: "2026-01-01T00:01:00Z",
+          title: "second",
+        }),
+      ])
+    ).toContain("second");
+  });
+
+  it("keeps distinct app-bucket coderabbit identities while dropping superseded same-bucket runs", async () => {
+    const reader = fakeReader({
+      fastPath: {
+        kind: "checks",
+        checks: [passingCheck("ci"), fastCoderabbit()],
+      },
+      rollupPages: [
+        {
+          checks: [
+            rollupNode({
+              conclusion: "FAILURE",
+              databaseId: 1,
+              title: "old verified failed",
+              checkSuite: { app: { slug: "coderabbitai" } },
+            }),
+            rollupNode({
+              conclusion: "SUCCESS",
+              databaseId: 10,
+              title: "new verified pass",
+              checkSuite: { app: { slug: "coderabbitai" } },
+            }),
+            rollupNode({
+              conclusion: "FAILURE",
+              databaseId: 11,
+              title: "forged failed",
+              checkSuite: { app: { slug: "github-actions" } },
+            }),
+          ],
+          endCursor: null,
+        },
+      ],
+    });
+    const read = await resolveChecks(reader, context);
+    const databaseIds = read.checks.flatMap((check) =>
+      check.databaseId === undefined ? [] : [check.databaseId]
+    );
+    // Verified bucket keeps only db 10; the present-other bucket is a
+    // distinct identity and keeps db 11. Superseded db 1 is gone.
+    expect(databaseIds.sort((a, b) => a - b)).toEqual([10, 11]);
+    expect(
+      read.checks.find((check) => check.databaseId === 10)?.name
+    ).toBe("CodeRabbit");
+    expect(
+      read.checks.find((check) => check.databaseId === 11)?.appSlug
+    ).toBe("github-actions");
+  });
+
   it("requests only schema-real fields in the rollup query", () => {
     // Live schema: CheckRun has no output{} object and StatusContext has
     // no startedAt; both would fail the whole query. title/summary and
@@ -482,6 +663,93 @@ describe("fast-path CodeRabbit augmentation from the GraphQL rollup", () => {
     expect(PR_CHECK_ROLLUP_QUERY).toContain("summary");
     expect(PR_CHECK_ROLLUP_QUERY).toContain("createdAt");
     expect(PR_CHECK_ROLLUP_QUERY).not.toContain("output");
+  });
+});
+
+// F2 feasibility pin: RollupPage carries no commit oid and
+// PR_CHECK_ROLLUP_QUERY selects none (CheckRun/StatusContext context
+// nodes have no commit oid), so mixed-commit reads (fast path at head A,
+// rollup at head B) cannot be detected with the current types. Pinning
+// that missing plumbing here: a payload commit oid is dropped.
+describe("rollup commit identity pinning (mixed-commit)", () => {
+  it("returns a page whose headOid comes from the payload commit oid", async () => {
+    expect(PR_CHECK_ROLLUP_QUERY).toMatch(/\boid\b/);
+    const reader = new GhGitHubReader(async (argv) => {
+      const query = argv.find((arg) => arg.startsWith("query=")) ?? "";
+      expect(query).toMatch(/\boid\b/);
+      return {
+        data: {
+          repository: {
+            pullRequest: {
+              commits: {
+                nodes: [
+                  {
+                    commit: {
+                      oid: "other-head",
+                      statusCheckRollup: {
+                        contexts: {
+                          nodes: [
+                            {
+                              __typename: "CheckRun",
+                              name: "ci",
+                              status: "COMPLETED",
+                              conclusion: "SUCCESS",
+                            },
+                          ],
+                          pageInfo: { hasNextPage: false, endCursor: null },
+                        },
+                      },
+                    },
+                  },
+                ],
+              },
+            },
+          },
+        },
+      };
+    });
+    const page = await reader.checkRollupPage(context, null);
+    expect(Object.keys(page).sort()).toEqual(["checks", "endCursor", "headOid"]);
+    expect(page.headOid).toBe("other-head");
+    expect(page.checks.map((check) => check.name)).toEqual(["ci"]);
+  });
+
+  it("resolveChecks rejects a rollup pinned to a different head than expected", async () => {
+    const reader = fakeReader({
+      fastPath: {
+        kind: "checks",
+        checks: [
+          parseFastCheck({
+            name: "CodeRabbit",
+            state: "SUCCESS",
+            bucket: "pass",
+            description: "",
+            link: "https://example.invalid/cr",
+            workflow: "",
+            startedAt: "2026-01-01T00:00:00Z",
+          }),
+        ],
+      },
+      rollupPages: [
+        { checks: [passingCheck("CodeRabbit")], endCursor: null, headOid: "new-head" },
+      ],
+    });
+    await expect(
+      resolveChecks(reader, context, "expected-head")
+    ).rejects.toBeInstanceOf(WatcherQueryError);
+  });
+
+  it("resolveChecks rejects when rollup pages disagree on head oid", async () => {
+    const reader = fakeReader({
+      fastPath: { kind: "unusable", exitCode: 8, stderr: "" },
+      rollupPages: [
+        { checks: [], endCursor: "c1", headOid: "head-a" },
+        { checks: [], endCursor: null, headOid: "head-b" },
+      ],
+    });
+    await expect(resolveChecks(reader, context)).rejects.toBeInstanceOf(
+      WatcherQueryError
+    );
   });
 });
 

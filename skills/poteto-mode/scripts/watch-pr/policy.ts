@@ -89,9 +89,11 @@ const coderabbitAppBucket = (check: T.Check): CoderabbitAppBucket =>
     : check.appSlug === undefined
       ? "absent"
       : "present-other";
-// Augmentation was attempted (GraphQL success or failure) yet provenance
-// is not coderabbitai - rollup-failure CLI results, unmatched GraphQL
-// nodes, and app-less legacy StatusContexts are all unverified here.
+// Augmentation was attempted (GraphQL read succeeded, empty included)
+// yet provenance is not coderabbitai - unmatched GraphQL nodes and
+// app-less legacy StatusContexts are all unverified here. A thrown
+// rollup fetch never reaches policy: resolveChecks propagates it as a
+// retryable WatcherQueryError.
 // Without the attempt (CLI-only), an absent slug keeps back-compat.
 const isUnverifiedCoderabbit = (check: T.Check): boolean =>
   isCoderabbitIdentity(check) &&
@@ -215,7 +217,7 @@ export async function readSnapshot(args: {
   if (facts.state === "CLOSED")
     return { kind: "closed", context: args.context, facts };
   const threads = await args.reader.reviewThreads(args.context);
-  const checks = await resolveChecks(args.reader, args.context);
+  const checks = await resolveChecks(args.reader, args.context, facts.headRefOid);
   const failed = nonEmpty(
     checks.checks.filter(
       (check): check is T.FailedCheck => check.kind === "failed"
